@@ -4,10 +4,10 @@
   "description": "D&D 5e Offline Compendium, Character Builder & Interactive Sheet Companion",
   "start_url": "./",
   "scope": "./",
-  "display": "standalone",
+  "display": "fullscreen",
   "orientation": "any",
   "background_color": "#09090b",
-  "theme_color": "#09090b",
+  "theme_color": "#121215",
   "categories": [
     "games",
     "entertainment",
@@ -32,5 +32,9 @@
       "type": "image/png",
       "purpose": "any"
     }
+  ],
+  "display_override": [
+    "fullscreen",
+    "standalone"
   ]
 }

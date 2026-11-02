@@ -2,8 +2,8 @@
 <html lang="en" class="dark">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <meta name="theme-color" content="#09090b" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#121215" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -293,6 +293,100 @@
       }
       .stat-hex {
         border-radius: 0.65rem;
+      }
+    }
+
+    /* Edge-to-Edge Mobile Fullscreen & Notification Bar Safe-Area Merging */
+    html, body {
+      min-height: 100dvh;
+      overscroll-behavior-y: none;
+    }
+    header {
+      padding-top: env(safe-area-inset-top, 0px);
+      padding-left: env(safe-area-inset-left, 0px);
+      padding-right: env(safe-area-inset-right, 0px);
+      transition: all 0.15s ease;
+    }
+    header nav {
+      transition: height 0.15s ease;
+    }
+    #app-main, #global-inline-drawers {
+      padding-left: max(0.75rem, env(safe-area-inset-left, 0px));
+      padding-right: max(0.75rem, env(safe-area-inset-right, 0px));
+    }
+    body {
+      padding-bottom: env(safe-area-inset-bottom, 0px);
+    }
+
+    /* Compact Top Navigation Bar when inside a Character Sheet */
+    body.in-character-sheet header nav {
+      height: 2.15rem !important; /* 34px instead of 56px/64px */
+      max-width: 64rem;
+    }
+    body.in-character-sheet header nav .nav-tab-btn {
+      flex-direction: row !important;
+      gap: 0.35rem !important;
+      padding: 0 0.35rem !important;
+    }
+    body.in-character-sheet header nav .nav-tab-btn svg {
+      width: 0.85rem !important;
+      height: 0.85rem !important;
+      flex-shrink: 0;
+    }
+    body.in-character-sheet header nav .nav-tab-btn span {
+      font-size: 10px !important;
+      line-height: 1 !important;
+    }
+    body.in-character-sheet #app-main {
+      padding-top: 0.4rem !important;
+    }
+
+    /* Extra-Compact Navigation & Controls in Mobile Landscape Mode for 2-Column Character Sheet */
+    @media (orientation: landscape) and (max-height: 560px) {
+      body.in-character-sheet header nav {
+        height: 1.7rem !important; /* 27px ultra-slim bar in landscape */
+      }
+      body.in-character-sheet header nav .nav-tab-btn svg {
+        width: 0.75rem !important;
+        height: 0.75rem !important;
+      }
+      body.in-character-sheet header nav .nav-tab-btn span {
+        font-size: 9.5px !important;
+      }
+      body.in-character-sheet #app-main {
+        padding-top: 0.25rem !important;
+        padding-bottom: 2.5rem !important;
+      }
+      body.in-character-sheet .sheet-root-stack {
+        gap: 0.35rem !important;
+      }
+      body.in-character-sheet .sheet-root-stack > * + * {
+        margin-top: 0.35rem !important;
+      }
+      body.in-character-sheet .sheet-top-card {
+        padding: 0.4rem 0.55rem !important;
+      }
+      body.in-character-sheet .sheet-top-card > * + * {
+        margin-top: 0.35rem !important;
+      }
+      body.in-character-sheet .sheet-pair-nav-bar {
+        padding-top: 0.1rem !important;
+        padding-bottom: 0.1rem !important;
+      }
+      body.in-character-sheet .sheet-pair-nav-bar button {
+        height: 1.6rem !important;
+        padding-left: 0.65rem !important;
+        padding-right: 0.65rem !important;
+        font-size: 11px !important;
+        border-radius: 0.5rem !important;
+      }
+      body.in-character-sheet .dual-capable-grid-header .panel-selector-bar {
+        padding-top: 0.15rem !important;
+        padding-bottom: 0.15rem !important;
+      }
+      body.in-character-sheet .dual-capable-grid-header select,
+      body.in-character-sheet .dual-capable-grid-header button {
+        height: 1.5rem !important;
       }
     }
   </style>
@@ -16921,9 +17015,10 @@ function renderCharacterSheetView(ch) {
   const primarySectionHtml = renderSectionById(state.sheetSection);
   const secondarySectionHtml = renderSectionById(state.sheetSectionSecondary || 'features');
 
+  const isFsActive = Boolean(document.fullscreenElement || document.webkitFullscreenElement);
   return `
-    <div class="space-y-3">
-      <div class="ddb-card p-2.5 sm:p-3.5 space-y-2.5">
+    <div class="space-y-3 sheet-root-stack">
+      <div class="ddb-card p-2.5 sm:p-3.5 space-y-2.5 sheet-top-card">
         <!-- Aligned Top Action Bar (5 equal columns on mobile portrait, flex toolbar on sm+ / landscape) -->
         ${(() => {
           const hdInfo = getHitDiceInfo(ch);
@@ -16937,6 +17032,9 @@ function renderCharacterSheetView(ch) {
                 </button>
                 <button type="button" onclick="state.sheetHeaderCollapsed = !state.sheetHeaderCollapsed; renderApp();" class="hidden sm:inline-flex h-8 px-2 rounded-lg bg-[#14171f] hover:bg-[#232833] border border-[#2e3543] text-[10px] font-bold text-amber-300 items-center justify-center whitespace-nowrap" title="Collapse or expand character vitals header for extra vertical screen space in landscape">
                   ${state.sheetHeaderCollapsed ? `Expand Header &#x25BE;` : `Compact Header &#x25B4;`}
+                </button>
+                <button type="button" onclick="toggleAppFullscreen()" class="hidden sm:inline-flex h-8 px-2 rounded-lg bg-[#14171f] hover:bg-[#232833] border border-[#2e3543] text-[10px] font-bold text-slate-200 hover:text-white items-center justify-center whitespace-nowrap" title="Toggle Fullscreen Mode">
+                  ${isFsActive ? '&#x26F6; Exit Full' : '&#x26F6; Fullscreen'}
                 </button>
               </div>
               <div class="col-span-4 grid grid-cols-4 sm:flex sm:items-center gap-1.5">
@@ -17097,7 +17195,7 @@ function renderCharacterSheetView(ch) {
       </div>
 
       <!-- Standalone Primary Navigation Buttons Bar (Visible in Landscape & Desktop) -->
-      <div class="dual-capable-flex items-center justify-center py-1">
+      <div class="dual-capable-flex items-center justify-center py-1 sheet-pair-nav-bar">
         <div class="flex items-center justify-center gap-2 flex-wrap">
           ${[
             { label: 'Overview', sub: 'General + Features & Traits', a: 'abilities', b: 'features' },
@@ -19571,7 +19669,7 @@ function applyAppThemeToDom() {
   root.style.setProperty('--ddb-text', t.textColor);
   root.style.setProperty('--ddb-text-muted', t.mutedTextColor);
   const metaTheme = document.querySelector('meta[name="theme-color"]');
-  if (metaTheme) metaTheme.setAttribute('content', t.bgColor);
+  if (metaTheme) metaTheme.setAttribute('content', t.headerBgColor || t.bgColor);
 }
 
 function updateThemeField(fieldKey, val) {
@@ -20074,8 +20172,44 @@ function restoreActiveInputFocus(snap) {
   }
 }
 
+function toggleAppFullscreen() {
+  const doc = window.document;
+  const docEl = doc.documentElement;
+  const isFs = doc.fullscreenElement || doc.webkitFullscreenElement;
+  if (!isFs) {
+    if (docEl.requestFullscreen) {
+      docEl.requestFullscreen({ navigationUI: 'hide' }).then(() => renderApp()).catch(() => {});
+    } else if (docEl.webkitRequestFullscreen) {
+      docEl.webkitRequestFullscreen();
+      setTimeout(() => renderApp(), 150);
+    } else {
+      showStatusToast('Tip: Use "Add to Home Screen" in Safari/Chrome for full edge-to-edge screen mode.');
+    }
+  } else {
+    if (doc.exitFullscreen) {
+      doc.exitFullscreen().then(() => renderApp()).catch(() => {});
+    } else if (doc.webkitExitFullscreen) {
+      doc.webkitExitFullscreen();
+      setTimeout(() => renderApp(), 150);
+    }
+  }
+}
+
+document.addEventListener('fullscreenchange', () => {
+  if (state && state.activeTab === 'characters' && state.activeCharacterId) renderApp();
+});
+
 function renderApp() {
   const focusSnap = captureActiveInputFocus();
+  const isSheetView = Boolean(
+    state.activeTab === 'characters' &&
+    state.activeCharacterId &&
+    !state.builder &&
+    (state.characters || []).some(c => c.id === state.activeCharacterId)
+  );
+  if (document.body) {
+    document.body.classList.toggle('in-character-sheet', isSheetView);
+  }
   renderGlobalInlineDrawers();
   const main = document.getElementById('app-main');
   if (!main) return;
