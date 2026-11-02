@@ -2,7 +2,7 @@
  * Hesavi's Arcane Compendium - Offline-First PWA Service Worker
  * Compatible with GitHub Pages subdirectory hosting (relative './' scope).
  */
-const CACHE_NAME = 'hesavi-arcane-compendium-v2';
+const CACHE_NAME = 'hesavi-arcane-compendium-v3';
 
 // Core files to pre-cache on install. We cache each individually via Promise.allSettled
 // so whether your HTML file on GitHub Pages is named 'index.html' or
