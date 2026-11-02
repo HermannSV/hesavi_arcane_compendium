@@ -12,11 +12,7 @@
   <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png" />
   <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png" />
   <link rel="icon" type="image/png" sizes="512x512" href="./icon-512.png" />
-  <!-- Updated Content-Security-Policy permitting Supabase REST/Realtime & CDN -->
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; connect-src 'self' https://fonts.googleapis.com https://fonts.gstatic.com https://*.supabase.co wss://*.supabase.co; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self';" />
-
-  <!-- Supabase Official JS SDK v2 -->
-  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; connect-src 'self' https://fonts.googleapis.com https://fonts.gstatic.com; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self';" />
   <title>Hesavi's Arcane Compendium</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -400,20 +396,6 @@
   <!-- TOP HEADER NAVIGATION BAR -->
   <header class="sticky top-0 z-30 bg-[#151820]/98 backdrop-blur border-b border-[#2a303c]">
     <div class="sr-only"><span id="header-title">Hesavi's Arcane Compendium</span><span id="header-subtitle">D&amp;D 5e Offline Companion</span></div>
-
-    <!-- CLOUD SYNC & AUTH STATUS SUB-BAR -->
-    <div class="max-w-3xl mx-auto px-3 py-1 flex items-center justify-between border-b border-[#232833] text-xs">
-      <div class="flex items-center gap-2">
-        <span class="font-fantasy-title text-[11px] font-bold text-amber-400 tracking-wider">HESAVI CLOUD</span>
-        <button id="hesavi-sync-status" type="button" class="px-2 py-0.5 rounded-full text-[10px] font-semibold border border-slate-600 bg-slate-800/40 text-slate-400" title="Click to sync or configure cloud session">
-          Initializing...
-        </button>
-      </div>
-      <button id="hesavi-auth-btn" type="button" class="text-[11px] font-semibold text-amber-400 hover:text-white transition-colors">
-        Sign In
-      </button>
-    </div>
-
     <nav class="max-w-3xl mx-auto grid grid-cols-4 h-14 sm:h-16">
       <button id="nav-library" type="button" onclick="switchMainTab('library')" class="nav-tab-btn flex flex-col items-center justify-center gap-1 text-[#c53131] transition-colors">
         <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
@@ -463,52 +445,6 @@
       </div>
     </div>
   </div>
-
-  <!-- DEDICATED SUPABASE AUTHENTICATION MODAL -->
-  <div id="hesavi-auth-modal" class="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs hidden flex items-center justify-center p-4">
-    <div class="bg-[#1b1f27] border border-[#323949] rounded-2xl w-full max-w-md shadow-2xl overflow-hidden flex flex-col">
-      <!-- Header -->
-      <div class="px-5 py-4 bg-[#151820] border-b border-[#2a303c] flex items-center justify-between">
-        <div class="flex items-center gap-2">
-          <div class="w-2.5 h-2.5 rounded-full bg-[#c53131]"></div>
-          <h3 class="text-sm font-fantasy-title font-bold text-white tracking-wider">Arcane Compendium Cloud Sync</h3>
-        </div>
-        <button type="button" onclick="SyncManager.toggleAuthModal(false)" class="w-7 h-7 rounded-lg bg-[#232833] hover:bg-[#2e3543] text-slate-300 flex items-center justify-center text-sm">&times;</button>
-      </div>
-
-      <!-- Alert Box -->
-      <div id="auth-modal-alert" class="mx-5 mt-4 p-2.5 rounded-lg bg-rose-950/80 border border-rose-500 text-rose-200 text-xs hidden"></div>
-
-      <!-- Form -->
-      <form id="hesavi-login-form" class="p-5 space-y-3.5">
-        <div>
-          <label for="auth-email" class="block text-xs font-semibold text-slate-300 mb-1">Adventurer Email</label>
-          <input id="auth-email" type="email" required autocomplete="email" placeholder="hero@realm.com" class="w-full px-3 py-2 rounded-lg bg-[#111318] border border-[#2e3543] text-slate-100 text-xs focus:outline-none focus:border-[#c53131]" />
-        </div>
-
-        <div>
-          <label for="auth-password" class="block text-xs font-semibold text-slate-300 mb-1">Arcane Password</label>
-          <input id="auth-password" type="password" autocomplete="current-password" placeholder="••••••••" class="w-full px-3 py-2 rounded-lg bg-[#111318] border border-[#2e3543] text-slate-100 text-xs focus:outline-none focus:border-[#c53131]" />
-        </div>
-
-        <div class="pt-2 flex flex-col gap-2">
-          <button id="btn-auth-signin" type="submit" class="w-full py-2.5 rounded-lg bg-[#c53131] hover:bg-[#df3b3b] text-white text-xs font-bold transition-all shadow">
-            Sign In
-          </button>
-          <button id="btn-auth-magic-link" type="button" class="w-full py-2.5 rounded-lg bg-[#232833] hover:bg-[#2c3340] border border-[#363e4f] text-amber-400 text-xs font-bold transition-colors">
-            Send Magic Link
-          </button>
-        </div>
-
-        <p class="text-[11px] text-slate-400 text-center pt-1 leading-relaxed">
-          Strict Invite-Only Compendium. Contact the Dungeon Master if your account has not been provisioned.
-        </p>
-      </form>
-    </div>
-  </div>
-
-  <!-- Load Sync Module -->
-  <script type="module" src="./supabase-sync.js"></script>
 
   <!-- BOTTOM-RIGHT FLOATING DICE & GAME LOG STACK (OPENS VERTICALLY UPWARD FROM BUTTON) -->
   <div class="fixed bottom-4 right-3 sm:right-6 max-w-[calc(100vw-1.5rem)] z-40 flex flex-col items-end gap-2 pointer-events-none">
@@ -1134,28 +1070,6 @@ const idbStorage = (() => {
   };
 })();
 
-// Global State Mutation Observer for Unattended Sync Tracking
-(function wireGlobalSyncHooks() {
-  const originalSetItem = localStorage.setItem;
-  localStorage.setItem = function(key, value) {
-    originalSetItem.apply(this, arguments);
-    if (key.startsWith('dnd5e_') && window.SyncManager) {
-      window.SyncManager.markDirty();
-    }
-  };
-
-  if (typeof idbStorage !== 'undefined') {
-    const originalIdbSet = idbStorage.set;
-    idbStorage.set = async function(key, value, storeName) {
-      const res = await originalIdbSet.apply(this, arguments);
-      if (window.SyncManager && key !== 'hesavi_sync_meta') {
-        window.SyncManager.markDirty();
-      }
-      return res;
-    };
-  }
-})();
-
 function formatCleanName(name) {
   if (!name) return '';
   return String(name)
@@ -1211,11 +1125,6 @@ async function saveCharacters() {
       }
     }
     try { localStorage.removeItem(STORAGE_KEY); } catch (e) {}
-
-    // CLOUD SYNC HOOK: Trigger debounced auto-save
-    if (window.SyncManager && typeof window.SyncManager.markDirty === 'function') {
-      window.SyncManager.markDirty();
-    }
   } catch (e) {
     // Ignore storage errors in restricted environments
   }
@@ -1599,26 +1508,10 @@ async function saveHomebrew() {
       await idbStorage.set(HOMEBREW_STORAGE_KEY, state.homebrew);
     }
     try { localStorage.removeItem(HOMEBREW_STORAGE_KEY); } catch (e) {}
-    window.SyncManager?.markDirty();
   } catch (e) {
     // Ignore storage errors
   }
   syncHomebrewIntoDB();
-}
-
-async function saveUploadedSourcebooks() {
-  await saveSourcebookState();
-  window.SyncManager?.markDirty();
-}
-
-async function saveRemovedSourcebooks() {
-  await saveSourcebookState();
-  window.SyncManager?.markDirty();
-}
-
-function applyTheme() {
-  saveAppTheme();
-  window.SyncManager?.markDirty();
 }
 
 function syncHomebrewIntoDB() {
@@ -19757,7 +19650,6 @@ function saveAppTheme() {
   try {
     localStorage.setItem(THEME_STORAGE_KEY, JSON.stringify(state.theme || DEFAULT_APP_THEME));
   } catch (e) {}
-  window.SyncManager?.markDirty();
   applyAppThemeToDom();
 }
 
