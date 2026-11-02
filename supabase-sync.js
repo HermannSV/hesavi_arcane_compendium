@@ -5,8 +5,8 @@
 
 // Configure your Supabase project credentials or supply them dynamically via localStorage / env
 const SUPABASE_CONFIG = {
-  url: localStorage.getItem('https://qtrggutoawglqaepfwiz.supabase.co') || '',
-  anonKey: localStorage.getItem('sb_publishable_3xHMBkJezS4Hpbfw88zwYQ_dyh9hypJ') || ''
+  url: localStorage.getItem('hesavi_supabase_url') || 'https://qtrggutoawglqaepfwiz.supabase.co',
+  anonKey: localStorage.getItem('hesavi_supabase_anon_key') || 'sb_publishable_3xHMBkJezS4Hpbfw88zwYQ_dyh9hypJ'
 };
 
 class HesaviSyncManager {
