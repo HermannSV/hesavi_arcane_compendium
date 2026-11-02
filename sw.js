@@ -2,7 +2,7 @@
  * Hesavi's Arcane Compendium - Offline-First PWA Service Worker
  * Compatible with GitHub Pages subdirectory hosting (relative './' scope).
  */
-const CACHE_NAME = 'hesavi-arcane-compendium-v4';
+const CACHE_NAME = 'hesavi-arcane-compendium-v5';
 
 // Core files to pre-cache on install. We cache each individually via Promise.allSettled
 // so whether your HTML file on GitHub Pages is named 'index.html' or
@@ -11,6 +11,7 @@ const PRECACHE_URLS = [
   './',
   './index.html',
   './hesavi_arcane_compendium_prod.html',
+  './supabase-sync.js',
   './manifest.json',
   './icon-192.png',
   './icon-512.png',
@@ -54,13 +55,22 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(req.url);
 
-  // Only handle same-origin requests and Google Fonts (for offline typography)
+  // -------------------------------------------------------------------------
+  // SUPABASE CLOUD & AUTH NETWORK BYPASS
+  // Never serve Supabase Auth or PostgreSQL DB queries from ServiceWorker cache
+  // -------------------------------------------------------------------------
+  if (url.hostname.includes('.supabase.co') || url.pathname.includes('/auth/v1') || url.pathname.includes('/rest/v1')) {
+    return; // Handled directly by browser network engine
+  }
+
+  // Only handle same-origin requests, CDN, and Google Fonts
   const isSameOrigin = url.origin === self.location.origin;
   const isGoogleFonts =
     url.hostname === 'fonts.googleapis.com' ||
     url.hostname === 'fonts.gstatic.com';
+  const isJsDelivrCdn = url.hostname === 'cdn.jsdelivr.net';
 
-  if (!isSameOrigin && !isGoogleFonts) return;
+  if (!isSameOrigin && !isGoogleFonts && !isJsDelivrCdn) return;
 
   // Navigation requests (HTML page load): Network-first with offline cache fallback
   if (req.mode === 'navigate') {
@@ -86,7 +96,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Static assets & Google Fonts: Cache-first with background network update (Stale-While-Revalidate)
+  // Static assets, CDN bundles & Google Fonts: Stale-While-Revalidate
   event.respondWith(
     caches.match(req).then((cachedResp) => {
       const fetchPromise = fetch(req)
