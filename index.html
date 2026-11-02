@@ -4,9 +4,15 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <meta name="theme-color" content="#12151a" />
+  <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self';" />
+  <meta name="apple-mobile-web-app-title" content="Arcane 5e" />
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png" />
+  <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png" />
+  <link rel="icon" type="image/png" sizes="512x512" href="./icon-512.png" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; connect-src 'self' https://fonts.googleapis.com https://fonts.gstatic.com; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self';" />
   <title>Hesavi's Arcane Compendium</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -184,6 +190,20 @@
     .bg-\[\#14171f\], .bg-\[\#14171f\]\/80, .bg-\[\#14171f\]\/90, .bg-\[\#10131a\], .bg-\[\#0f1218\], .bg-\[\#151922\] { background-color: var(--ddb-input-bg) !important; }
     .bg-\[\#c53131\] { background-color: var(--ddb-red) !important; }
     .hover\:bg-\[\#df3b3b\]:hover { background-color: var(--ddb-red-hover) !important; }
+
+    /* Ensure all pill & badge text stays centered horizontally and vertically, especially when wrapping on narrow mobile viewports */
+    span.rounded-full,
+    button.rounded-full,
+    span[class*="px-"][class*="rounded"] {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      line-height: 1.25;
+    }
+    .collapsible-header > div:first-child {
+      flex-wrap: wrap;
+    }
 
     /* Mobile Landscape (560px+) & Desktop (1024px+) Dual-Column Character Sheet Support */
     .dual-capable-flex { display: none; }
@@ -363,7 +383,7 @@
       </button>
       <button id="btn-game-log" type="button" onclick="toggleGameLogDrawer()" class="h-9 sm:h-10 px-3 sm:px-3.5 rounded-lg bg-[#232833] hover:bg-[#2c3340] border border-[#363e4f] text-xs font-bold text-amber-300 inline-flex items-center justify-center gap-1.5 transition-colors" title="Game Log (Last 15 Dice Rolls)">
         <span>Log</span>
-        <span id="game-log-count-badge" class="px-1.5 py-0.2 rounded-full bg-[#151820] border border-[#363e4f] text-[10px] font-extrabold text-amber-400 leading-tight">0</span>
+        <span id="game-log-count-badge" class="px-1.5 py-0.2 rounded-full bg-[#151820] border border-[#363e4f] text-[10px] font-extrabold text-amber-400 inline-flex items-center justify-center text-center leading-tight">0</span>
       </button>
     </div>
   </div>
@@ -9093,7 +9113,7 @@ function renderGlobalInlineDrawers() {
           <div class="min-w-0">
             <div class="flex items-center gap-2 flex-wrap">
               <h3 class="text-sm font-extrabold text-white">Game Log</h3>
-              <span class="px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/40 text-[10px] font-extrabold text-amber-300">${logItems.length} / ${MAX_ROLL_LOG}</span>
+              <span class="px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/40 text-[10px] font-extrabold text-amber-300 inline-flex items-center justify-center text-center leading-tight">${logItems.length} / ${MAX_ROLL_LOG}</span>
             </div>
             <p class="text-[10px] text-slate-400 truncate">Last ${MAX_ROLL_LOG} dice rolls</p>
           </div>
@@ -9511,13 +9531,13 @@ function renderLibraryTab() {
       </div>
 
       <div id="lib-homebrew-workshop-card" class="ddb-card overflow-hidden border-l-2 border-l-amber-400">
-        <div onclick="toggleContainerCollapse('lib_homebrew')" class="px-4 py-3 bg-[#151820] border-b border-[#2a303c] flex items-center justify-between collapsible-header">
-          <div class="flex items-center gap-2">
-            <span class="chevron-badge">${isContainerCollapsed('lib_homebrew') ? '&#x25B8;' : '&#x25BE;'}</span>
+        <div onclick="toggleContainerCollapse('lib_homebrew')" class="px-4 py-3 bg-[#151820] border-b border-[#2a303c] flex items-center justify-between gap-2 collapsible-header">
+          <div class="flex items-center gap-2 flex-wrap">
+            <span class="chevron-badge shrink-0">${isContainerCollapsed('lib_homebrew') ? '&#x25B8;' : '&#x25BE;'}</span>
             <span class="text-xs font-extrabold uppercase tracking-wider text-white">Homebrew Workshop</span>
-            <span class="px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-500/40 text-[10px] font-bold text-amber-300">${getTotalHomebrewCount()} / ${GUARDRAIL_CONFIG.MAX_HOMEBREW_ENTRIES.toLocaleString()} Custom Entries</span>
+            <span class="px-2.5 py-0.5 rounded-full bg-amber-500/20 border border-amber-500/40 text-[10px] font-bold text-amber-300 inline-flex items-center justify-center text-center leading-tight">${getTotalHomebrewCount()} / ${GUARDRAIL_CONFIG.MAX_HOMEBREW_ENTRIES.toLocaleString()} Custom Entries</span>
           </div>
-          <span class="text-[11px] text-slate-400">${isContainerCollapsed('lib_homebrew') ? 'Expand' : 'Collapse'}</span>
+          <span class="text-[11px] text-slate-400 shrink-0">${isContainerCollapsed('lib_homebrew') ? 'Expand' : 'Collapse'}</span>
         </div>
         ${isContainerCollapsed('lib_homebrew') ? '' : `
           <div class="p-4 space-y-3.5">
@@ -9610,7 +9630,7 @@ function renderLibraryTab() {
                       <span>${allBooksSelected ? 'Deselect All' : `Select All (${books.length})`}</span>
                     </label>
                     ${activeSelectedBooks.length > 0 ? `
-                      <span class="px-2 py-0.5 rounded-full bg-[#c53131]/20 border border-[#c53131]/50 text-[11px] font-extrabold text-amber-300">${activeSelectedBooks.length} Selected</span>
+                      <span class="px-2 py-0.5 rounded-full bg-[#c53131]/20 border border-[#c53131]/50 text-[11px] font-extrabold text-amber-300 inline-flex items-center justify-center text-center leading-tight">${activeSelectedBooks.length} Selected</span>
                     ` : `<span class="text-[11px] text-slate-400">Check multiple sourcebooks to delete in bulk, or click &times; on any book</span>`}
                   </div>
                   <div class="flex items-center gap-1.5 flex-wrap">
@@ -9663,7 +9683,7 @@ function renderLibraryTab() {
                             </button>
                           </div>
                           <div class="flex items-center gap-1.5 shrink-0">
-                            <span class="px-2.5 py-1 rounded-full bg-[#151820] border border-[#2e3543] text-xs font-bold text-amber-400">${count}</span>
+                            <span class="px-2.5 py-1 rounded-full bg-[#151820] border border-[#2e3543] text-xs font-bold text-amber-400 inline-flex items-center justify-center text-center leading-tight">${count}</span>
                             <button type="button" onclick="event.stopPropagation(); confirmRemoveSourcebook('${safeBookJs}')" class="w-7 h-7 rounded-lg ${isConfirming ? 'bg-rose-700 text-white' : 'bg-[#151820] hover:bg-rose-950 text-slate-400 hover:text-rose-300'} border border-[#2e3543] flex items-center justify-center text-xs font-bold transition-colors" title="Remove Sourcebook">
                               &times;
                             </button>
@@ -12534,7 +12554,7 @@ function renderCharactersTab() {
             </label>
           ` : ''}
           ${activeSelectedIds.length > 0 ? `
-            <span class="px-2 py-0.5 rounded-full bg-[#c53131]/20 border border-[#c53131]/50 text-[11px] font-extrabold text-amber-300">${activeSelectedIds.length} Selected</span>
+            <span class="px-2 py-0.5 rounded-full bg-[#c53131]/20 border border-[#c53131]/50 text-[11px] font-extrabold text-amber-300 inline-flex items-center justify-center text-center leading-tight">${activeSelectedIds.length} Selected</span>
           ` : ''}
         </div>
         <div class="flex items-center gap-2 flex-wrap">
@@ -13156,7 +13176,7 @@ function renderBuilderView() {
       <div class="ddb-card p-4 space-y-4">
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <h3 class="text-sm font-bold text-white uppercase tracking-wider">Step 3: Choose Class, Subclass &amp; Fighting Style</h3>
-          <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold ${isScUnlocked ? 'bg-emerald-950/80 border border-emerald-600/60 text-emerald-300' : 'bg-amber-950/80 border border-amber-600/60 text-amber-300'}">
+          <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold inline-flex items-center justify-center text-center leading-tight ${isScUnlocked ? 'bg-emerald-950/80 border border-emerald-600/60 text-emerald-300' : 'bg-amber-950/80 border border-amber-600/60 text-amber-300'}">
             ${isScUnlocked ? `${escHtml(cls.subclassTitle)} Active (Lvl ${scMinLevel}+)` : `${escHtml(cls.subclassTitle)} Unlocks at Lvl ${scMinLevel} (Previewing)`}
           </span>
         </div>
@@ -13332,7 +13352,7 @@ function renderBuilderView() {
             ${(ch.feats || []).map(fk => {
               const fObj = DB.feats.find(x => x.key === fk);
               return fObj ? `
-                <span class="px-2.5 py-1 rounded-full bg-[#232833] border border-[#384152] text-xs text-white flex items-center gap-1.5">
+                <span class="px-2.5 py-1 rounded-full bg-[#232833] border border-[#384152] text-xs text-white inline-flex items-center justify-center text-center leading-tight gap-1.5">
                   <span>${escHtml(fObj.name)}</span>
                   <button type="button" onclick="removeBuilderFeat('${fk}')" class="text-rose-400 font-bold">&times;</button>
                 </span>
@@ -15629,7 +15649,7 @@ function renderCharacterSheetView(ch) {
                 </div>
                 <span class="text-2xl sm:text-3xl font-extrabold text-white my-0.5">${fmtMod(mod)}</span>
                 <div class="flex flex-col items-center gap-1">
-                  <span class="px-2.5 py-0.5 rounded-full bg-[#111318] border border-[#323949] text-xs font-bold text-amber-400">${scVal}</span>
+                  <span class="px-2.5 py-0.5 rounded-full bg-[#111318] border border-[#323949] text-xs font-bold text-amber-400 inline-flex items-center justify-center text-center leading-tight">${scVal}</span>
                   ${renderAdvDisBadge(abNode, true)}
                 </div>
               </button>
@@ -16016,13 +16036,13 @@ function renderCharacterSheetView(ch) {
                   <div class="flex items-center gap-1.5 flex-wrap">
                     <span class="text-[10px] font-extrabold uppercase tracking-wider ${totalActiveCount > 0 ? 'text-emerald-400' : 'text-slate-400'}">Spell Utilities &amp; Effects (${totalActiveCount} Active)</span>
                     ${activeCombatToggles.map(tg => `
-                      <button type="button" onclick="toggleCharCombatFeature('${ch.id}', '${tg.key}', false)" class="px-2 py-0.5 rounded-full bg-amber-500/20 hover:bg-rose-950/80 border border-amber-500/60 hover:border-rose-500/60 text-[10px] font-extrabold text-amber-300 hover:text-rose-200 inline-flex items-center gap-1 transition-colors" title="Click to deactivate ${escHtml(tg.label)} (${escHtml(tg.desc)})">
+                      <button type="button" onclick="toggleCharCombatFeature('${ch.id}', '${tg.key}', false)" class="px-2 py-0.5 rounded-full bg-amber-500/20 hover:bg-rose-950/80 border border-amber-500/60 hover:border-rose-500/60 text-[10px] font-extrabold text-amber-300 hover:text-rose-200 inline-flex items-center justify-center text-center leading-tight gap-1 transition-colors" title="Click to deactivate ${escHtml(tg.label)} (${escHtml(tg.desc)})">
                         <span>${escHtml(tg.shortLabel || tg.label)}</span>
                         <span class="text-xs leading-none font-black">&times;</span>
                       </button>
                     `).join('')}
                     ${activeSpellEffs.map(eff => `
-                      <button type="button" onclick="toggleSpellCombatEffect('${ch.id}', '${eff.key}', false)" class="px-2 py-0.5 rounded-full bg-emerald-500/20 hover:bg-rose-950/80 border border-emerald-500/60 hover:border-rose-500/60 text-[10px] font-extrabold text-emerald-300 hover:text-rose-200 inline-flex items-center gap-1 transition-colors" title="Click to deactivate ${escHtml(eff.name)} (${escHtml(eff.desc)})">
+                      <button type="button" onclick="toggleSpellCombatEffect('${ch.id}', '${eff.key}', false)" class="px-2 py-0.5 rounded-full bg-emerald-500/20 hover:bg-rose-950/80 border border-emerald-500/60 hover:border-rose-500/60 text-[10px] font-extrabold text-emerald-300 hover:text-rose-200 inline-flex items-center justify-center text-center leading-tight gap-1 transition-colors" title="Click to deactivate ${escHtml(eff.name)} (${escHtml(eff.desc)})">
                         <span>${escHtml(eff.shortLabel)}</span>
                         <span class="text-xs leading-none font-black">&times;</span>
                       </button>
@@ -16726,13 +16746,13 @@ function renderCharacterSheetView(ch) {
     sectionHtml = `
       <div class="space-y-4">
         <div class="ddb-card p-3 sm:p-4 space-y-3">
-          <div onclick="toggleContainerCollapse('sec_notes')" class="flex items-center justify-between border-b border-[#2a303c] pb-2 collapsible-header">
-            <div class="flex items-center gap-2">
-              <span class="chevron-badge">${isContainerCollapsed('sec_notes') ? '&#x25B8;' : '&#x25BE;'}</span>
+          <div onclick="toggleContainerCollapse('sec_notes')" class="flex items-center justify-between gap-2 border-b border-[#2a303c] pb-2 collapsible-header">
+            <div class="flex items-center gap-2 flex-wrap">
+              <span class="chevron-badge shrink-0">${isContainerCollapsed('sec_notes') ? '&#x25B8;' : '&#x25BE;'}</span>
               <span class="text-xs font-extrabold uppercase tracking-wider text-white">Notes &amp; Session Journal</span>
-              <span class="px-1.5 py-0.5 rounded bg-[#232834] text-[10px] font-bold text-slate-300">${(ch.journalEntries || []).length} Saved</span>
+              <span class="px-2 py-0.5 rounded-full bg-[#232834] text-[10px] font-bold text-slate-300 inline-flex items-center justify-center text-center leading-tight">${(ch.journalEntries || []).length} Saved</span>
             </div>
-            <span class="text-[11px] text-slate-400">${isContainerCollapsed('sec_notes') ? 'Expand' : 'Collapse'}</span>
+            <span class="text-[11px] text-slate-400 shrink-0">${isContainerCollapsed('sec_notes') ? 'Expand' : 'Collapse'}</span>
           </div>
           ${isContainerCollapsed('sec_notes') ? '' : `
             <div class="space-y-2.5">
@@ -16969,7 +16989,7 @@ function renderCharacterSheetView(ch) {
             <div class="min-w-0">
               <div class="flex items-center gap-2 flex-wrap">
                 <h2 class="text-sm sm:text-lg font-extrabold text-white truncate leading-tight">${escHtml(ch.name || 'Unnamed Hero')}</h2>
-                <span class="px-2 py-0.5 rounded-full bg-[#14171f] border border-[#323949] text-[10px] font-extrabold text-amber-400 shrink-0">Lvl ${ch.level}</span>
+                <span class="px-2 py-0.5 rounded-full bg-[#14171f] border border-[#323949] text-[10px] font-extrabold text-amber-400 inline-flex items-center justify-center text-center leading-tight shrink-0">Lvl ${ch.level}</span>
               </div>
               <div class="text-[11px] sm:text-xs text-slate-300 truncate mt-0.5">
                 ${escHtml(sr ? sr.name : (race ? race.name : ''))} &bull; ${escHtml(cls ? cls.name : '')}${sc ? ` (${escHtml(sc.name)})` : ''}
@@ -17856,7 +17876,7 @@ function renderActiveMagicItemBenefitsSummaryCard(ch, magicBenefits) {
         <div class="p-3.5 space-y-2.5 text-xs">
           ${pills.length > 0 ? `
             <div class="flex flex-wrap gap-1.5">
-              ${pills.map(p => `<span class="px-2 py-0.5 rounded-full bg-purple-950/60 border border-purple-500/40 text-purple-200 text-[11px] font-bold">${escHtml(p)}</span>`).join('')}
+              ${pills.map(p => `<span class="px-2.5 py-0.5 rounded-full bg-purple-950/60 border border-purple-500/40 text-purple-200 text-[11px] font-bold inline-flex items-center justify-center text-center leading-tight">${escHtml(p)}</span>`).join('')}
             </div>
           ` : ''}
           ${hasUnattuned ? `
@@ -19739,18 +19759,17 @@ function renderSettingsTab() {
             <div class="ddb-card-alt p-3.5 space-y-3">
               <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                 <div>
-                  <h4 class="text-sm font-bold text-white">3. Instant Copy / Paste Sync Code</h4>
-                  <p class="text-xs text-slate-400 mt-0.5">Copy this JSON sync block to your clipboard, or paste a sync block from another device and choose Merge or Replace:</p>
+                  <h4 class="text-sm font-bold text-white">3. Instant Copy Sync Code</h4>
+                  <p class="text-xs text-slate-400 mt-0.5">Copy this JSON sync block to your clipboard for backup or transfer:</p>
                 </div>
-                <button type="button" onclick="copySyncTextNow()" class="px-3.5 py-1.5 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-xs font-bold text-amber-400 shrink-0 self-start sm:self-auto">
+                <button type="button" onclick="copySyncTextNow()" class="hidden sm:flex items-center justify-center text-center leading-tight px-3.5 py-1.5 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-xs font-bold text-amber-400 shrink-0 self-start sm:self-auto">
                   Copy Sync JSON
                 </button>
               </div>
               <textarea id="sync-json-textarea" rows="7" class="w-full p-3 rounded-xl bg-[#14171f] border border-[#323949] font-mono text-xs text-slate-200">${escHtml(syncPayload)}</textarea>
-              <div class="flex flex-wrap items-center justify-end gap-2">
-                <button type="button" onclick="importSyncFromTextarea('merge')" class="px-4 py-2 rounded-xl ddb-btn-primary text-xs font-bold">Import &amp; Merge Backup</button>
-                <button type="button" onclick="importSyncFromTextarea('replace')" class="px-4 py-2 rounded-xl bg-[#232833] hover:bg-rose-950 border border-[#384152] text-xs font-bold text-rose-300">Replace All Data</button>
-              </div>
+              <button type="button" onclick="copySyncTextNow()" class="sm:hidden inline-flex items-center justify-center text-center leading-tight px-3.5 py-1.5 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-xs font-bold text-amber-400">
+                Copy Sync JSON
+              </button>
             </div>
           </div>
         `}
@@ -19772,11 +19791,11 @@ function renderStorageUsageMeterHtml() {
 
   return `
     <div class="ddb-card overflow-hidden ${nearQuota ? 'border-2 border-rose-500' : 'border-l-2 border-l-emerald-500'}">
-      <div onclick="toggleContainerCollapse('settings_storage')" class="px-4 py-3 bg-[#151820] border-b border-[#2a303c] flex items-center justify-between collapsible-header">
+      <div onclick="toggleContainerCollapse('settings_storage')" class="px-4 py-3 bg-[#151820] border-b border-[#2a303c] flex items-center justify-between gap-2 collapsible-header">
         <div class="flex items-center gap-2 flex-wrap">
-          <span class="chevron-badge">${isContainerCollapsed('settings_storage') ? '&#x25B8;' : '&#x25BE;'}</span>
+          <span class="chevron-badge shrink-0">${isContainerCollapsed('settings_storage') ? '&#x25B8;' : '&#x25BE;'}</span>
           <h3 class="text-xs font-extrabold uppercase tracking-wider text-white">Device Storage Usage &amp; Guardrail Thresholds</h3>
-          <span class="px-2 py-0.5 rounded-full ${nearQuota ? 'bg-rose-500/20 border border-rose-500/50 text-rose-300' : 'bg-emerald-500/20 border border-emerald-500/40 text-emerald-300'} text-[10px] font-extrabold">
+          <span class="px-2.5 py-0.5 rounded-full ${nearQuota ? 'bg-rose-500/20 border border-rose-500/50 text-rose-300' : 'bg-emerald-500/20 border border-emerald-500/40 text-emerald-300'} text-[10px] font-extrabold inline-flex items-center justify-center text-center leading-tight">
             ${escHtml(est.usageMB || '0.00')} MB Used${est.quotaMB ? ` / ${escHtml(est.quotaMB)} MB Quota (${est.percent}%)` : ''}
           </span>
         </div>
@@ -21561,6 +21580,29 @@ window.addEventListener('DOMContentLoaded', async () => {
   await refreshStorageEstimate();
   renderApp();
 });
+
+// PWA Service Worker Registration (active on HTTPS / GitHub Pages and localhost)
+if ('serviceWorker' in navigator && (window.location.protocol === 'https:' || window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('./sw.js', { scope: './' })
+      .then((registration) => {
+        registration.addEventListener('updatefound', () => {
+          const installingWorker = registration.installing;
+          if (!installingWorker) return;
+          installingWorker.addEventListener('statechange', () => {
+            if (installingWorker.state === 'installed' && navigator.serviceWorker.controller) {
+              if (typeof showStatusToast === 'function') {
+                showStatusToast('New app version cached for offline use. Refresh to update.');
+              }
+            }
+          });
+        });
+      })
+      .catch((err) => {
+        console.warn('Service Worker registration skipped:', err);
+      });
+  });
+}
 
   </script>
 </body>
