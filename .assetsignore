@@ -1,4 +1,11 @@
 _worker.js
 worker.js
 wrangler.jsonc
+wrangler.toml
 .assetsignore
+_redirects
+_headers
+.git
+.github
+.wrangler
+node_modules
