@@ -16,7 +16,7 @@ const CONFIG = {
   ENABLED: true,
 
   // Your secret passkey. Change this word anytime to INSTANTLY revoke access for all testers!
-  SECRET_PASSKEY: "arcane-alpha-2024",
+  SECRET_PASSKEY: "arcane-beta-2026",
 
   // How many days a tester stays authorized on their device before having to unlock again
   SESSION_DAYS: 30,
