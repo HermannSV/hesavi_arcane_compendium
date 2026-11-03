@@ -1,25 +1,38 @@
-// Verdant PWA Service Worker — Production Edge Bundle (v2.4)
-const CACHE_NAME = 'verdant-pwa-v2.4';
-const APP_SHELL_ASSETS = [
+/**
+ * Hesavi's Arcane Compendium - Offline-First PWA Service Worker
+ * Compatible with GitHub Pages subdirectory hosting (relative './' scope).
+ */
+const CACHE_NAME = 'hesavi-arcane-compendium-v7';
+
+// Core files to pre-cache on install. We cache each individually via Promise.allSettled
+// so whether your HTML file on GitHub Pages is named 'index.html' or
+// 'hesavi_arcane_compendium_prod.html', installation succeeds cleanly.
+const PRECACHE_URLS = [
   './',
   './index.html',
+  './hesavi_arcane_compendium_prod.html',
   './manifest.json',
-  './favicon.ico',
-  './icons/icon.svg',
-  './icons/icon-192.png',
-  './icons/icon-512.png',
-  './icons/icon-maskable-192.png',
-  './icons/icon-maskable-512.png',
-  './icons/apple-touch-icon.png',
-  './icons/favicon-32x32.png',
-  'https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap'
+  './icon-192.png',
+  './icon-512.png',
+  './apple-touch-icon.png'
 ];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME)
-      .then((cache) => cache.addAll(APP_SHELL_ASSETS))
-      .then(() => self.skipWaiting())
+    caches.open(CACHE_NAME).then(async (cache) => {
+      await Promise.allSettled(
+        PRECACHE_URLS.map(async (url) => {
+          try {
+            const response = await fetch(url, { cache: 'reload' });
+            if (response && response.ok) {
+              await cache.put(url, response);
+            }
+          } catch (_) {
+            // Ignore optional alias URLs that do not exist on this host
+          }
+        })
+      );
+    }).then(() => self.skipWaiting())
   );
 });
 
@@ -27,76 +40,66 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys().then((keys) =>
       Promise.all(
-        keys.map((key) => {
-          if (key !== CACHE_NAME) {
-            return caches.delete(key);
-          }
-        })
+        keys
+          .filter((key) => key !== CACHE_NAME)
+          .map((key) => caches.delete(key))
       )
     ).then(() => self.clients.claim())
   );
 });
 
-self.addEventListener('message', (event) => {
-  if (event.data && event.data.type === 'SKIP_WAITING') {
-    self.skipWaiting();
-  }
-});
-
 self.addEventListener('fetch', (event) => {
-  if (event.request.method !== 'GET') return;
+  const req = event.request;
+  if (req.method !== 'GET') return;
 
-  const url = new URL(event.request.url);
+  const url = new URL(req.url);
 
-  // Never cache direct Gemini AI inference calls
-  if (url.hostname.includes('googleapis.com') && url.pathname.includes('generateContent')) {
-    return;
-  }
+  // Only handle same-origin requests and Google Fonts (for offline typography)
+  const isSameOrigin = url.origin === self.location.origin;
+  const isGoogleFonts =
+    url.hostname === 'fonts.googleapis.com' ||
+    url.hostname === 'fonts.gstatic.com';
 
-  // Open-Meteo Weather & Geocoding API: Network-first with offline cache fallback
-  if (url.hostname.includes('open-meteo.com')) {
+  if (!isSameOrigin && !isGoogleFonts) return;
+
+  // Navigation requests (HTML page load): Network-first with offline cache fallback
+  if (req.mode === 'navigate') {
     event.respondWith(
-      fetch(event.request)
-        .then((response) => {
-          if (response && response.status === 200) {
-            const copy = response.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
+      fetch(req)
+        .then((networkResp) => {
+          if (networkResp && networkResp.ok) {
+            const copy = networkResp.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));
           }
-          return response;
+          return networkResp;
         })
-        .catch(() => caches.match(event.request))
+        .catch(async () => {
+          const cache = await caches.open(CACHE_NAME);
+          return (
+            (await cache.match(req)) ||
+            (await cache.match('./index.html')) ||
+            (await cache.match('./hesavi_arcane_compendium_prod.html')) ||
+            (await cache.match('./'))
+          );
+        })
     );
     return;
   }
 
-  // HTML Navigation requests: Network-first falling back to cached ./index.html
-  if (event.request.mode === 'navigate') {
-    event.respondWith(
-      fetch(event.request)
-        .then((response) => {
-          const copy = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put('./index.html', copy));
-          return response;
-        })
-        .catch(() => caches.match('./index.html') || caches.match('./'))
-    );
-    return;
-  }
-
-  // Static Assets & Fonts: Stale-While-Revalidate
+  // Static assets & Google Fonts: Cache-first with background network update (Stale-While-Revalidate)
   event.respondWith(
-    caches.match(event.request).then((cachedResponse) => {
-      const fetchPromise = fetch(event.request)
-        .then((networkResponse) => {
-          if (networkResponse && networkResponse.status === 200) {
-            const copy = networkResponse.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
+    caches.match(req).then((cachedResp) => {
+      const fetchPromise = fetch(req)
+        .then((networkResp) => {
+          if (networkResp && (networkResp.ok || networkResp.type === 'opaque')) {
+            const copy = networkResp.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));
           }
-          return networkResponse;
+          return networkResp;
         })
-        .catch(() => cachedResponse);
+        .catch(() => cachedResp);
 
-      return cachedResponse || fetchPromise;
+      return cachedResp || fetchPromise;
     })
   );
 });
