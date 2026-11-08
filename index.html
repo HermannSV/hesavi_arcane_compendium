@@ -496,6 +496,7 @@ const UPLOADED_BOOKS_STORAGE_KEY = 'dnd5e_companion_uploaded_books_v1';
 const REMOVED_BOOKS_STORAGE_KEY = 'dnd5e_companion_removed_books_v1';
 const THEME_STORAGE_KEY = 'dnd5e_companion_theme_v2';
 const ROLL_LOG_STORAGE_KEY = 'dnd5e_companion_roll_log_v1';
+const VAULT_CONFIG_STORAGE_KEY = 'dnd5e_companion_vault_config_v1';
 const MAX_ROLL_LOG = 15;
 
 const ABILITIES = [
@@ -710,6 +711,19 @@ const state = {
   homebrew: { spells: [], items: [], feats: [], monsters: [] },
   homebrewOnlyFilter: false,
   syncIncludeSourcebooks: true,
+  vaultSync: {
+    code: '',
+    draftCode: '',
+    nickname: '',
+    syncBooks: true,
+    status: 'idle', // 'idle' | 'syncing' | 'synced' | 'error' | 'needs_kv'
+    statusText: 'Local Only (No Vault Code)',
+    lastSyncAt: null,
+    lastSyncBy: '',
+    lastSyncedBooksFp: '',
+    errorMsg: '',
+    tombstones: { chars: {}, homebrew: {}, books: {} }
+  },
   theme: null,
   rollModeOverride: 'auto', // 'auto' | 'adv' | 'dis' | 'normal'
   storageEstimate: {
@@ -1120,9 +1134,18 @@ async function loadCharacters() {
   }
 }
 
-async function saveCharacters() {
+async function saveCharacters(skipVaultAutoSync) {
   try {
-    const validated = sanitizeCharactersArray(state.characters || []);
+    const nowTs = Date.now();
+    const nick = (state.vaultSync && state.vaultSync.nickname) ? state.vaultSync.nickname : '';
+    const validated = sanitizeCharactersArray(state.characters || []).map(ch => {
+      if (!ch.updatedAt) ch.updatedAt = nowTs;
+      if (nick && state.activeCharacterId === ch.id) {
+        ch.updatedAt = nowTs;
+        ch.updatedBy = nick;
+      }
+      return ch;
+    });
     state.characters = validated;
     await idbStorage.set(STORAGE_KEY, validated);
     await idbStorage.clear(idbStorage.CHAR_STORE);
@@ -1132,6 +1155,9 @@ async function saveCharacters() {
       }
     }
     try { localStorage.removeItem(STORAGE_KEY); } catch (e) {}
+    if (!skipVaultAutoSync && typeof scheduleVaultAutoSync === 'function') {
+      scheduleVaultAutoSync(false);
+    }
   } catch (e) {
     // Ignore storage errors in restricted environments
   }
@@ -1243,6 +1269,9 @@ async function saveSourcebookState() {
       await idbStorage.set(REMOVED_BOOKS_STORAGE_KEY, validRem);
     }
     try { localStorage.removeItem(REMOVED_BOOKS_STORAGE_KEY); } catch (e) {}
+    if (typeof scheduleVaultAutoSync === 'function') {
+      scheduleVaultAutoSync(true);
+    }
   } catch (e) {}
 }
 
@@ -1506,7 +1535,7 @@ async function loadHomebrew() {
   syncHomebrewIntoDB();
 }
 
-async function saveHomebrew() {
+async function saveHomebrew(skipVaultAutoSync) {
   try {
     state.homebrew = validateHomebrewSchema(state.homebrew);
     if (getTotalHomebrewCount() === 0) {
@@ -1515,6 +1544,9 @@ async function saveHomebrew() {
       await idbStorage.set(HOMEBREW_STORAGE_KEY, state.homebrew);
     }
     try { localStorage.removeItem(HOMEBREW_STORAGE_KEY); } catch (e) {}
+    if (!skipVaultAutoSync && typeof scheduleVaultAutoSync === 'function') {
+      scheduleVaultAutoSync(false);
+    }
   } catch (e) {
     // Ignore storage errors
   }
@@ -9409,6 +9441,7 @@ function confirmRemoveSourcebook(bookName) {
 async function purgeSingleSourcebookFromState(bookName) {
   const target = normalizeSourcebookName(bookName);
   const targetLower = target.toLowerCase();
+  if (typeof recordVaultTombstone === 'function') recordVaultTombstone('books', targetLower);
   // Remove matching top-level packs and prune matching sub-entries inside multi-book packs
   const nextPacks = [];
   (state.uploadedSourcebooks || []).forEach(p => {
@@ -12998,6 +13031,7 @@ function confirmDeleteCharacter(charId) {
 }
 
 async function deleteCharacterNow(charId) {
+  if (typeof recordVaultTombstone === 'function') recordVaultTombstone('chars', charId);
   state.characters = state.characters.filter(x => x.id !== charId);
   if (state.activeCharacterId === charId) state.activeCharacterId = null;
   state.confirmDeleteCharId = null;
@@ -13063,6 +13097,9 @@ async function deleteSelectedCharactersNow() {
   const toDelete = Array.from(new Set((state.selectedCharacterIds || []).filter(id => existingIds.has(id))));
   if (toDelete.length === 0) return;
   const deleteSet = new Set(toDelete);
+  if (typeof recordVaultTombstone === 'function') {
+    toDelete.forEach(cid => recordVaultTombstone('chars', cid));
+  }
   state.characters = (state.characters || []).filter(c => !deleteSet.has(c.id));
   if (state.activeCharacterId && deleteSet.has(state.activeCharacterId)) {
     state.activeCharacterId = null;
@@ -14777,6 +14814,8 @@ function saveBuiltCharacter() {
   if (!ch.name || !ch.name.trim()) {
     ch.name = 'Unnamed Adventurer';
   }
+  ch.updatedAt = Date.now();
+  if (state.vaultSync && state.vaultSync.nickname) ch.updatedBy = state.vaultSync.nickname;
   const idx = state.characters.findIndex(x => x.id === ch.id);
   if (idx >= 0) {
     state.characters[idx] = ch;
@@ -19690,11 +19729,14 @@ function loadAppTheme() {
   applyAppThemeToDom();
 }
 
-function saveAppTheme() {
+function saveAppTheme(skipVaultAutoSync) {
   try {
     localStorage.setItem(THEME_STORAGE_KEY, JSON.stringify(state.theme || DEFAULT_APP_THEME));
   } catch (e) {}
   applyAppThemeToDom();
+  if (!skipVaultAutoSync && typeof scheduleVaultAutoSync === 'function') {
+    scheduleVaultAutoSync(false);
+  }
 }
 
 function applyAppThemeToDom() {
@@ -19824,6 +19866,7 @@ function renderSettingsTab() {
         </div>
         ${isContainerCollapsed('settings_sync') ? '' : `
           <div class="p-4 space-y-4">
+            ${renderArcaneVaultSyncCardHtml()}
             <div class="ddb-card-alt p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div class="space-y-1.5">
                 <h4 class="text-sm font-bold text-white">1. Export / Download Full Backup (.json)</h4>
@@ -20949,6 +20992,7 @@ function saveHomebrewModalEntry() {
 
 function deleteHomebrewEntry(cat, keyOrName) {
   if (!state.homebrew || !Array.isArray(state.homebrew[cat])) return;
+  if (typeof recordVaultTombstone === 'function') recordVaultTombstone('homebrew', String(keyOrName || '').toLowerCase());
   state.homebrew[cat] = state.homebrew[cat].filter(x => x.key !== keyOrName && x.name !== keyOrName);
   saveHomebrew();
   closeModal();
@@ -21904,17 +21948,662 @@ function initMobileSwipeNavigation() {
   }, { passive: true });
 }
 
+
+// ============================================================================
+// Arcane Vault Code Sync Engine (Cloudflare Workers KV + E2E AES-GCM + Gzip)
+// ============================================================================
+
+let _vaultDebounceTimer = null;
+let _vaultPendingIncludeBooks = false;
+let _vaultSyncInFlight = false;
+
+function loadVaultSyncConfig() {
+  try {
+    const raw = localStorage.getItem(VAULT_CONFIG_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') {
+        state.vaultSync.code = typeof parsed.code === 'string' ? parsed.code.trim() : '';
+        state.vaultSync.draftCode = state.vaultSync.code;
+        state.vaultSync.nickname = typeof parsed.nickname === 'string' ? parsed.nickname.trim() : '';
+        state.vaultSync.syncBooks = parsed.syncBooks !== false;
+        state.vaultSync.lastSyncAt = parsed.lastSyncAt || null;
+        state.vaultSync.lastSyncBy = parsed.lastSyncBy || '';
+        state.vaultSync.lastSyncedBooksFp = parsed.lastSyncedBooksFp || '';
+        if (parsed.tombstones && typeof parsed.tombstones === 'object') {
+          state.vaultSync.tombstones = {
+            chars: Object.assign({}, parsed.tombstones.chars || {}),
+            homebrew: Object.assign({}, parsed.tombstones.homebrew || {}),
+            books: Object.assign({}, parsed.tombstones.books || {})
+          };
+        }
+      }
+    }
+  } catch (e) {}
+  if (state.vaultSync.code) {
+    state.vaultSync.status = 'synced';
+    state.vaultSync.statusText = state.vaultSync.lastSyncAt
+      ? `Connected (${formatVaultRelativeTime(state.vaultSync.lastSyncAt)})`
+      : 'Connected to Vault';
+  } else {
+    state.vaultSync.status = 'idle';
+    state.vaultSync.statusText = 'Local Only (No Vault Code)';
+  }
+}
+
+function saveVaultSyncConfig() {
+  try {
+    localStorage.setItem(VAULT_CONFIG_STORAGE_KEY, JSON.stringify({
+      code: state.vaultSync.code || '',
+      nickname: state.vaultSync.nickname || '',
+      syncBooks: state.vaultSync.syncBooks !== false,
+      lastSyncAt: state.vaultSync.lastSyncAt || null,
+      lastSyncBy: state.vaultSync.lastSyncBy || '',
+      lastSyncedBooksFp: state.vaultSync.lastSyncedBooksFp || '',
+      tombstones: state.vaultSync.tombstones || { chars: {}, homebrew: {}, books: {} }
+    }));
+  } catch (e) {}
+}
+
+function recordVaultTombstone(category, idOrKey) {
+  if (!idOrKey) return;
+  if (!state.vaultSync.tombstones) {
+    state.vaultSync.tombstones = { chars: {}, homebrew: {}, books: {} };
+  }
+  if (!state.vaultSync.tombstones[category]) {
+    state.vaultSync.tombstones[category] = {};
+  }
+  state.vaultSync.tombstones[category][String(idOrKey)] = Date.now();
+  saveVaultSyncConfig();
+}
+
+function formatVaultRelativeTime(ts) {
+  if (!ts) return 'never';
+  const diffSec = Math.max(0, Math.floor((Date.now() - Number(ts)) / 1000));
+  if (diffSec < 15) return 'just now';
+  if (diffSec < 60) return `${diffSec}s ago`;
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin}m ago`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr}h ago`;
+  return new Date(Number(ts)).toLocaleDateString();
+}
+
+function computeBooksFingerprint(booksArr) {
+  const list = Array.isArray(booksArr) ? booksArr : (state.uploadedSourcebooks || []);
+  if (list.length === 0) return 'empty';
+  return list
+    .map(b => `${normalizeSourcebookName(b.bookName).toLowerCase()}:${countNormalizedPackEntries(b.data)}`)
+    .sort()
+    .join('|');
+}
+
+function generateNewArcaneVaultCode() {
+  const inp = document.getElementById('vault-code-input');
+  let base = inp ? inp.value.trim().toLowerCase() : (state.vaultSync.draftCode || '').trim().toLowerCase();
+  // Strip any existing 4-char suffix if present
+  base = base.replace(/-[a-z0-9]{4}$/i, '').replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '');
+  if (!base) {
+    const prefixes = ['shadowfell-party', 'arcane-sanctum', 'candlekeep-tome', 'feywild-realm', 'eldritch-vault'];
+    base = prefixes[Math.floor(Math.random() * prefixes.length)];
+  }
+  const chars = '23456789abcdefghjkmnpqrstuvwxyz';
+  let suffix = '';
+  const rand = new Uint8Array(4);
+  if (window.crypto && window.crypto.getRandomValues) {
+    window.crypto.getRandomValues(rand);
+    for (let i = 0; i < 4; i++) suffix += chars[rand[i] % chars.length];
+  } else {
+    for (let i = 0; i < 4; i++) suffix += chars[Math.floor(Math.random() * chars.length)];
+  }
+  const fullCode = `${base}-${suffix}`;
+  state.vaultSync.draftCode = fullCode;
+  if (inp) inp.value = fullCode;
+  showStatusToast(`Generated unique Vault Code: ${fullCode}`);
+}
+
+function copyActiveVaultCode() {
+  const inp = document.getElementById('vault-code-input');
+  const code = (inp && inp.value.trim()) || state.vaultSync.code || state.vaultSync.draftCode;
+  if (!code) {
+    showStatusToast('Enter or generate a Vault Code first.');
+    return;
+  }
+  copyTextToClipboard(code, `Copied Vault Code "${code}" to clipboard!`);
+}
+
+function uint8ToBase64(bytes) {
+  let binary = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
+function base64ToUint8(b64) {
+  const binary = atob(b64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+async function computeVaultIdHash(vaultCode) {
+  const norm = String(vaultCode || '').trim().toLowerCase();
+  const data = new TextEncoder().encode('hesavi-arcane-vault-id-v1:' + norm);
+  const hashBuf = await crypto.subtle.digest('SHA-256', data);
+  return Array.from(new Uint8Array(hashBuf)).map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function deriveVaultAesKey(vaultCode, saltBytes) {
+  const norm = String(vaultCode || '').trim().toLowerCase();
+  const keyMaterial = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode('hesavi-arcane-vault-enc-v1:' + norm),
+    { name: 'PBKDF2' },
+    false,
+    ['deriveKey']
+  );
+  return crypto.subtle.deriveKey(
+    {
+      name: 'PBKDF2',
+      salt: saltBytes,
+      iterations: 100000,
+      hash: 'SHA-256'
+    },
+    keyMaterial,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['encrypt', 'decrypt']
+  );
+}
+
+async function compressVaultBytes(rawBytes) {
+  if (typeof CompressionStream === 'undefined') {
+    return { bytes: rawBytes, compressed: false };
+  }
+  try {
+    const cs = new CompressionStream('gzip');
+    const writer = cs.writable.getWriter();
+    writer.write(rawBytes);
+    writer.close();
+    const buf = await new Response(cs.readable).arrayBuffer();
+    return { bytes: new Uint8Array(buf), compressed: true };
+  } catch (e) {
+    return { bytes: rawBytes, compressed: false };
+  }
+}
+
+async function decompressVaultBytes(bytes, isCompressed) {
+  if (!isCompressed || typeof DecompressionStream === 'undefined') {
+    return bytes;
+  }
+  const ds = new DecompressionStream('gzip');
+  const writer = ds.writable.getWriter();
+  writer.write(bytes);
+  writer.close();
+  const buf = await new Response(ds.readable).arrayBuffer();
+  return new Uint8Array(buf);
+}
+
+async function encryptVaultObject(obj, vaultCode) {
+  const jsonStr = JSON.stringify(obj);
+  const rawBytes = new TextEncoder().encode(jsonStr);
+  const { bytes, compressed } = await compressVaultBytes(rawBytes);
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const key = await deriveVaultAesKey(vaultCode, salt);
+  const cipherBuf = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, bytes);
+  return {
+    cipherText: uint8ToBase64(new Uint8Array(cipherBuf)),
+    iv: uint8ToBase64(iv),
+    salt: uint8ToBase64(salt),
+    compressed
+  };
+}
+
+async function decryptVaultRecord(record, vaultCode) {
+  if (!record || !record.cipherText || !record.iv || !record.salt) return null;
+  const salt = base64ToUint8(record.salt);
+  const iv = base64ToUint8(record.iv);
+  const cipherBytes = base64ToUint8(record.cipherText);
+  const key = await deriveVaultAesKey(vaultCode, salt);
+  const plainBuf = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, cipherBytes);
+  const decompressed = await decompressVaultBytes(new Uint8Array(plainBuf), Boolean(record.compressed));
+  const jsonStr = new TextDecoder().decode(decompressed);
+  return JSON.parse(jsonStr);
+}
+
+async function mergeRemoteVaultIntoLocal(remoteState, remoteBooksArr) {
+  if (!remoteState || typeof remoteState !== 'object') return { mergedChars: 0, mergedHb: 0, mergedBooks: 0 };
+
+  // 1. Merge deletion tombstones
+  const localTombs = state.vaultSync.tombstones || { chars: {}, homebrew: {}, books: {} };
+  const remoteTombs = remoteState.tombstones || { chars: {}, homebrew: {}, books: {} };
+  ['chars', 'homebrew', 'books'].forEach(cat => {
+    if (!localTombs[cat]) localTombs[cat] = {};
+    const rCat = remoteTombs[cat] || {};
+    Object.keys(rCat).forEach(k => {
+      localTombs[cat][k] = Math.max(Number(localTombs[cat][k] || 0), Number(rCat[k] || 0));
+    });
+  });
+  state.vaultSync.tombstones = localTombs;
+
+  // 2. ID-based Character Merge (respecting updatedAt and deletion tombstones)
+  const charMap = new Map();
+  (state.characters || []).forEach(c => {
+    if (!c || !c.id) return;
+    const delTs = Number(localTombs.chars[c.id] || 0);
+    if (delTs > Number(c.updatedAt || 0)) return;
+    charMap.set(c.id, c);
+  });
+
+  const incomingChars = sanitizeCharactersArray(remoteState.characters || []);
+  incomingChars.forEach(rc => {
+    if (!rc || !rc.id) return;
+    const delTs = Number(localTombs.chars[rc.id] || 0);
+    const rcTs = Number(rc.updatedAt || 1);
+    if (delTs > rcTs) return;
+    const existing = charMap.get(rc.id);
+    if (!existing || rcTs >= Number(existing.updatedAt || 0)) {
+      charMap.set(rc.id, rc);
+    }
+  });
+  state.characters = Array.from(charMap.values()).slice(0, GUARDRAIL_CONFIG.MAX_CHARACTERS);
+  await saveCharacters(true);
+
+  // 3. ID-based Homebrew Merge
+  let mergedHbCount = 0;
+  if (remoteState.homebrew && typeof remoteState.homebrew === 'object') {
+    const validatedHb = validateHomebrewSchema(remoteState.homebrew);
+    ['spells', 'items', 'feats', 'monsters'].forEach(cat => {
+      const hbMap = new Map();
+      (state.homebrew[cat] || []).forEach(item => {
+        const k = (item.key || item.name || '').toLowerCase();
+        if (!k) return;
+        const delTs = Number(localTombs.homebrew[k] || 0);
+        if (delTs > Number(item.updatedAt || 0)) return;
+        hbMap.set(k, item);
+      });
+      (validatedHb[cat] || []).forEach(rItem => {
+        const k = (rItem.key || rItem.name || '').toLowerCase();
+        if (!k) return;
+        const delTs = Number(localTombs.homebrew[k] || 0);
+        const rTs = Number(rItem.updatedAt || 1);
+        if (delTs > rTs) return;
+        const existing = hbMap.get(k);
+        if (!existing || rTs >= Number(existing.updatedAt || 0)) {
+          hbMap.set(k, rItem);
+        }
+      });
+      state.homebrew[cat] = Array.from(hbMap.values());
+      mergedHbCount += state.homebrew[cat].length;
+    });
+    await saveHomebrew(true);
+  }
+
+  // 4. Merge Uploaded Sourcebooks (if remoteBooksArr was downloaded)
+  let mergedBooksCount = (state.uploadedSourcebooks || []).length;
+  if (Array.isArray(remoteBooksArr)) {
+    const bookMap = new Map();
+    (state.uploadedSourcebooks || []).forEach(pack => {
+      const valid = validateSourcebookPackSchema(pack);
+      if (!valid) return;
+      const bKey = normalizeSourcebookName(valid.bookName).toLowerCase();
+      const delTs = Number(localTombs.books[bKey] || 0);
+      const packTs = Date.parse(valid.uploadedAt || '') || 1;
+      if (delTs > packTs) return;
+      bookMap.set(bKey, valid);
+    });
+    remoteBooksArr.forEach(rPack => {
+      const valid = validateSourcebookPackSchema(rPack);
+      if (!valid) return;
+      const bKey = normalizeSourcebookName(valid.bookName).toLowerCase();
+      const delTs = Number(localTombs.books[bKey] || 0);
+      const rTs = Date.parse(valid.uploadedAt || '') || 1;
+      if (delTs > rTs) return;
+      const existing = bookMap.get(bKey);
+      const exTs = existing ? (Date.parse(existing.uploadedAt || '') || 0) : 0;
+      if (!existing || rTs >= exTs) {
+        bookMap.set(bKey, valid);
+      }
+    });
+    state.uploadedSourcebooks = Array.from(bookMap.values());
+    mergedBooksCount = state.uploadedSourcebooks.length;
+  } else {
+    // Still prune any locally loaded book that was tombstoned remotely
+    state.uploadedSourcebooks = (state.uploadedSourcebooks || []).filter(pack => {
+      const bKey = normalizeSourcebookName(pack.bookName).toLowerCase();
+      const delTs = Number(localTombs.books[bKey] || 0);
+      const packTs = Date.parse(pack.uploadedAt || '') || 1;
+      return delTs <= packTs;
+    });
+  }
+
+  if (Array.isArray(remoteState.removedSourcebooks)) {
+    const remSet = new Set([...(state.removedSourcebooks || []), ...remoteState.removedSourcebooks].map(normalizeSourcebookName));
+    state.removedSourcebooks = Array.from(remSet);
+  }
+
+  await saveSourcebookState();
+  rebuildActiveDB();
+  await refreshStorageEstimate();
+
+  return {
+    mergedChars: state.characters.length,
+    mergedHb: mergedHbCount,
+    mergedBooks: mergedBooksCount
+  };
+}
+
+function scheduleVaultAutoSync(booksChanged) {
+  if (!state.vaultSync || !state.vaultSync.code) return;
+  if (booksChanged) _vaultPendingIncludeBooks = true;
+  if (_vaultDebounceTimer) clearTimeout(_vaultDebounceTimer);
+  const delayMs = booksChanged ? 2500 : 10000;
+  _vaultDebounceTimer = setTimeout(() => {
+    _vaultDebounceTimer = null;
+    const incBooks = _vaultPendingIncludeBooks;
+    _vaultPendingIncludeBooks = false;
+    syncWithArcaneVaultNow({ pushOnly: false, forceBooks: incBooks, silent: true });
+  }, delayMs);
+}
+
+async function connectAndSyncArcaneVault() {
+  const codeInp = document.getElementById('vault-code-input');
+  const nickInp = document.getElementById('vault-nickname-input');
+  const rawCode = (codeInp ? codeInp.value : state.vaultSync.draftCode || state.vaultSync.code || '').trim().toLowerCase();
+  const nick = (nickInp ? nickInp.value : state.vaultSync.nickname || '').trim();
+
+  if (!rawCode || rawCode.length < 4) {
+    showStatusToast('Please enter a Vault Code (at least 4 characters) or tap "Generate Unique Code".');
+    return;
+  }
+
+  state.vaultSync.code = rawCode;
+  state.vaultSync.draftCode = rawCode;
+  state.vaultSync.nickname = nick;
+  state.vaultSync.errorMsg = '';
+  saveVaultSyncConfig();
+  await syncWithArcaneVaultNow({ pushOnly: false, forceBooks: true, silent: false });
+}
+
+function disconnectArcaneVault() {
+  if (_vaultDebounceTimer) {
+    clearTimeout(_vaultDebounceTimer);
+    _vaultDebounceTimer = null;
+  }
+  state.vaultSync.code = '';
+  state.vaultSync.draftCode = '';
+  state.vaultSync.status = 'idle';
+  state.vaultSync.statusText = 'Local Only (No Vault Code)';
+  state.vaultSync.errorMsg = '';
+  state.vaultSync.needsKvBinding = false;
+  saveVaultSyncConfig();
+  showStatusToast('Disconnected from Arcane Vault. Continuing in local offline mode.');
+  renderApp();
+}
+
+async function syncWithArcaneVaultNow(opts = {}) {
+  const code = (state.vaultSync && state.vaultSync.code || '').trim().toLowerCase();
+  if (!code || _vaultSyncInFlight) return;
+
+  _vaultSyncInFlight = true;
+  state.vaultSync.status = 'syncing';
+  state.vaultSync.statusText = 'Syncing with Arcane Vault...';
+  state.vaultSync.errorMsg = '';
+  updateVaultStatusDomBadge();
+
+  try {
+    const hash = await computeVaultIdHash(code);
+    const includeBooks = state.vaultSync.syncBooks !== false;
+    const localBooksFp = includeBooks ? computeBooksFingerprint(state.uploadedSourcebooks) : 'disabled';
+
+    // Step 1: Pull & Merge remote state (and remote books if fingerprint differs)
+    if (!opts.pushOnly) {
+      const getUrl = `/api/vault?hash=${encodeURIComponent(hash)}&includeBooks=${includeBooks ? '1' : '0'}&booksFp=${encodeURIComponent(localBooksFp)}`;
+      const getResp = await fetch(getUrl, { method: 'GET', headers: { 'Accept': 'application/json' } });
+      const getJson = await getResp.json().catch(() => null);
+
+      if (!getResp.ok || !getJson || !getJson.ok) {
+        if (getJson && getJson.needsKvBinding) {
+          state.vaultSync.status = 'needs_kv';
+          state.vaultSync.needsKvBinding = true;
+          state.vaultSync.statusText = 'KV Binding Required in Cloudflare';
+          state.vaultSync.errorMsg = getJson.error || 'Bind HESAVI_KV in Cloudflare Workers Settings -> Bindings.';
+          if (!opts.silent) showStatusToast('Setup needed: Bind HESAVI_KV in your Cloudflare Worker settings.');
+          _vaultSyncInFlight = false;
+          renderApp();
+          return;
+        }
+        throw new Error((getJson && getJson.error) || `Vault HTTP ${getResp.status}`);
+      }
+
+      state.vaultSync.needsKvBinding = false;
+
+      if (getJson.exists && getJson.state) {
+        const decryptedState = await decryptVaultRecord(getJson.state, code);
+        let decryptedBooks = null;
+        if (includeBooks && getJson.books && getJson.books.cipherText) {
+          decryptedBooks = await decryptVaultRecord(getJson.books, code);
+        }
+        await mergeRemoteVaultIntoLocal(decryptedState, decryptedBooks);
+      }
+    }
+
+    // Step 2: Encrypt & Push merged state (and books if changed or forced)
+    const updatedBooksFp = includeBooks ? computeBooksFingerprint(state.uploadedSourcebooks) : 'disabled';
+    const statePayload = {
+      version: 2,
+      updatedAt: Date.now(),
+      updatedBy: state.vaultSync.nickname || 'Adventurer',
+      characters: state.characters || [],
+      homebrew: state.homebrew || { spells: [], items: [], feats: [], monsters: [] },
+      removedSourcebooks: state.removedSourcebooks || [],
+      theme: state.theme || DEFAULT_APP_THEME,
+      tombstones: state.vaultSync.tombstones || { chars: {}, homebrew: {}, books: {} }
+    };
+
+    const encryptedState = await encryptVaultObject(statePayload, code);
+    encryptedState.updatedAt = statePayload.updatedAt;
+    encryptedState.updatedBy = statePayload.updatedBy;
+    encryptedState.booksFingerprint = updatedBooksFp;
+
+    let encryptedBooks = null;
+    const shouldPushBooks = includeBooks && (
+      opts.forceBooks ||
+      updatedBooksFp !== state.vaultSync.lastSyncedBooksFp
+    ) && (state.uploadedSourcebooks || []).length > 0;
+
+    if (shouldPushBooks) {
+      encryptedBooks = await encryptVaultObject(state.uploadedSourcebooks || [], code);
+      encryptedBooks.updatedAt = statePayload.updatedAt;
+      encryptedBooks.booksFingerprint = updatedBooksFp;
+    }
+
+    const postResp = await fetch('/api/vault', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        hash,
+        stateBlob: encryptedState,
+        booksBlob: encryptedBooks
+      })
+    });
+    const postJson = await postResp.json().catch(() => null);
+    if (!postResp.ok || !postJson || !postJson.ok) {
+      throw new Error((postJson && postJson.error) || `Vault write HTTP ${postResp.status}`);
+    }
+
+    state.vaultSync.lastSyncAt = Date.now();
+    state.vaultSync.lastSyncBy = state.vaultSync.nickname || 'this device';
+    state.vaultSync.lastSyncedBooksFp = updatedBooksFp;
+    state.vaultSync.status = 'synced';
+    state.vaultSync.statusText = `Synced • ${formatVaultRelativeTime(state.vaultSync.lastSyncAt)}`;
+    state.vaultSync.errorMsg = '';
+    saveVaultSyncConfig();
+
+    if (!opts.silent) {
+      showStatusToast(`Arcane Vault synced (${state.characters.length} character(s), ${(state.uploadedSourcebooks || []).length} sourcebook pack(s))!`);
+    }
+  } catch (err) {
+    state.vaultSync.status = 'error';
+    state.vaultSync.statusText = 'Sync Offline / Deferred';
+    state.vaultSync.errorMsg = err && err.message ? err.message : 'Could not reach /api/vault.';
+    if (!opts.silent) {
+      showStatusToast(`Vault Sync note: ${state.vaultSync.errorMsg}`);
+    }
+  } finally {
+    _vaultSyncInFlight = false;
+    updateVaultStatusDomBadge();
+    if (state.activeTab === 'settings') renderApp();
+  }
+}
+
+function updateVaultStatusDomBadge() {
+  const badge = document.getElementById('vault-live-status-pill');
+  if (!badge) return;
+  badge.textContent = state.vaultSync.statusText || 'Local Only';
+}
+
+function renderArcaneVaultSyncCardHtml() {
+  const vs = state.vaultSync || {};
+  const isConnected = Boolean(vs.code);
+  const pillStyle = vs.status === 'synced'
+    ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-300'
+    : (vs.status === 'syncing'
+      ? 'bg-amber-500/20 border-amber-500/50 text-amber-300 animate-pulse'
+      : (vs.status === 'error' || vs.status === 'needs_kv'
+        ? 'bg-rose-500/20 border-rose-500/50 text-rose-300'
+        : 'bg-slate-800/70 border-slate-600 text-slate-300'));
+
+  return `
+    <div class="ddb-card-alt p-4 border-2 border-amber-500/45 bg-gradient-to-b from-[#1b1822] to-[#151820] space-y-3.5">
+      <div class="flex flex-wrap items-start justify-between gap-2">
+        <div class="space-y-1">
+          <div class="flex items-center gap-2 flex-wrap">
+            <span class="px-2 py-0.5 rounded bg-amber-500/20 border border-amber-500/50 text-[10px] font-extrabold uppercase tracking-wider text-amber-300">Cloud KV + E2E Encrypted</span>
+            <h4 class="text-sm font-extrabold text-white">Arcane Vault Code &mdash; Multi-Device &amp; Party Sync</h4>
+          </div>
+          <p class="text-xs text-slate-300 leading-relaxed">
+            Sync your characters, custom homebrew, and uploaded sourcebooks across your <strong>Desktop, Mobile phone, and Tablet</strong> (or share a Vault Code with your D&amp;D party). Data is compressed with Gzip and <strong>encrypted in your browser (AES-GCM 256-bit)</strong> using your Vault Code before reaching Cloudflare KV.
+          </p>
+        </div>
+        <span id="vault-live-status-pill" class="px-2.5 py-1 rounded-full border text-[10px] font-extrabold inline-flex items-center justify-center text-center leading-tight ${pillStyle}">
+          ${escHtml(vs.statusText || 'Local Only (No Vault Code)')}
+        </span>
+      </div>
+
+      ${vs.needsKvBinding ? `
+        <div class="p-3 rounded-xl bg-rose-950/50 border border-rose-500/60 text-xs text-rose-200 space-y-1">
+          <div class="font-extrabold text-rose-300 uppercase tracking-wider text-[11px]">One-Time Cloudflare KV Binding Needed</div>
+          <p class="text-[11px] leading-relaxed">
+            To activate live cloud storage on your Cloudflare Worker: open your <strong>Cloudflare Dashboard &rarr; Storage &amp; Databases &rarr; KV &rarr; Create a namespace</strong> named <code>HESAVI_KV</code>. Then go to <strong>Workers &amp; Pages &rarr; hesavi-arcane-compendium &rarr; Settings (or Overview) &rarr; Bindings &rarr; Add binding &rarr; KV Namespace</strong> with Variable name <code>HESAVI_KV</code>.
+          </p>
+        </div>
+      ` : (vs.errorMsg ? `
+        <div class="p-2.5 rounded-lg bg-rose-950/40 border border-rose-500/40 text-[11px] text-rose-200">
+          <strong>Sync Notice:</strong> ${escHtml(vs.errorMsg)} (Your data remains safely saved in local browser storage).
+        </div>
+      ` : '')}
+
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+        <div class="sm:col-span-2 space-y-1">
+          <label for="vault-code-input" class="block text-[11px] font-bold text-slate-300">
+            Arcane Vault Code <span class="text-slate-400 font-normal">(Enter existing code or generate a unique one)</span>
+          </label>
+          <div class="flex items-center gap-1.5">
+            <input
+              id="vault-code-input"
+              type="text"
+              value="${escHtml(vs.draftCode || vs.code || '')}"
+              oninput="state.vaultSync.draftCode = this.value;"
+              placeholder="e.g. shadowfell-party-7x9k"
+              class="w-full h-9 px-3 rounded-lg bg-[#0e0e11] border border-[#323949] focus:border-amber-400 focus:outline-none text-xs font-mono text-amber-300 placeholder-slate-500"
+            />
+            <button type="button" onclick="generateNewArcaneVaultCode()" class="h-9 px-2.5 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-[11px] font-bold text-amber-300 shrink-0 whitespace-nowrap" title="Generate a unique Vault Code with a random 4-character suffix">
+              + New Code
+            </button>
+            <button type="button" onclick="copyActiveVaultCode()" class="h-9 px-2.5 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-[11px] font-semibold text-slate-200 shrink-0" title="Copy Vault Code">
+              Copy
+            </button>
+          </div>
+        </div>
+
+        <div class="space-y-1">
+          <label for="vault-nickname-input" class="block text-[11px] font-bold text-slate-300">
+            Device / Player Name <span class="text-slate-400 font-normal">(Optional)</span>
+          </label>
+          <input
+            id="vault-nickname-input"
+            type="text"
+            value="${escHtml(vs.nickname || '')}"
+            oninput="state.vaultSync.nickname = this.value; saveVaultSyncConfig();"
+            placeholder="e.g. Hesavi PC / Mobile"
+            class="w-full h-9 px-3 rounded-lg bg-[#0e0e11] border border-[#323949] focus:border-amber-400 focus:outline-none text-xs text-white placeholder-slate-500"
+          />
+        </div>
+      </div>
+
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-1 border-t border-[#2a303c]">
+        <label class="inline-flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+          <input
+            type="checkbox"
+            ${vs.syncBooks !== false ? 'checked' : ''}
+            onchange="state.vaultSync.syncBooks = this.checked; saveVaultSyncConfig();"
+            class="accent-[#c53131]"
+          />
+          <span>Sync uploaded sourcebook packs in Vault <span class="text-[11px] text-slate-400">(stored in a separate KV key so character edits stay instant)</span></span>
+        </label>
+
+        <div class="flex flex-wrap items-center gap-2 shrink-0">
+          <button type="button" onclick="connectAndSyncArcaneVault()" class="px-3.5 py-2 rounded-xl ddb-btn-primary text-xs font-extrabold shadow">
+            ${isConnected ? 'Sync Vault Now' : 'Connect &amp; Sync Vault'}
+          </button>
+          ${isConnected ? `
+            <button type="button" onclick="syncWithArcaneVaultNow({ pushOnly: false, forceBooks: true, silent: false })" class="px-3 py-2 rounded-xl bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-xs font-bold text-amber-300">
+              Force Full Sync (With Books)
+            </button>
+            <button type="button" onclick="disconnectArcaneVault()" class="px-3 py-2 rounded-xl bg-[#1b1f27] hover:bg-rose-950 border border-[#323949] text-xs font-semibold text-rose-300">
+              Disconnect
+            </button>
+          ` : ''}
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden' && _vaultDebounceTimer && state.vaultSync && state.vaultSync.code) {
+    clearTimeout(_vaultDebounceTimer);
+    _vaultDebounceTimer = null;
+    syncWithArcaneVaultNow({ pushOnly: false, forceBooks: _vaultPendingIncludeBooks, silent: true });
+    _vaultPendingIncludeBooks = false;
+  }
+});
+
 window.addEventListener('DOMContentLoaded', async () => {
   loadAppTheme();
+  loadVaultSyncConfig();
   ensureDomainSpellsInDB();
   loadRollLog();
   initMobileSwipeNavigation();
   await Promise.all([
+    loadSourcebookState(),
     loadHomebrew(),
     loadCharacters()
   ]);
+  rebuildActiveDB();
   await refreshStorageEstimate();
   renderApp();
+  if (state.vaultSync && state.vaultSync.code) {
+    setTimeout(() => {
+      syncWithArcaneVaultNow({ pushOnly: false, forceBooks: false, silent: true });
+    }, 600);
+  }
 });
 
 // PWA Service Worker Registration (active on HTTPS / GitHub Pages and localhost)

@@ -8,4 +8,15 @@
     "binding": "ASSETS",
     "run_worker_first": true
   }
+  // To enable Arcane Vault Code KV Sync:
+  // Option A (Easiest - No code edit needed): In Cloudflare Dashboard -> Workers & Pages ->
+  //   hesavi-arcane-compendium -> Overview -> Bindings -> Add binding -> KV Namespace ->
+  //   Variable name: HESAVI_KV
+  // Option B (Via wrangler.jsonc): Uncomment the block below and paste your KV Namespace ID:
+  // ,"kv_namespaces": [
+  //   {
+  //     "binding": "HESAVI_KV",
+  //     "id": "PASTE_YOUR_KV_NAMESPACE_ID_HERE"
+  //   }
+  // ]
 }

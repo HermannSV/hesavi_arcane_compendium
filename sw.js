@@ -1,11 +1,11 @@
 /**
  * Hesavi's Arcane Compendium - Offline-First PWA Service Worker
- * Compatible with GitHub Pages subdirectory hosting (relative './' scope).
+ * Compatible with Cloudflare Workers & GitHub Pages hosting (relative './' scope).
  */
-const CACHE_NAME = 'hesavi-arcane-compendium-v7';
+const CACHE_NAME = 'hesavi-arcane-compendium-v8';
 
 // Core files to pre-cache on install. We cache each individually via Promise.allSettled
-// so whether your HTML file on GitHub Pages is named 'index.html' or
+// so whether your HTML file is named 'index.html' or
 // 'hesavi_arcane_compendium_prod.html', installation succeeds cleanly.
 const PRECACHE_URLS = [
   './',
@@ -53,6 +53,11 @@ self.addEventListener('fetch', (event) => {
   if (req.method !== 'GET') return;
 
   const url = new URL(req.url);
+
+  // Never cache Arcane Vault KV API or Edge Gatekeeper auth endpoints
+  if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/__hesavi_auth')) {
+    return;
+  }
 
   // Only handle same-origin requests and Google Fonts (for offline typography)
   const isSameOrigin = url.origin === self.location.origin;

@@ -1,11 +1,12 @@
 /**
- * Hesavi's Arcane Compendium - Cloudflare Edge Gatekeeper
+ * Hesavi's Arcane Compendium - Cloudflare Edge Gatekeeper & Arcane Vault KV Sync API
  * 
  * File name: _worker.js
  * Place this file in the root of your GitHub repository (HermannSV/hesavi_arcane_compendium).
  * 
- * When deployed, Cloudflare intercepts every request before serving your app.
- * Only users who visit with your secret link or enter the passkey can access the compendium.
+ * 1. Protects the app behind your secret link (?access=...) or passkey cookie.
+ * 2. Provides End-to-End Encrypted Multi-Device & Party Sync via Cloudflare Workers KV
+ *    at /api/vault (storing separate 'state' and 'books' encrypted blobs per Vault Hash).
  */
 
 // ============================================================================
@@ -16,7 +17,7 @@ const CONFIG = {
   ENABLED: true,
 
   // Your secret passkey. Change this word anytime to INSTANTLY revoke access for all testers!
-  SECRET_PASSKEY: "arcane-beta-2026",
+  SECRET_PASSKEY: "arcane-alpha-2024",
 
   // How many days a tester stays authorized on their device before having to unlock again
   SESSION_DAYS: 30,
@@ -27,7 +28,6 @@ const CONFIG = {
 
 export default {
   async fetch(request, env) {
-    // Allows overriding via Cloudflare Dashboard -> Settings -> Variables and Secrets (optional)
     const isEnabled = env && env.GATE_ENABLED !== undefined
       ? String(env.GATE_ENABLED).toLowerCase() === 'true'
       : CONFIG.ENABLED;
@@ -36,81 +36,194 @@ export default {
     const cookieName = CONFIG.COOKIE_NAME;
     const sessionSeconds = CONFIG.SESSION_DAYS * 86400;
 
-    // 1. If gate is disabled, serve the app immediately
-    if (!isEnabled) {
-      return serveAssets(request, env);
-    }
-
     const url = new URL(request.url);
 
-    // 2. Check Magic Link (?access=SECRET or ?key=SECRET)
-    const queryAccess = url.searchParams.get('access') || url.searchParams.get('key');
-    if (queryAccess && queryAccess.trim() === secretKey) {
-      // Valid secret link: strip the secret from the URL bar and save a secure session cookie
-      url.searchParams.delete('access');
-      url.searchParams.delete('key');
-      const cleanPath = url.pathname + (url.search ? url.search : '') + url.hash;
+    // 1. Check Magic Link (?access=SECRET or ?key=SECRET)
+    if (isEnabled) {
+      const queryAccess = url.searchParams.get('access') || url.searchParams.get('key');
+      if (queryAccess && queryAccess.trim() === secretKey) {
+        url.searchParams.delete('access');
+        url.searchParams.delete('key');
+        const cleanPath = url.pathname + (url.search ? url.search : '') + url.hash;
 
-      return new Response(null, {
-        status: 302,
-        headers: {
-          'Location': cleanPath || '/',
-          'Set-Cookie': `${cookieName}=${encodeURIComponent(secretKey)}; Path=/; Max-Age=${sessionSeconds}; HttpOnly; Secure; SameSite=Lax`
-        }
-      });
-    }
+        return new Response(null, {
+          status: 302,
+          headers: {
+            'Location': cleanPath || '/',
+            'Set-Cookie': `${cookieName}=${encodeURIComponent(secretKey)}; Path=/; Max-Age=${sessionSeconds}; HttpOnly; Secure; SameSite=Lax`
+          }
+        });
+      }
 
-    // 3. Handle Passcode Form Submission from the Lock Screen
-    if (request.method === 'POST' && url.pathname === '/__hesavi_auth') {
-      try {
-        const formData = await request.formData();
-        const enteredKey = (formData.get('passkey') || '').trim();
-        if (enteredKey === secretKey) {
-          return new Response(null, {
-            status: 302,
-            headers: {
-              'Location': '/',
-              'Set-Cookie': `${cookieName}=${encodeURIComponent(secretKey)}; Path=/; Max-Age=${sessionSeconds}; HttpOnly; Secure; SameSite=Lax`
-            }
+      // 2. Handle Passcode Form Submission from the Lock Screen
+      if (request.method === 'POST' && url.pathname === '/__hesavi_auth') {
+        try {
+          const formData = await request.formData();
+          const enteredKey = (formData.get('passkey') || '').trim();
+          if (enteredKey === secretKey) {
+            return new Response(null, {
+              status: 302,
+              headers: {
+                'Location': '/',
+                'Set-Cookie': `${cookieName}=${encodeURIComponent(secretKey)}; Path=/; Max-Age=${sessionSeconds}; HttpOnly; Secure; SameSite=Lax`
+              }
+            });
+          }
+          return new Response(renderLockScreenHtml(true), {
+            status: 401,
+            headers: { 'Content-Type': 'text/html; charset=utf-8' }
+          });
+        } catch (_) {
+          return new Response(renderLockScreenHtml(true), {
+            status: 401,
+            headers: { 'Content-Type': 'text/html; charset=utf-8' }
           });
         }
-        return new Response(renderLockScreenHtml(true), {
+      }
+
+      // 3. Verify Existing Authorized Session Cookie
+      const cookieHeader = request.headers.get('Cookie') || '';
+      const cookies = Object.fromEntries(
+        cookieHeader.split(';').map(c => {
+          const [k, ...v] = c.trim().split('=');
+          return [k, decodeURIComponent(v.join('='))];
+        })
+      );
+
+      if (cookies[cookieName] !== secretKey) {
+        if (url.pathname.startsWith('/api/')) {
+          return jsonResponse({ ok: false, error: 'Unauthorized: Arcane Seal passkey required.' }, 401);
+        }
+        return new Response(renderLockScreenHtml(false), {
           status: 401,
-          headers: { 'Content-Type': 'text/html; charset=utf-8' }
-        });
-      } catch (_) {
-        return new Response(renderLockScreenHtml(true), {
-          status: 401,
-          headers: { 'Content-Type': 'text/html; charset=utf-8' }
+          headers: {
+            'Content-Type': 'text/html; charset=utf-8',
+            'Cache-Control': 'no-store, must-revalidate',
+            'X-Robots-Tag': 'noindex, nofollow'
+          }
         });
       }
     }
 
-    // 4. Check Existing Authorized Session Cookie
-    const cookieHeader = request.headers.get('Cookie') || '';
-    const cookies = Object.fromEntries(
-      cookieHeader.split(';').map(c => {
-        const [k, ...v] = c.trim().split('=');
-        return [k, decodeURIComponent(v.join('='))];
-      })
-    );
-
-    if (cookies[cookieName] === secretKey) {
-      // Tester is authorized — serve the compendium app and assets
-      return serveAssets(request, env);
+    // 4. Handle Arcane Vault KV Sync API (/api/vault)
+    if (url.pathname === '/api/vault') {
+      return handleVaultApi(request, env, url);
     }
 
-    // 5. Unauthorized: Return the Arcane Lock Screen
-    return new Response(renderLockScreenHtml(false), {
-      status: 401,
-      headers: {
-        'Content-Type': 'text/html; charset=utf-8',
-        'Cache-Control': 'no-store, must-revalidate',
-        'X-Robots-Tag': 'noindex, nofollow'
-      }
-    });
+    // 5. Authorized: Serve the Compendium App and Static Assets
+    return serveAssets(request, env);
   }
 };
+
+/**
+ * Handles End-to-End Encrypted Arcane Vault Sync via Cloudflare Workers KV.
+ * Uses two isolated KV keys per Vault SHA-256 hash:
+ *   - vault:<hash>:state (Characters, homebrew, theme, tombstones, and booksFingerprint)
+ *   - vault:<hash>:books (Compressed & encrypted uploaded sourcebooks, fetched/written only when changed)
+ */
+async function handleVaultApi(request, env, url) {
+  const kv = env && (env.HESAVI_KV || env.ARCANE_VAULT_KV || env.KV);
+  if (!kv || typeof kv.get !== 'function' || typeof kv.put !== 'function') {
+    return jsonResponse({
+      ok: false,
+      needsKvBinding: true,
+      error: 'Cloudflare KV namespace (HESAVI_KV) is not bound yet. In Cloudflare Dashboard -> Workers & Pages -> hesavi-arcane-compendium -> Settings -> Bindings, add a KV Namespace binding named HESAVI_KV.'
+    }, 503);
+  }
+
+  const isValidHash = (h) => typeof h === 'string' && /^[a-f0-9]{64}$/.test(h.trim());
+
+  if (request.method === 'GET') {
+    const hash = (url.searchParams.get('hash') || '').trim();
+    if (!isValidHash(hash)) {
+      return jsonResponse({ ok: false, error: 'Invalid vault hash.' }, 400);
+    }
+    const includeBooks = url.searchParams.get('includeBooks') === '1';
+    const clientBooksFp = (url.searchParams.get('booksFp') || '').trim();
+
+    try {
+      const stateKey = `vault:${hash}:state`;
+      const booksKey = `vault:${hash}:books`;
+
+      const stateRecord = await kv.get(stateKey, 'json');
+      if (!stateRecord) {
+        return jsonResponse({ ok: true, exists: false, state: null, books: null });
+      }
+
+      let booksRecord = null;
+      const remoteBooksFp = stateRecord.booksFingerprint || '';
+      if (includeBooks && remoteBooksFp && remoteBooksFp !== 'empty' && remoteBooksFp !== clientBooksFp) {
+        booksRecord = await kv.get(booksKey, 'json');
+      }
+
+      return jsonResponse({
+        ok: true,
+        exists: true,
+        state: stateRecord,
+        books: booksRecord
+      });
+    } catch (err) {
+      return jsonResponse({ ok: false, error: 'KV read error: ' + (err && err.message ? err.message : String(err)) }, 500);
+    }
+  }
+
+  if (request.method === 'POST') {
+    try {
+      const body = await request.json();
+      const hash = body && typeof body.hash === 'string' ? body.hash.trim() : '';
+      if (!isValidHash(hash)) {
+        return jsonResponse({ ok: false, error: 'Invalid vault hash.' }, 400);
+      }
+
+      const stateKey = `vault:${hash}:state`;
+      const booksKey = `vault:${hash}:books`;
+      const nowIso = new Date().toISOString();
+
+      if (body.stateBlob && typeof body.stateBlob === 'object' && typeof body.stateBlob.cipherText === 'string') {
+        const stateRecord = {
+          cipherText: body.stateBlob.cipherText,
+          iv: body.stateBlob.iv,
+          salt: body.stateBlob.salt,
+          compressed: Boolean(body.stateBlob.compressed),
+          updatedAt: body.stateBlob.updatedAt || Date.now(),
+          updatedAtIso: nowIso,
+          updatedBy: String(body.stateBlob.updatedBy || 'Adventurer').slice(0, 50),
+          booksFingerprint: String(body.stateBlob.booksFingerprint || 'empty').slice(0, 500)
+        };
+        await kv.put(stateKey, JSON.stringify(stateRecord));
+      }
+
+      if (body.booksBlob && typeof body.booksBlob === 'object' && typeof body.booksBlob.cipherText === 'string') {
+        const booksRecord = {
+          cipherText: body.booksBlob.cipherText,
+          iv: body.booksBlob.iv,
+          salt: body.booksBlob.salt,
+          compressed: Boolean(body.booksBlob.compressed),
+          updatedAt: body.booksBlob.updatedAt || Date.now(),
+          updatedAtIso: nowIso,
+          booksFingerprint: String(body.booksBlob.booksFingerprint || '').slice(0, 500)
+        };
+        await kv.put(booksKey, JSON.stringify(booksRecord));
+      }
+
+      return jsonResponse({ ok: true, updatedAt: Date.now(), updatedAtIso: nowIso });
+    } catch (err) {
+      return jsonResponse({ ok: false, error: 'KV write error: ' + (err && err.message ? err.message : String(err)) }, 500);
+    }
+  }
+
+  return jsonResponse({ ok: false, error: 'Method not allowed.' }, 405);
+}
+
+function jsonResponse(obj, status = 200) {
+  return new Response(JSON.stringify(obj), {
+    status,
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store, must-revalidate'
+    }
+  });
+}
 
 /**
  * Serves static assets across Cloudflare Pages and Cloudflare Workers with Static Assets.
