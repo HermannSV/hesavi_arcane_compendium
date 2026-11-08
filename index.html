@@ -674,6 +674,7 @@ const state = {
     lib_homebrew: true,
     lib_categories: true,
     settings_sync: true,
+    settings_sync_manual_json: true,
     settings_theme: true,
     settings_storage: true
   },
@@ -888,10 +889,96 @@ function validateCharacterSchema(ch) {
     avatarDataUrl: (typeof ch.avatarDataUrl === 'string' && estimateDataUrlByteLength(ch.avatarDataUrl) <= GUARDRAIL_CONFIG.MAX_AVATAR_BYTES)
       ? ch.avatarDataUrl.trim()
       : '',
+    multiclassEnabled: Boolean(ch.multiclassEnabled && Array.isArray(ch.secondaryClasses) && ch.secondaryClasses.length > 0) || Boolean(ch.multiclassEnabled),
+    primaryClassLevel: Math.max(1, Math.min(20, parseInt(ch.primaryClassLevel !== undefined ? ch.primaryClassLevel : ch.level, 10) || level)),
+    secondaryClasses: Array.isArray(ch.secondaryClasses)
+      ? ch.secondaryClasses
+          .filter(sc => isPlainObject(sc) && typeof sc.classKey === 'string' && sc.classKey.trim())
+          .map(sc => ({
+            classKey: sc.classKey.trim(),
+            subclassKey: typeof sc.subclassKey === 'string' ? sc.subclassKey.trim() : '',
+            level: Math.max(1, Math.min(19, parseInt(sc.level, 10) || 1)),
+            fightingStyle: typeof sc.fightingStyle === 'string' ? sc.fightingStyle.trim() : ''
+          }))
+      : [],
     creatures: Array.isArray(ch.creatures) ? ch.creatures.filter(isPlainObject) : [],
     journalEntries: Array.isArray(ch.journalEntries) ? ch.journalEntries.filter(isPlainObject) : [],
     customTrackers: Array.isArray(ch.customTrackers) ? ch.customTrackers.filter(isPlainObject) : []
   });
+}
+
+function syncCharacterTotalLevel(ch) {
+  if (!ch) return 1;
+  if (!ch.multiclassEnabled || !Array.isArray(ch.secondaryClasses) || ch.secondaryClasses.length === 0) {
+    const l = Math.max(1, Math.min(20, parseInt(ch.level, 10) || 1));
+    ch.level = l;
+    ch.primaryClassLevel = l;
+    return l;
+  }
+  let primLvl = Math.max(1, Math.min(19, parseInt(ch.primaryClassLevel !== undefined ? ch.primaryClassLevel : ch.level, 10) || 1));
+  let used = primLvl;
+  ch.secondaryClasses.forEach(sc => {
+    const maxAllowed = Math.max(1, 20 - used);
+    sc.level = Math.max(1, Math.min(maxAllowed, parseInt(sc.level, 10) || 1));
+    used += sc.level;
+  });
+  if (used > 20) {
+    const overflow = used - 20;
+    primLvl = Math.max(1, primLvl - overflow);
+    used = primLvl + ch.secondaryClasses.reduce((acc, s) => acc + (Number(s.level) || 1), 0);
+  }
+  ch.primaryClassLevel = primLvl;
+  ch.level = Math.max(1, Math.min(20, used));
+  return ch.level;
+}
+
+function getCharacterAllClassEntries(ch) {
+  if (!ch) return [];
+  const hasMulti = Boolean(ch.multiclassEnabled && Array.isArray(ch.secondaryClasses) && ch.secondaryClasses.length > 0);
+  const primLvl = hasMulti
+    ? Math.max(1, Math.min(19, parseInt(ch.primaryClassLevel !== undefined ? ch.primaryClassLevel : ch.level, 10) || 1))
+    : Math.max(1, Math.min(20, parseInt(ch.level, 10) || 1));
+  const entries = [
+    {
+      classKey: ch.classKey || 'fighter',
+      subclassKey: ch.subclassKey || '',
+      level: primLvl,
+      fightingStyle: ch.fightingStyle || '',
+      isPrimary: true
+    }
+  ];
+  if (hasMulti) {
+    (ch.secondaryClasses || []).forEach((sc, idx) => {
+      if (sc && sc.classKey) {
+        entries.push({
+          classKey: sc.classKey,
+          subclassKey: sc.subclassKey || '',
+          level: Math.max(1, Math.min(19, parseInt(sc.level, 10) || 1)),
+          fightingStyle: sc.fightingStyle || '',
+          isPrimary: false,
+          multiIndex: idx
+        });
+      }
+    });
+  }
+  return entries;
+}
+
+function formatCharacterClassSummary(ch) {
+  if (!ch) return '';
+  const entries = getCharacterAllClassEntries(ch);
+  if (entries.length <= 1) {
+    const cls = getClassObj(ch.classKey);
+    const sc = getSubclassObj(cls, ch.subclassKey);
+    return `${cls ? cls.name : ''}${sc ? ' (' + sc.name + ')' : ''}`;
+  }
+  return entries.map(e => {
+    const cObj = getClassObj(e.classKey);
+    const sObj = getSubclassObj(cObj, e.subclassKey);
+    const scMin = (cObj && cObj.subclassLevel) ? cObj.subclassLevel : 1;
+    const showSc = sObj && e.level >= scMin;
+    return `${cObj ? cObj.name : e.classKey} ${e.level}${showSc ? ' (' + sObj.name + ')' : ''}`;
+  }).join(' / ');
 }
 
 function sanitizeCharactersArray(parsed) {
@@ -5748,17 +5835,20 @@ function computeArmorClass(char, totals) {
 
 function getCharacterSpellClasses(char) {
   if (!char) return [];
-  const cls = getClassObj(char.classKey);
+  const entries = getCharacterAllClassEntries(char);
   const list = [];
-  if (cls && cls.spellcasting) {
-    list.push(cls.name);
-  }
-  if (char.subclassKey === 'eldritch-knight' || char.subclassKey === 'arcane-trickster') {
-    if (!list.includes('Wizard')) list.push('Wizard');
-  }
-  if (char.subclassKey === 'divine-soul') {
-    if (!list.includes('Cleric')) list.push('Cleric');
-  }
+  entries.forEach(ent => {
+    const cls = getClassObj(ent.classKey);
+    if (cls && cls.spellcasting && !list.includes(cls.name)) {
+      list.push(cls.name);
+    }
+    if (ent.subclassKey === 'eldritch-knight' || ent.subclassKey === 'arcane-trickster') {
+      if (!list.includes('Wizard')) list.push('Wizard');
+    }
+    if (ent.subclassKey === 'divine-soul') {
+      if (!list.includes('Cleric')) list.push('Cleric');
+    }
+  });
   return list;
 }
 
@@ -5770,33 +5860,66 @@ function isSpellForCharacterClass(sp, char) {
 }
 
 function computeSpellSlotsForChar(char) {
-  const cls = getClassObj(char.classKey);
-  const lvl = Number(char.level) || 1;
-  if (!cls || !cls.spellcasting) {
-    if (char.subclassKey === 'eldritch-knight' || char.subclassKey === 'arcane-trickster') {
-      const effLvl = Math.ceil(lvl / 3);
-      return FULL_CASTER_SLOTS[Math.max(1, effLvl)] || [0,0,0,0,0,0,0,0,0];
+  const entries = getCharacterAllClassEntries(char);
+  if (entries.length <= 1) {
+    const cls = getClassObj(char.classKey);
+    const lvl = Number(char.level) || 1;
+    if (!cls || !cls.spellcasting) {
+      if (char.subclassKey === 'eldritch-knight' || char.subclassKey === 'arcane-trickster') {
+        const effLvl = Math.ceil(lvl / 3);
+        return FULL_CASTER_SLOTS[Math.max(1, effLvl)] || [0,0,0,0,0,0,0,0,0];
+      }
+      return [0,0,0,0,0,0,0,0,0];
+    }
+    const prog = cls.spellcasting.progression;
+    if (prog === 'full') {
+      return FULL_CASTER_SLOTS[lvl] || [0,0,0,0,0,0,0,0,0];
+    } else if (prog === 'half') {
+      if (lvl < 2) return [0,0,0,0,0,0,0,0,0];
+      const effLvl = Math.ceil(lvl / 2);
+      return FULL_CASTER_SLOTS[effLvl] || [0,0,0,0,0,0,0,0,0];
+    } else if (prog === 'artificer') {
+      const effLvl = Math.ceil(lvl / 2);
+      return FULL_CASTER_SLOTS[Math.max(1, effLvl)] || [2,0,0,0,0,0,0,0,0];
+    } else if (prog === 'pact') {
+      const pactSlotLevel = Math.min(5, Math.ceil(lvl / 2));
+      const numSlots = lvl === 1 ? 1 : (lvl < 11 ? 2 : (lvl < 17 ? 3 : 4));
+      const arr = [0,0,0,0,0,0,0,0,0];
+      arr[pactSlotLevel - 1] = numSlots;
+      return arr;
     }
     return [0,0,0,0,0,0,0,0,0];
   }
-  const prog = cls.spellcasting.progression;
-  if (prog === 'full') {
-    return FULL_CASTER_SLOTS[lvl] || [0,0,0,0,0,0,0,0,0];
-  } else if (prog === 'half') {
-    if (lvl < 2) return [0,0,0,0,0,0,0,0,0];
-    const effLvl = Math.ceil(lvl / 2);
-    return FULL_CASTER_SLOTS[effLvl] || [0,0,0,0,0,0,0,0,0];
-  } else if (prog === 'artificer') {
-    const effLvl = Math.ceil(lvl / 2);
-    return FULL_CASTER_SLOTS[Math.max(1, effLvl)] || [2,0,0,0,0,0,0,0,0];
-  } else if (prog === 'pact') {
-    const pactSlotLevel = Math.min(5, Math.ceil(lvl / 2));
-    const numSlots = lvl === 1 ? 1 : (lvl < 11 ? 2 : (lvl < 17 ? 3 : 4));
-    const arr = [0,0,0,0,0,0,0,0,0];
-    arr[pactSlotLevel - 1] = numSlots;
-    return arr;
+
+  // 5e Multiclass Spellcaster Slot Calculation + Warlock Pact Magic
+  let casterLvlSum = 0;
+  let pactLvl = 0;
+  entries.forEach(ent => {
+    const cObj = getClassObj(ent.classKey);
+    const l = Number(ent.level) || 1;
+    if (!cObj || !cObj.spellcasting) {
+      if ((ent.subclassKey === 'eldritch-knight' || ent.subclassKey === 'arcane-trickster') && l >= 3) {
+        casterLvlSum += Math.floor(l / 3);
+      }
+      return;
+    }
+    const prog = cObj.spellcasting.progression;
+    if (prog === 'full') casterLvlSum += l;
+    else if (prog === 'half') casterLvlSum += Math.floor(l / 2);
+    else if (prog === 'artificer') casterLvlSum += Math.ceil(l / 2);
+    else if (prog === 'pact') pactLvl += l;
+  });
+
+  const baseSlots = casterLvlSum > 0
+    ? [...(FULL_CASTER_SLOTS[Math.min(20, casterLvlSum)] || [0,0,0,0,0,0,0,0,0])]
+    : [0,0,0,0,0,0,0,0,0];
+
+  if (pactLvl > 0) {
+    const pactSlotLevel = Math.min(5, Math.ceil(pactLvl / 2));
+    const numPactSlots = pactLvl === 1 ? 1 : (pactLvl < 11 ? 2 : (pactLvl < 17 ? 3 : 4));
+    baseSlots[pactSlotLevel - 1] = (baseSlots[pactSlotLevel - 1] || 0) + numPactSlots;
   }
-  return [0,0,0,0,0,0,0,0,0];
+  return baseSlots;
 }
 
 function getOrdinalLevelLabel(lvl) {
@@ -12977,7 +13100,7 @@ function renderCharacterListCards() {
             <div onclick="openCharacterSheet('${ch.id}')" class="min-w-0 h-[3.25rem] sm:h-[3.5rem] flex flex-col justify-center cursor-pointer">
               <div class="text-sm sm:text-base font-extrabold text-white truncate leading-tight">${escHtml(ch.name)}</div>
               <div class="text-[11px] sm:text-xs text-slate-300 truncate leading-tight mt-0.5">
-                Lvl <span class="tabular-nums">${ch.level}</span> ${escHtml(sr ? sr.name : (race ? race.name : ''))} &bull; ${escHtml(cls ? cls.name : '')}${sc ? ` (${escHtml(sc.name)})` : ''}
+                Lvl <span class="tabular-nums">${ch.level}</span> ${escHtml(sr ? sr.name : (race ? race.name : ''))} &bull; ${escHtml(formatCharacterClassSummary(ch))}
               </div>
               ${ch.campaign ? `<div class="text-[10px] sm:text-[11px] text-amber-400/90 truncate leading-tight mt-0.5">${escHtml(ch.campaign)}</div>` : ''}
             </div>
@@ -13133,10 +13256,17 @@ function openCharacterBuilder(editCharId) {
   if (editCharId) {
     const existing = state.characters.find(x => x.id === editCharId);
     if (existing) {
+      const clonedChar = JSON.parse(JSON.stringify(existing));
+      if (!Array.isArray(clonedChar.secondaryClasses)) clonedChar.secondaryClasses = [];
+      if (clonedChar.primaryClassLevel === undefined) clonedChar.primaryClassLevel = clonedChar.level || 1;
+      syncCharacterTotalLevel(clonedChar);
+      const curVals = ABILITIES.map(a => Number((clonedChar.baseAbilities && clonedChar.baseAbilities[a.key]) || 10)).sort((a,b)=>b-a).join(',');
+      const isStdArr = curVals === '15,14,13,12,10,8';
       state.builder = {
         step: 1,
         isEdit: true,
-        char: JSON.parse(JSON.stringify(existing)),
+        standardArrayLocked: isStdArr,
+        char: clonedChar,
         itemSearch: '',
         itemCategoryFilter: 'all',
         showAllItems: false,
@@ -13156,6 +13286,7 @@ function openCharacterBuilder(editCharId) {
   state.builder = {
     step: 1,
     isEdit: false,
+    standardArrayLocked: true,
     itemSearch: '',
     itemCategoryFilter: 'all',
     showAllItems: false,
@@ -13167,6 +13298,9 @@ function openCharacterBuilder(editCharId) {
       name: '',
       avatarDataUrl: '',
       level: 1,
+      primaryClassLevel: 1,
+      multiclassEnabled: false,
+      secondaryClasses: [],
       campaign: '',
       alignment: 'Neutral Good',
       raceKey: defaultRace.key,
@@ -13204,16 +13338,32 @@ function openCharacterBuilder(editCharId) {
 }
 
 function recalcBuilderDefaultHp(ch) {
-  const cls = getClassObj(ch.classKey);
+  syncCharacterTotalLevel(ch);
+  const entries = getCharacterAllClassEntries(ch);
   const totals = computeTotalAbilities(ch);
   const conMod = getMod(totals.CON);
-  const hd = cls ? cls.hitDie : 8;
-  const lvl = Math.max(1, Number(ch.level) || 1);
-  const avgPerLvl = Math.floor(hd / 2) + 1;
-  const dwarfBonus = ch.subraceKey === 'hill-dwarf' ? lvl : 0;
-  const draconicBonus = (ch.classKey === 'sorcerer' && ch.subclassKey === 'draconic-bloodline') ? lvl : 0;
-  const toughBonus = getAllEffectiveFeats(ch).includes('tough') ? (lvl * 2) : 0;
-  const calcMax = Math.max(1, hd + conMod + (lvl - 1) * (avgPerLvl + conMod) + dwarfBonus + draconicBonus + toughBonus);
+  const totalLvl = Math.max(1, Number(ch.level) || 1);
+
+  let hpSum = 0;
+  let draconicBonus = 0;
+  entries.forEach((ent, idx) => {
+    const cObj = getClassObj(ent.classKey);
+    const hd = cObj ? cObj.hitDie : 8;
+    const avgPerLvl = Math.floor(hd / 2) + 1;
+    const cLvl = Math.max(1, Number(ent.level) || 1);
+    if (idx === 0) {
+      hpSum += hd + conMod + (cLvl - 1) * (avgPerLvl + conMod);
+    } else {
+      hpSum += cLvl * (avgPerLvl + conMod);
+    }
+    if (ent.classKey === 'sorcerer' && ent.subclassKey === 'draconic-bloodline') {
+      draconicBonus += cLvl;
+    }
+  });
+
+  const dwarfBonus = ch.subraceKey === 'hill-dwarf' ? totalLvl : 0;
+  const toughBonus = getAllEffectiveFeats(ch).includes('tough') ? (totalLvl * 2) : 0;
+  const calcMax = Math.max(1, hpSum + dwarfBonus + draconicBonus + toughBonus);
   ch.maxHp = calcMax;
   ch.currentHp = calcMax;
 }
@@ -13341,62 +13491,178 @@ function renderBuilderView() {
       </div>
     `;
   } else if (b.step === 3) {
+    syncCharacterTotalLevel(ch);
     const cls = getClassObj(ch.classKey);
     const sc = getSubclassObj(cls, ch.subclassKey);
     const scMinLevel = cls.subclassLevel || 1;
-    const isScUnlocked = Number(ch.level) >= scMinLevel;
-    const fsOptions = getClassFightingStyleOptions(ch.classKey, ch.level, ch.subclassKey);
+    const primLvl = ch.multiclassEnabled ? (Number(ch.primaryClassLevel) || 1) : (Number(ch.level) || 1);
+    const isScUnlocked = primLvl >= scMinLevel;
+    const fsOptions = getClassFightingStyleOptions(ch.classKey, primLvl, ch.subclassKey);
     const activeFsObj = FIGHTING_STYLES.find(f => f.key === ch.fightingStyle) || null;
+    const allClassEntries = getCharacterAllClassEntries(ch);
+
     stepContent = `
       <div class="ddb-card p-4 space-y-4">
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-          <h3 class="text-sm font-bold text-white uppercase tracking-wider">Step 3: Choose Class, Subclass &amp; Fighting Style</h3>
+          <div>
+            <h3 class="text-sm font-bold text-white uppercase tracking-wider">Step 3: Choose Class, Subclass &amp; Fighting Style</h3>
+            <p class="text-[11px] text-slate-400 mt-0.5">Total Character Level: <strong class="text-amber-400">Level ${ch.level}</strong> (Proficiency +${getProfBonus(ch.level)}) &bull; ${escHtml(formatCharacterClassSummary(ch))}</p>
+          </div>
           <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold inline-flex items-center justify-center text-center leading-tight ${isScUnlocked ? 'bg-emerald-950/80 border border-emerald-600/60 text-emerald-300' : 'bg-amber-950/80 border border-amber-600/60 text-amber-300'}">
-            ${isScUnlocked ? `${escHtml(cls.subclassTitle)} Active (Lvl ${scMinLevel}+)` : `${escHtml(cls.subclassTitle)} Unlocks at Lvl ${scMinLevel} (Previewing)`}
+            ${isScUnlocked ? `Subclass Active (Lvl ${scMinLevel}+)` : `Subclass Unlocks at Lvl ${scMinLevel} (Previewing)`}
           </span>
         </div>
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+
+        <!-- Multiclassing Toggle Bar -->
+        <div class="ddb-card-alt p-3 border border-[#323949] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
           <div>
-            <label class="text-xs font-semibold text-slate-300">Class</label>
-            <select onchange="onBuilderClassChange(this.value)" class="w-full mt-1 px-3 py-2 rounded-lg bg-[#14171f] border border-[#323949] text-sm text-white">
-              ${DB.classes.map(c => `
-                <option value="${c.key}" ${ch.classKey === c.key ? 'selected' : ''}>${escHtml(formatCleanName(c.name))}</option>
-              `).join('')}
-            </select>
-          </div>
-          <div>
-            <div class="flex items-center justify-between">
-              <label class="text-xs font-semibold text-slate-300">${escHtml(cls.subclassTitle)} (${(cls.subclasses || []).length} Options)</label>
-              ${sc ? `<button type="button" onclick="showSubclassModal('${cls.key}', '${sc.key}')" class="text-[11px] font-bold text-amber-400 hover:underline">Inspect All Features &rarr;</button>` : ''}
+            <div class="flex items-center gap-2">
+              <span class="text-xs font-extrabold uppercase tracking-wider text-white">Multiclassing</span>
+              <span class="px-2 py-0.2 rounded-full text-[10px] font-bold ${ch.multiclassEnabled ? 'bg-emerald-500/20 border border-emerald-500/50 text-emerald-300' : 'bg-slate-800 border border-slate-600 text-slate-400'}">${ch.multiclassEnabled ? 'Enabled' : 'Single Class'}</span>
             </div>
-            <select onchange="state.builder.char.subclassKey=this.value; pruneBuilderInvalidSelections(state.builder.char); renderApp();" class="w-full mt-1 px-3 py-2 rounded-lg bg-[#14171f] border border-[#323949] text-sm text-white">
-              ${(cls.subclasses || []).map(s => `
-                <option value="${s.key}" ${ch.subclassKey === s.key ? 'selected' : ''}>${escHtml(formatCleanName(s.name))}</option>
-              `).join('')}
-            </select>
+            <p class="text-[11px] text-slate-400 mt-0.5">Activate to add and manage levels in one or more additional classes within this character (up to Total Level 20).</p>
+          </div>
+          <div class="flex items-center gap-2 shrink-0">
+            <button type="button" onclick="toggleBuilderMulticlass()" class="px-3 py-1.5 rounded-lg border text-xs font-extrabold transition-colors ${ch.multiclassEnabled ? 'bg-[#232833] hover:bg-rose-950 border-rose-500/50 text-rose-300' : 'ddb-btn-primary text-white shadow'}">
+              ${ch.multiclassEnabled ? 'Disable Multiclassing' : 'Enable Multiclassing'}
+            </button>
+            ${ch.multiclassEnabled && ch.level < 20 ? `
+              <button type="button" onclick="addBuilderSecondaryClass()" class="px-3 py-1.5 rounded-lg ddb-btn-primary text-xs font-extrabold shadow">
+                + Add Class
+              </button>
+            ` : ''}
           </div>
         </div>
 
-        ${fsOptions.length > 0 ? `
-          <div class="ddb-card-alt p-3 space-y-2 border-l-2 border-l-amber-400">
-            <div class="flex items-center justify-between">
-              <label class="text-xs font-extrabold text-white uppercase tracking-wider">Fighting Style (${escHtml(cls.name)})</label>
-              <span class="text-[11px] text-slate-400">Applies automatic AC / Attack / Damage bonuses</span>
+        <!-- Primary Class Configuration -->
+        <div class="ddb-card-alt p-3.5 space-y-3 border-l-2 border-l-[#c53131]">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-extrabold uppercase tracking-wider text-amber-400">${ch.multiclassEnabled ? 'Primary Class' : 'Character Class & Subclass'}</span>
+            ${ch.multiclassEnabled ? `<span class="text-[11px] font-bold text-slate-300">Class Level: ${primLvl}</span>` : ''}
+          </div>
+          <div class="grid grid-cols-1 ${ch.multiclassEnabled ? 'sm:grid-cols-3' : 'sm:grid-cols-2'} gap-3">
+            <div>
+              <label class="text-xs font-semibold text-slate-300">Class</label>
+              <select onchange="onBuilderClassChange(this.value)" class="w-full mt-1 px-3 py-2 rounded-lg bg-[#14171f] border border-[#323949] text-sm text-white">
+                ${DB.classes.map(c => `
+                  <option value="${c.key}" ${ch.classKey === c.key ? 'selected' : ''}>${escHtml(formatCleanName(c.name))}</option>
+                `).join('')}
+              </select>
             </div>
-            <select onchange="state.builder.char.fightingStyle=this.value; pruneBuilderInvalidSelections(state.builder.char); renderApp();" class="w-full px-3 py-2 rounded-lg bg-[#14171f] border border-[#323949] text-xs font-semibold text-white">
-              <option value="" ${!ch.fightingStyle ? 'selected' : ''}>-- Select a Fighting Style --</option>
-              ${fsOptions.map(fs => `
-                <option value="${fs.key}" ${ch.fightingStyle === fs.key ? 'selected' : ''}>${escHtml(formatCleanName(fs.name))}</option>
-              `).join('')}
-            </select>
-            ${activeFsObj ? `<div class="text-xs text-slate-200 bg-[#14171f] p-2 rounded border border-[#2a303c]"><strong class="text-amber-400">${escHtml(activeFsObj.name)}:</strong> ${escHtml(activeFsObj.description)}</div>` : ''}
+            ${ch.multiclassEnabled ? `
+              <div>
+                <label class="text-xs font-semibold text-slate-300">Primary Class Level</label>
+                <select onchange="setBuilderPrimaryClassLevel(parseInt(this.value,10))" class="w-full mt-1 px-3 py-2 rounded-lg bg-[#14171f] border border-[#323949] text-sm text-white">
+                  ${Array.from({length: 19}, (_, i) => i + 1).map(lvl => `
+                    <option value="${lvl}" ${primLvl === lvl ? 'selected' : ''}>Level ${lvl}</option>
+                  `).join('')}
+                </select>
+              </div>
+            ` : ''}
+            <div>
+              <div class="flex items-center justify-between">
+                <label class="text-xs font-semibold text-slate-300">Subclass (${(cls.subclasses || []).length} Options)</label>
+                ${sc ? `<button type="button" onclick="showSubclassModal('${cls.key}', '${sc.key}')" class="text-[11px] font-bold text-amber-400 hover:underline">Inspect All Features &rarr;</button>` : ''}
+              </div>
+              <select onchange="state.builder.char.subclassKey=this.value; pruneBuilderInvalidSelections(state.builder.char); renderApp();" class="w-full mt-1 px-3 py-2 rounded-lg bg-[#14171f] border border-[#323949] text-sm text-white">
+                ${(cls.subclasses || []).map(s => `
+                  <option value="${s.key}" ${ch.subclassKey === s.key ? 'selected' : ''}>${escHtml(formatCleanName(s.name))}</option>
+                `).join('')}
+              </select>
+            </div>
+          </div>
+
+          ${fsOptions.length > 0 ? `
+            <div class="pt-2 border-t border-[#2a303c] space-y-2">
+              <div class="flex items-center justify-between">
+                <label class="text-xs font-extrabold text-white uppercase tracking-wider">Fighting Style (${escHtml(cls.name)})</label>
+                <span class="text-[11px] text-slate-400">Applies automatic AC / Attack / Damage bonuses</span>
+              </div>
+              <select onchange="state.builder.char.fightingStyle=this.value; pruneBuilderInvalidSelections(state.builder.char); renderApp();" class="w-full px-3 py-2 rounded-lg bg-[#14171f] border border-[#323949] text-xs font-semibold text-white">
+                <option value="" ${!ch.fightingStyle ? 'selected' : ''}>-- Select a Fighting Style --</option>
+                ${fsOptions.map(fs => `
+                  <option value="${fs.key}" ${ch.fightingStyle === fs.key ? 'selected' : ''}>${escHtml(formatCleanName(fs.name))}</option>
+                `).join('')}
+              </select>
+              ${activeFsObj ? `<div class="text-xs text-slate-200 bg-[#14171f] p-2 rounded border border-[#2a303c]"><strong class="text-amber-400">${escHtml(activeFsObj.name)}:</strong> ${escHtml(activeFsObj.description)}</div>` : ''}
+            </div>
+          ` : ''}
+        </div>
+
+        <!-- Secondary Multiclass Classes -->
+        ${ch.multiclassEnabled ? `
+          <div class="space-y-3">
+            ${(ch.secondaryClasses || []).map((sec, sIdx) => {
+              const sCls = getClassObj(sec.classKey);
+              const sSc = getSubclassObj(sCls, sec.subclassKey);
+              const sMinLvl = (sCls && sCls.subclassLevel) ? sCls.subclassLevel : 1;
+              const sUnlocked = Number(sec.level) >= sMinLvl;
+              const sFsOpts = getClassFightingStyleOptions(sec.classKey, sec.level, sec.subclassKey);
+              return `
+                <div class="ddb-card-alt p-3.5 space-y-3 border-l-2 border-l-amber-400">
+                  <div class="flex items-center justify-between gap-2">
+                    <div class="flex items-center gap-2 flex-wrap">
+                      <span class="text-xs font-extrabold uppercase tracking-wider text-amber-300">Multiclass #${sIdx + 2}: ${escHtml(sCls ? sCls.name : sec.classKey)} (Lvl ${sec.level})</span>
+                      <span class="px-2 py-0.2 rounded-full text-[10px] font-bold ${sUnlocked ? 'bg-emerald-950 text-emerald-300 border border-emerald-600/50' : 'bg-slate-800 text-slate-400 border border-slate-600'}">
+                        ${sUnlocked ? `Subclass Active (Lvl ${sMinLvl}+)` : `Subclass Unlocks at Lvl ${sMinLvl}`}
+                      </span>
+                    </div>
+                    <button type="button" onclick="removeBuilderSecondaryClass(${sIdx})" class="px-2.5 py-1 rounded bg-[#14171f] hover:bg-rose-950 border border-[#323949] text-[11px] font-bold text-rose-300">
+                      &times; Remove Class
+                    </button>
+                  </div>
+
+                  <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                      <label class="text-xs font-semibold text-slate-300">Class</label>
+                      <select onchange="updateBuilderSecondaryClass(${sIdx}, 'classKey', this.value)" class="w-full mt-1 px-3 py-2 rounded-lg bg-[#14171f] border border-[#323949] text-sm text-white">
+                        ${DB.classes.map(c => `
+                          <option value="${c.key}" ${sec.classKey === c.key ? 'selected' : ''}>${escHtml(formatCleanName(c.name))}</option>
+                        `).join('')}
+                      </select>
+                    </div>
+                    <div>
+                      <label class="text-xs font-semibold text-slate-300">Class Level</label>
+                      <select onchange="updateBuilderSecondaryClass(${sIdx}, 'level', parseInt(this.value,10))" class="w-full mt-1 px-3 py-2 rounded-lg bg-[#14171f] border border-[#323949] text-sm text-white">
+                        ${Array.from({length: 19}, (_, i) => i + 1).map(lvl => `
+                          <option value="${lvl}" ${Number(sec.level) === lvl ? 'selected' : ''}>Level ${lvl}</option>
+                        `).join('')}
+                      </select>
+                    </div>
+                    <div>
+                      <div class="flex items-center justify-between">
+                        <label class="text-xs font-semibold text-slate-300">Subclass (${(sCls && sCls.subclasses || []).length} Options)</label>
+                        ${sSc ? `<button type="button" onclick="showSubclassModal('${sCls.key}', '${sSc.key}')" class="text-[11px] font-bold text-amber-400 hover:underline">Inspect &rarr;</button>` : ''}
+                      </div>
+                      <select onchange="updateBuilderSecondaryClass(${sIdx}, 'subclassKey', this.value)" class="w-full mt-1 px-3 py-2 rounded-lg bg-[#14171f] border border-[#323949] text-sm text-white">
+                        ${(sCls && sCls.subclasses || []).map(s => `
+                          <option value="${s.key}" ${sec.subclassKey === s.key ? 'selected' : ''}>${escHtml(formatCleanName(s.name))}</option>
+                        `).join('')}
+                      </select>
+                    </div>
+                  </div>
+
+                  ${sFsOpts.length > 0 ? `
+                    <div class="pt-2 border-t border-[#2a303c]">
+                      <label class="text-xs font-semibold text-slate-300">Fighting Style (${escHtml(sCls ? sCls.name : '')})</label>
+                      <select onchange="updateBuilderSecondaryClass(${sIdx}, 'fightingStyle', this.value)" class="w-full mt-1 px-3 py-2 rounded-lg bg-[#14171f] border border-[#323949] text-xs text-white">
+                        <option value="" ${!sec.fightingStyle ? 'selected' : ''}>-- Select a Fighting Style --</option>
+                        ${sFsOpts.map(fs => `
+                          <option value="${fs.key}" ${sec.fightingStyle === fs.key ? 'selected' : ''}>${escHtml(formatCleanName(fs.name))}</option>
+                        `).join('')}
+                      </select>
+                    </div>
+                  ` : ''}
+                </div>
+              `;
+            }).join('')}
           </div>
         ` : ''}
 
         <div class="ddb-card-alt p-3 text-xs space-y-1.5">
           <div class="flex flex-wrap gap-3">
-            <span><strong class="text-amber-400">Hit Die:</strong> 1d${cls.hitDie}</span>
-            <span><strong class="text-amber-400">Saving Throws:</strong> ${cls.saves.join(', ')}</span>
+            <span><strong class="text-amber-400">Hit Die:</strong> ${allClassEntries.map(e => { const c = getClassObj(e.classKey); return `${e.level}d${c ? c.hitDie : 8}`; }).join(' + ')}</span>
+            <span><strong class="text-amber-400">Primary Saving Throws:</strong> ${cls.saves.join(', ')}</span>
             <span><strong class="text-amber-400">Armor:</strong> ${escHtml((cls.armorProfs || []).join(', ') || 'None')}</span>
             <span><strong class="text-amber-400">Weapons:</strong> ${escHtml((cls.weaponProfs || []).join(', ') || 'None')}</span>
           </div>
@@ -13404,38 +13670,57 @@ function renderBuilderView() {
         ${renderSelectableFeaturesEditorBlock('builder')}
 
         <div class="space-y-2 max-h-64 overflow-y-auto pr-1">
-          <div class="text-xs font-extrabold uppercase tracking-wider text-white">Class &amp; ${escHtml(cls.subclassTitle)} Features</div>
-          ${(cls.features || []).filter(f => f.level <= ch.level).map(f => `
-            <div class="ddb-card-alt p-2.5 text-xs">
-              <div class="font-bold text-white">Lvl ${f.level} &bull; ${escHtml(f.name)}</div>
-              <div class="text-slate-300 mt-0.5 line-clamp-3">${escHtml(f.description)}</div>
-            </div>
-          `).join('')}
-          ${sc ? (sc.features || []).map(f => {
-            const unlocked = f.level <= ch.level;
-            return `
-              <div class="ddb-card-alt p-2.5 text-xs border-l-2 ${unlocked ? 'border-l-[#c53131]' : 'border-l-slate-600 opacity-60'}">
-                <div class="flex items-center justify-between gap-2">
-                  <span class="font-bold ${unlocked ? 'text-amber-400' : 'text-slate-400'}">[${escHtml(sc.name)}] Lvl ${f.level} &bull; ${escHtml(f.name)}</span>
-                  <span class="text-[10px] font-bold px-1.5 py-0.5 rounded ${unlocked ? 'bg-emerald-950 text-emerald-300' : 'bg-slate-800 text-slate-400'}">${unlocked ? 'Active' : 'Unlocks Lvl ' + f.level}</span>
-                </div>
+          <div class="text-xs font-extrabold uppercase tracking-wider text-white">Class &amp; Subclass Features</div>
+          ${allClassEntries.map(ent => {
+            const cObj = getClassObj(ent.classKey);
+            const sObj = getSubclassObj(cObj, ent.subclassKey);
+            if (!cObj) return '';
+            const clsFeats = (cObj.features || []).filter(f => f.level <= ent.level).map(f => `
+              <div class="ddb-card-alt p-2.5 text-xs">
+                <div class="font-bold text-white">${allClassEntries.length > 1 ? `[${escHtml(cObj.name)}] ` : ''}Lvl ${f.level} &bull; ${escHtml(f.name)}</div>
                 <div class="text-slate-300 mt-0.5 line-clamp-3">${escHtml(f.description)}</div>
               </div>
-            `;
-          }).join('') : ''}
+            `).join('');
+            const scFeats = sObj ? (sObj.features || []).map(f => {
+              const unlocked = f.level <= ent.level;
+              return `
+                <div class="ddb-card-alt p-2.5 text-xs border-l-2 ${unlocked ? 'border-l-[#c53131]' : 'border-l-slate-600 opacity-60'}">
+                  <div class="flex items-center justify-between gap-2">
+                    <span class="font-bold ${unlocked ? 'text-amber-400' : 'text-slate-400'}">[${escHtml(sObj.name)}] Lvl ${f.level} &bull; ${escHtml(f.name)}</span>
+                    <span class="text-[10px] font-bold px-1.5 py-0.5 rounded ${unlocked ? 'bg-emerald-950 text-emerald-300' : 'bg-slate-800 text-slate-400'}">${unlocked ? 'Active' : 'Unlocks Lvl ' + f.level}</span>
+                  </div>
+                  <div class="text-slate-300 mt-0.5 line-clamp-3">${escHtml(f.description)}</div>
+                </div>
+              `;
+            }).join('') : '';
+            return clsFeats + scFeats;
+          }).join('')}
         </div>
       </div>
     `;
   } else if (b.step === 4) {
+    const STANDARD_ARRAY_VALS = [15, 14, 13, 12, 10, 8];
+    const isLocked = b.standardArrayLocked !== false;
     const racial = computeRacialBonuses(ch); const asiBon = computeAsiBonuses(ch);
     const totals = computeTotalAbilities(ch);
     stepContent = `
       <div class="ddb-card p-4 space-y-4">
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-          <h3 class="text-sm font-bold text-white uppercase tracking-wider">Step 4: Ability Scores &amp; Hit Points</h3>
-          <div class="flex flex-wrap gap-1.5">
-            <button type="button" onclick="applyStandardArrayBuilder()" class="px-2.5 py-1 rounded bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-[11px] font-bold text-amber-400">Reset Standard Array (15,14,13,12,10,8)</button>
-            <button type="button" onclick="roll4d6Builder()" class="px-2.5 py-1 rounded bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-[11px] font-bold text-emerald-400">Roll 4d6 Drop Lowest</button>
+          <div>
+            <h3 class="text-sm font-bold text-white uppercase tracking-wider">Step 4: Ability Scores &amp; Hit Points</h3>
+            <p class="text-[11px] text-slate-400 mt-0.5">
+              ${isLocked
+                ? 'Locked to Standard Array (15, 14, 13, 12, 10, 8) — each score is allotted to one ability (selecting a used score swaps them).'
+                : 'Custom / Rolled Mode Active — you have removed the Standard Array limit under your own responsibility.'}
+            </p>
+          </div>
+          <div class="flex flex-wrap gap-1.5 shrink-0">
+            <button type="button" onclick="toggleStandardArrayLockBuilder()" class="px-3 py-1.5 rounded-lg border text-[11px] font-extrabold transition-colors ${isLocked ? 'bg-[#232833] hover:bg-rose-950 border-[#384152] hover:border-rose-500/60 text-amber-300 hover:text-rose-200' : 'bg-emerald-950/80 hover:bg-emerald-900 border-emerald-500/60 text-emerald-300'}">
+              ${isLocked ? 'Remove Limit (Custom / Roll)' : 'Lock to Standard Array (15,14,13,12,10,8)'}
+            </button>
+            ${!isLocked ? `
+              <button type="button" onclick="roll4d6Builder()" class="px-2.5 py-1.5 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-[11px] font-bold text-emerald-400">Roll 4d6 Drop Lowest</button>
+            ` : ''}
           </div>
         </div>
 
@@ -13450,11 +13735,23 @@ function renderBuilderView() {
                 <div class="text-xs font-extrabold text-slate-300 uppercase">${ab.key}</div>
                 <div class="text-2xl font-extrabold text-amber-400">${fmtMod(mod)}</div>
                 <div class="text-xs font-bold text-white">Total: ${tot}</div>
-                <div class="flex items-center justify-center gap-1 pt-1">
-                  <button type="button" onclick="adjustBuilderAbility('${ab.key}', -1)" class="w-6 h-6 rounded bg-[#14171f] hover:bg-[#2e3543] text-white font-bold">-</button>
-                  <input type="number" min="3" max="20" value="${base}" onchange="setBuilderAbility('${ab.key}', this.value)" class="w-11 text-center py-0.5 rounded bg-[#14171f] border border-[#323949] text-xs font-bold text-white" />
-                  <button type="button" onclick="adjustBuilderAbility('${ab.key}', 1)" class="w-6 h-6 rounded bg-[#14171f] hover:bg-[#2e3543] text-white font-bold">+</button>
-                </div>
+                ${isLocked ? `
+                  <div class="pt-1">
+                    <select onchange="assignStandardArrayScore('${ab.key}', parseInt(this.value, 10))" class="w-full px-2 py-1 rounded-lg bg-[#14171f] border border-amber-400/50 text-xs font-extrabold text-amber-300 text-center focus:outline-none cursor-pointer">
+                      ${STANDARD_ARRAY_VALS.map(sv => {
+                        const holder = ABILITIES.find(a => Number(ch.baseAbilities[a.key]) === sv);
+                        const holderTag = holder && holder.key !== ab.key ? ` (${holder.key})` : '';
+                        return `<option value="${sv}" ${base === sv ? 'selected' : ''}>${sv}${holderTag}</option>`;
+                      }).join('')}
+                    </select>
+                  </div>
+                ` : `
+                  <div class="flex items-center justify-center gap-1 pt-1">
+                    <button type="button" onclick="adjustBuilderAbility('${ab.key}', -1)" class="w-6 h-6 rounded bg-[#14171f] hover:bg-[#2e3543] text-white font-bold">-</button>
+                    <input type="number" min="3" max="20" value="${base}" onchange="setBuilderAbility('${ab.key}', this.value)" class="w-11 text-center py-0.5 rounded bg-[#14171f] border border-[#323949] text-xs font-bold text-white" />
+                    <button type="button" onclick="adjustBuilderAbility('${ab.key}', 1)" class="w-6 h-6 rounded bg-[#14171f] hover:bg-[#2e3543] text-white font-bold">+</button>
+                  </div>
+                `}
                 <div class="text-[10px] text-slate-400">Base ${base}${rBon ? ` +${rBon} Race` : ''}${asiBon[ab.key] ? ` +${asiBon[ab.key]} ASI` : ''}</div>
               </div>
             `;
@@ -13463,8 +13760,8 @@ function renderBuilderView() {
 
         <div class="ddb-card-alt p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <div class="text-xs font-bold text-white">Maximum Hit Points (Level ${ch.level})</div>
-            <div class="text-[11px] text-slate-400">Auto-calculated using Hit Die + CON modifier (${fmtMod(getMod(totals.CON))}), or enter custom rolled HP:</div>
+            <div class="text-xs font-bold text-white">Maximum Hit Points (Total Level ${ch.level})</div>
+            <div class="text-[11px] text-slate-400">Auto-calculated using Hit Dice + CON modifier (${fmtMod(getMod(totals.CON))}), or enter custom rolled HP:</div>
           </div>
           <div class="flex items-center gap-2">
             <input type="number" min="1" max="999" value="${ch.maxHp}" onchange="state.builder.char.maxHp=parseInt(this.value,10)||1; state.builder.char.currentHp=state.builder.char.maxHp; renderApp();" class="w-24 px-3 py-1.5 rounded bg-[#14171f] border border-[#323949] text-sm font-bold text-emerald-400 text-center" />
@@ -14444,7 +14741,109 @@ function pruneBuilderInvalidSelections(ch) {
 function onBuilderLevelChange(newLvl) {
   if (!state.builder || !state.builder.char) return;
   const ch = state.builder.char;
-  ch.level = Math.max(1, Math.min(20, Number(newLvl) || 1));
+  const target = Math.max(1, Math.min(20, Number(newLvl) || 1));
+  if (!ch.multiclassEnabled || !Array.isArray(ch.secondaryClasses) || ch.secondaryClasses.length === 0) {
+    ch.level = target;
+    ch.primaryClassLevel = target;
+  } else {
+    const secSum = ch.secondaryClasses.reduce((acc, s) => acc + (Number(s.level) || 1), 0);
+    ch.primaryClassLevel = Math.max(1, Math.min(19, target - secSum));
+    syncCharacterTotalLevel(ch);
+  }
+  recalcBuilderDefaultHp(ch);
+  pruneBuilderInvalidSelections(ch);
+  renderApp();
+}
+
+function toggleBuilderMulticlass() {
+  const ch = state.builder.char;
+  ch.multiclassEnabled = !ch.multiclassEnabled;
+  if (ch.multiclassEnabled) {
+    ch.primaryClassLevel = Math.max(1, Math.min(19, Number(ch.level) || 1));
+    if (!Array.isArray(ch.secondaryClasses) || ch.secondaryClasses.length === 0) {
+      const altCls = DB.classes.find(c => c.key !== ch.classKey) || DB.classes[0];
+      if (ch.primaryClassLevel >= 20) ch.primaryClassLevel = 19;
+      ch.secondaryClasses = [{
+        classKey: altCls ? altCls.key : 'fighter',
+        subclassKey: (altCls && altCls.subclasses && altCls.subclasses[0]) ? altCls.subclasses[0].key : '',
+        level: 1,
+        fightingStyle: ''
+      }];
+    }
+    syncCharacterTotalLevel(ch);
+    showStatusToast('Multiclassing enabled! Manage class levels below.');
+  } else {
+    ch.secondaryClasses = [];
+    ch.level = Math.max(1, Math.min(20, Number(ch.primaryClassLevel) || Number(ch.level) || 1));
+    ch.primaryClassLevel = ch.level;
+    showStatusToast('Switched back to single-class character.');
+  }
+  recalcBuilderDefaultHp(ch);
+  pruneBuilderInvalidSelections(ch);
+  renderApp();
+}
+
+function setBuilderPrimaryClassLevel(lvl) {
+  const ch = state.builder.char;
+  ch.primaryClassLevel = Math.max(1, Math.min(19, parseInt(lvl, 10) || 1));
+  syncCharacterTotalLevel(ch);
+  recalcBuilderDefaultHp(ch);
+  pruneBuilderInvalidSelections(ch);
+  renderApp();
+}
+
+function addBuilderSecondaryClass() {
+  const ch = state.builder.char;
+  if (!Array.isArray(ch.secondaryClasses)) ch.secondaryClasses = [];
+  syncCharacterTotalLevel(ch);
+  if (ch.level >= 20) {
+    showStatusToast('Total character level is already 20. Lower an existing class level first to add another class.');
+    return;
+  }
+  const usedKeys = new Set([ch.classKey, ...ch.secondaryClasses.map(s => s.classKey)]);
+  const nextCls = DB.classes.find(c => !usedKeys.has(c.key)) || DB.classes[0];
+  ch.secondaryClasses.push({
+    classKey: nextCls ? nextCls.key : 'fighter',
+    subclassKey: (nextCls && nextCls.subclasses && nextCls.subclasses[0]) ? nextCls.subclasses[0].key : '',
+    level: 1,
+    fightingStyle: ''
+  });
+  syncCharacterTotalLevel(ch);
+  recalcBuilderDefaultHp(ch);
+  pruneBuilderInvalidSelections(ch);
+  renderApp();
+}
+
+function updateBuilderSecondaryClass(idx, field, val) {
+  const ch = state.builder.char;
+  if (!Array.isArray(ch.secondaryClasses) || !ch.secondaryClasses[idx]) return;
+  const entry = ch.secondaryClasses[idx];
+  if (field === 'classKey') {
+    entry.classKey = val;
+    const cObj = getClassObj(val);
+    entry.subclassKey = (cObj && cObj.subclasses && cObj.subclasses[0]) ? cObj.subclasses[0].key : '';
+    entry.fightingStyle = '';
+  } else if (field === 'level') {
+    entry.level = Math.max(1, Math.min(19, parseInt(val, 10) || 1));
+  } else if (field === 'subclassKey') {
+    entry.subclassKey = val;
+  } else if (field === 'fightingStyle') {
+    entry.fightingStyle = val;
+  }
+  syncCharacterTotalLevel(ch);
+  recalcBuilderDefaultHp(ch);
+  pruneBuilderInvalidSelections(ch);
+  renderApp();
+}
+
+function removeBuilderSecondaryClass(idx) {
+  const ch = state.builder.char;
+  if (!Array.isArray(ch.secondaryClasses)) return;
+  ch.secondaryClasses.splice(idx, 1);
+  if (ch.secondaryClasses.length === 0) {
+    ch.multiclassEnabled = false;
+  }
+  syncCharacterTotalLevel(ch);
   recalcBuilderDefaultHp(ch);
   pruneBuilderInvalidSelections(ch);
   renderApp();
@@ -14691,6 +15090,40 @@ function setBuilderAbility(abKey, val) {
 function applyStandardArrayBuilder() {
   const ch = state.builder.char;
   ch.baseAbilities = { STR: 15, DEX: 14, CON: 13, INT: 12, WIS: 10, CHA: 8 };
+  state.builder.standardArrayLocked = true;
+  recalcBuilderDefaultHp(ch);
+  renderApp();
+}
+
+function toggleStandardArrayLockBuilder() {
+  if (!state.builder) return;
+  const ch = state.builder.char;
+  if (state.builder.standardArrayLocked !== false) {
+    state.builder.standardArrayLocked = false;
+    showStatusToast('Standard Array limit removed — manual & rolled ability scores unlocked under your responsibility.');
+  } else {
+    state.builder.standardArrayLocked = true;
+    const std = [15, 14, 13, 12, 10, 8];
+    const ranked = ABILITIES.map(a => ({ key: a.key, val: Number(ch.baseAbilities[a.key] || 10) }))
+      .sort((a, b) => b.val - a.val);
+    ranked.forEach((item, i) => {
+      ch.baseAbilities[item.key] = std[i];
+    });
+    recalcBuilderDefaultHp(ch);
+    showStatusToast('Locked to Standard Array (15, 14, 13, 12, 10, 8)!');
+  }
+  renderApp();
+}
+
+function assignStandardArrayScore(targetAbKey, newScore) {
+  if (!state.builder || !state.builder.char) return;
+  const ch = state.builder.char;
+  const prevScore = Number(ch.baseAbilities[targetAbKey] || 10);
+  const otherHolder = ABILITIES.find(a => a.key !== targetAbKey && Number(ch.baseAbilities[a.key]) === newScore);
+  ch.baseAbilities[targetAbKey] = newScore;
+  if (otherHolder) {
+    ch.baseAbilities[otherHolder.key] = prevScore;
+  }
   recalcBuilderDefaultHp(ch);
   renderApp();
 }
@@ -16699,8 +17132,20 @@ function renderCharacterSheetView(ch) {
     const secondFsObj = secondFsKey ? (FIGHTING_STYLES.find(f => f.key === secondFsKey) || null) : null;
 
     const passiveFsObjs = [activeFsObj, secondFsObj].filter(Boolean).filter(fs => classifyFeatureActionType(fs.name, fs.description, 'fightingStyle') === null);
-    const nonCombatClassFeatures = getSheetNonCombatClassFeatures(cls, ch);
-    const nonCombatSubclassFeatures = getSheetNonCombatSubclassFeatures(sc, ch);
+    const allClassEntriesForSheet = getCharacterAllClassEntries(ch);
+    const nonCombatClassFeatures = [];
+    const nonCombatSubclassFeatures = [];
+    allClassEntriesForSheet.forEach(ent => {
+      const cObj = getClassObj(ent.classKey);
+      const sObj = getSubclassObj(cObj, ent.subclassKey);
+      const pseudoChar = Object.assign({}, ch, { classKey: ent.classKey, subclassKey: ent.subclassKey, level: ent.level });
+      getSheetNonCombatClassFeatures(cObj, pseudoChar).forEach(f => {
+        nonCombatClassFeatures.push(allClassEntriesForSheet.length > 1 ? Object.assign({}, f, { name: `[${cObj ? cObj.name : ent.classKey}] ${f.name}` }) : f);
+      });
+      getSheetNonCombatSubclassFeatures(sObj, pseudoChar).forEach(f => {
+        nonCombatSubclassFeatures.push(Object.assign({}, f, { scName: sObj ? sObj.name : '' }));
+      });
+    });
     const nonCombatRaceTraits = getSheetNonCombatRaceTraits(race, sr);
 
     const passiveFeats = getAllEffectiveFeats(ch)
@@ -16794,7 +17239,7 @@ function renderCharacterSheetView(ch) {
             <div class="flex items-center gap-2">
               <span class="chevron-badge">${isContainerCollapsed('sec_class_features') ? '&#x25B8;' : '&#x25BE;'}</span>
               <div>
-                <div class="text-xs font-extrabold uppercase tracking-wider text-white">Class &amp; ${escHtml(cls.subclassTitle)} Features &bull; ${escHtml(cls.name)} (${clsItemKeys.length})</div>
+                <div class="text-xs font-extrabold uppercase tracking-wider text-white">Class &amp; Subclass Features &bull; ${escHtml(formatCharacterClassSummary(ch))} (${clsItemKeys.length})</div>
                 <div class="text-[11px] text-slate-400 mt-0.5">
                   Non-Action &amp; Passive Features &bull; Active Combat Actions are in the <button type="button" onclick="event.stopPropagation(); state.sheetSection='actions'; renderApp();" class="text-amber-400 hover:underline font-bold">Actions Panel &rarr;</button>
                 </div>
@@ -16839,8 +17284,8 @@ function renderCharacterSheetView(ch) {
               passiveBadge
             )).join('')}
             ${nonCombatSubclassFeatures.map(f => renderCollapsibleFeatureCard(
-              makeFeatureItemKey('feat_sc', f.name),
-              `<span class="text-amber-400">[${escHtml(sc ? sc.name : '')}] ${escHtml(f.name)}</span>`,
+              makeFeatureItemKey('feat_sc', (f.scName || '') + '_' + f.name),
+              `<span class="text-amber-400">[${escHtml(f.scName || (sc ? sc.name : ''))}] ${escHtml(f.name)}</span>`,
               `(Level ${f.level})`,
               f.description,
               'border-l-2 border-l-[#c53131]',
@@ -17146,7 +17591,7 @@ function renderCharacterSheetView(ch) {
             <div class="flex items-center gap-2 min-w-0">
               <span class="font-extrabold text-white truncate">${escHtml(ch.name || 'Unnamed Hero')}</span>
               <span class="px-1.5 py-0.2 rounded bg-[#14171f] border border-[#323949] text-[10px] font-extrabold text-amber-400">Lvl ${ch.level}</span>
-              <span class="text-slate-400 text-[11px] truncate">${escHtml(cls ? cls.name : '')}</span>
+              <span class="text-slate-400 text-[11px] truncate">${escHtml(formatCharacterClassSummary(ch))}</span>
             </div>
             <div class="flex items-center gap-2 flex-wrap">
               <span class="px-2 py-0.5 rounded bg-[#14171f] border border-[#2e3543] font-bold text-white">AC <strong class="text-amber-400">${ac}</strong></span>
@@ -17173,7 +17618,7 @@ function renderCharacterSheetView(ch) {
                 <span class="px-2 py-0.5 rounded-full bg-[#14171f] border border-[#323949] text-[10px] font-extrabold text-amber-400 inline-flex items-center justify-center text-center leading-tight shrink-0">Lvl ${ch.level}</span>
               </div>
               <div class="text-[11px] sm:text-xs text-slate-300 truncate mt-0.5">
-                ${escHtml(sr ? sr.name : (race ? race.name : ''))} &bull; ${escHtml(cls ? cls.name : '')}${sc ? ` (${escHtml(sc.name)})` : ''}
+                ${escHtml(sr ? sr.name : (race ? race.name : ''))} &bull; ${escHtml(formatCharacterClassSummary(ch))}
               </div>
               ${ch.campaign ? `<div class="text-[10px] sm:text-[11px] text-amber-400/90 truncate mt-0.5">${escHtml(ch.campaign)}</div>` : ''}
             </div>
@@ -19866,63 +20311,82 @@ function renderSettingsTab() {
         </div>
         ${isContainerCollapsed('settings_sync') ? '' : `
           <div class="p-4 space-y-4">
+            <!-- PRIMARY SUBSECTION (DEFAULT): ARCANE VAULT CODE SYNC -->
             ${renderArcaneVaultSyncCardHtml()}
-            <div class="ddb-card-alt p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div class="space-y-1.5">
-                <h4 class="text-sm font-bold text-white">1. Export / Download Full Backup (.json)</h4>
-                <p class="text-xs text-slate-300 leading-relaxed">
-                  Bundles your <strong class="text-white">${state.characters.length} character(s)</strong>,
-                  <strong class="text-white">${getTotalHomebrewCount()} homebrew entry(s)</strong>,
-                  <strong class="text-white">${uploadedBookCount} uploaded sourcebook pack(s)</strong> (${activeBookCount} active sourcebooks),
-                  and <strong class="text-white">custom theme</strong> into a single portable <code>.json</code> file.
-                </p>
-                <div class="p-2.5 rounded-lg bg-[#14171f] border border-[#2a303c] text-[11px] text-slate-400 space-y-1">
-                  <div class="font-bold text-amber-400">How to export:</div>
-                  <div>1. Keep the checkbox below checked to include your uploaded sourcebooks, or uncheck it for a smaller characters + homebrew only file.</div>
-                  <div>2. Tap <strong class="text-white">Download Sync .JSON</strong> to save the backup file to your phone or computer.</div>
-                  <div>3. Send that file to your other device (or keep it safe as a local backup before clearing browser cache).</div>
-                </div>
-                <label class="inline-flex items-center gap-2 text-xs text-slate-300 pt-1 cursor-pointer">
-                  <input type="checkbox" ${state.syncIncludeSourcebooks !== false ? 'checked' : ''} onchange="state.syncIncludeSourcebooks=this.checked; renderApp();" class="accent-[#c53131]" />
-                  <span>Include uploaded sourcebooks &amp; library state in sync payload</span>
-                </label>
-              </div>
-              <button type="button" onclick="downloadAllCharactersJson()" class="px-4 py-2.5 rounded-xl ddb-btn-primary text-xs font-extrabold shrink-0 self-start sm:self-center">
-                Download Sync .JSON
-              </button>
-            </div>
 
-            <div class="ddb-card-alt p-3.5 space-y-2.5">
-              <h4 class="text-sm font-bold text-white">2. Import Backup from .JSON File</h4>
-              <p class="text-xs text-slate-300 leading-relaxed">Restore or merge a previously exported <code>.json</code> backup file (or a single-character <code>.json</code> file exported from a Character Sheet) into this browser:</p>
-              <div class="p-2.5 rounded-lg bg-[#14171f] border border-[#2a303c] text-[11px] text-slate-400 space-y-1">
-                <div class="font-bold text-amber-400">How to import on this device:</div>
-                <div>1. Tap <strong class="text-white">Choose File</strong> below and select your <code>.json</code> backup file from your device&rsquo;s <em>Downloads</em> or <em>Files</em> folder.</div>
-                <div>2. As soon as you select the file, Hesavi automatically merges your characters, homebrew entries, uploaded sourcebooks, and theme without overwriting unrelated characters.</div>
-              </div>
-              <div class="flex flex-col sm:flex-row sm:items-center gap-2.5 pt-1">
-                <input id="sync-file-input" type="file" accept=".json,application/json" onchange="handleSyncFileUpload(this)" class="text-xs text-slate-300 file:mr-3 file:py-2 file:px-4 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-[#232833] file:text-white hover:file:bg-[#2e3543]" />
-              </div>
-            </div>
-
-            <div class="ddb-card-alt p-3.5 space-y-3">
-              <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                <div class="space-y-1">
-                  <h4 class="text-sm font-bold text-white">3. Instant Copy Sync Code</h4>
-                  <p class="text-xs text-slate-300">Copy your raw JSON sync payload directly to your clipboard for quick text backup or messaging transfer:</p>
+            <!-- SECONDARY SUBSECTION (COLLAPSED BY DEFAULT): MANUAL JSON EXPORT / IMPORT STEPS -->
+            <div class="ddb-card-alt overflow-hidden border border-[#2e3543]">
+              <div onclick="toggleContainerCollapse('settings_sync_manual_json')" class="px-3.5 py-3 bg-[#151820]/90 border-b border-[#2a303c] flex items-center justify-between gap-2 collapsible-header cursor-pointer">
+                <div class="min-w-0">
+                  <div class="flex items-center gap-2 flex-wrap">
+                    <span class="chevron-badge shrink-0">${isContainerCollapsed('settings_sync_manual_json') ? '&#x25B8;' : '&#x25BE;'}</span>
+                    <h4 class="text-xs font-extrabold uppercase tracking-wider text-white">Manual JSON Backup &amp; File Transfer (Offline Alternative)</h4>
+                  </div>
+                  <p class="text-[11px] text-slate-400 mt-0.5 pl-6">Manually download, upload, or copy portable .JSON backup files to transfer data without using a Vault Code.</p>
                 </div>
-                <button type="button" onclick="copySyncTextNow()" class="hidden sm:flex items-center justify-center text-center leading-tight px-3.5 py-1.5 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-xs font-bold text-amber-400 shrink-0 self-start sm:self-auto">
-                  Copy Sync JSON
-                </button>
+                <span class="text-[11px] text-slate-400 shrink-0">${isContainerCollapsed('settings_sync_manual_json') ? 'Expand' : 'Collapse'}</span>
               </div>
-              <div class="p-2.5 rounded-lg bg-[#14171f] border border-[#2a303c] text-[11px] text-slate-400 space-y-1">
-                <div class="font-bold text-amber-400">How to use Sync Code:</div>
-                <div>Tap <strong class="text-white">Copy Sync JSON</strong> to copy the JSON text below to your clipboard. You can paste it into a notes app or save it as a <code>.json</code> file to import via Option 2 above.</div>
-              </div>
-              <textarea id="sync-json-textarea" rows="7" class="w-full p-3 rounded-xl bg-[#14171f] border border-[#323949] font-mono text-xs text-slate-200">${escHtml(syncPayload)}</textarea>
-              <button type="button" onclick="copySyncTextNow()" class="sm:hidden inline-flex items-center justify-center text-center leading-tight px-3.5 py-1.5 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-xs font-bold text-amber-400">
-                Copy Sync JSON
-              </button>
+              ${isContainerCollapsed('settings_sync_manual_json') ? '' : `
+                <div class="p-3.5 space-y-3.5">
+                  <div class="ddb-card p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div class="space-y-1.5">
+                      <h5 class="text-sm font-bold text-white">1. Export / Download Full Backup (.json)</h5>
+                      <p class="text-xs text-slate-300 leading-relaxed">
+                        Bundles your <strong class="text-white">${state.characters.length} character(s)</strong>,
+                        <strong class="text-white">${getTotalHomebrewCount()} homebrew entry(s)</strong>,
+                        <strong class="text-white">${uploadedBookCount} uploaded sourcebook pack(s)</strong> (${activeBookCount} active sourcebooks),
+                        and <strong class="text-white">custom theme</strong> into a single portable <code>.json</code> file.
+                      </p>
+                      <div class="p-2.5 rounded-lg bg-[#14171f] border border-[#2a303c] text-[11px] text-slate-400 space-y-1">
+                        <div class="font-bold text-amber-400">How to export:</div>
+                        <div>1. Keep the checkbox below checked to include your uploaded sourcebooks, or uncheck it for a smaller characters + homebrew only file.</div>
+                        <div>2. Tap <strong class="text-white">Download Sync .JSON</strong> to save the backup file to your phone or computer.</div>
+                        <div>3. Send that file to your other device (or keep it safe as a local backup before clearing browser cache).</div>
+                      </div>
+                      <label class="inline-flex items-center gap-2 text-xs text-slate-300 pt-1 cursor-pointer">
+                        <input type="checkbox" ${state.syncIncludeSourcebooks !== false ? 'checked' : ''} onchange="state.syncIncludeSourcebooks=this.checked; renderApp();" class="accent-[#c53131]" />
+                        <span>Include uploaded sourcebooks &amp; library state in sync payload</span>
+                      </label>
+                    </div>
+                    <button type="button" onclick="downloadAllCharactersJson()" class="px-4 py-2.5 rounded-xl ddb-btn-primary text-xs font-extrabold shrink-0 self-start sm:self-center">
+                      Download Sync .JSON
+                    </button>
+                  </div>
+
+                  <div class="ddb-card p-3.5 space-y-2.5">
+                    <h5 class="text-sm font-bold text-white">2. Import Backup from .JSON File</h5>
+                    <p class="text-xs text-slate-300 leading-relaxed">Restore or merge a previously exported <code>.json</code> backup file (or a single-character <code>.json</code> file exported from a Character Sheet) into this browser:</p>
+                    <div class="p-2.5 rounded-lg bg-[#14171f] border border-[#2a303c] text-[11px] text-slate-400 space-y-1">
+                      <div class="font-bold text-amber-400">How to import on this device:</div>
+                      <div>1. Tap <strong class="text-white">Choose File</strong> below and select your <code>.json</code> backup file from your device&rsquo;s <em>Downloads</em> or <em>Files</em> folder.</div>
+                      <div>2. As soon as you select the file, Hesavi automatically merges your characters, homebrew entries, uploaded sourcebooks, and theme without overwriting unrelated characters.</div>
+                    </div>
+                    <div class="flex flex-col sm:flex-row sm:items-center gap-2.5 pt-1">
+                      <input id="sync-file-input" type="file" accept=".json,application/json" onchange="handleSyncFileUpload(this)" class="text-xs text-slate-300 file:mr-3 file:py-2 file:px-4 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-[#232833] file:text-white hover:file:bg-[#2e3543]" />
+                    </div>
+                  </div>
+
+                  <div class="ddb-card p-3.5 space-y-3">
+                    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div class="space-y-1">
+                        <h5 class="text-sm font-bold text-white">3. Instant Copy Sync Code</h5>
+                        <p class="text-xs text-slate-300">Copy your raw JSON sync payload directly to your clipboard for quick text backup or messaging transfer:</p>
+                      </div>
+                      <button type="button" onclick="copySyncTextNow()" class="hidden sm:flex items-center justify-center text-center leading-tight px-3.5 py-1.5 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-xs font-bold text-amber-400 shrink-0 self-start sm:self-auto">
+                        Copy Sync JSON
+                      </button>
+                    </div>
+                    <div class="p-2.5 rounded-lg bg-[#14171f] border border-[#2a303c] text-[11px] text-slate-400 space-y-1">
+                      <div class="font-bold text-amber-400">How to use Sync Code:</div>
+                      <div>Tap <strong class="text-white">Copy Sync JSON</strong> to copy the JSON text below to your clipboard. You can paste it into a notes app or save it as a <code>.json</code> file to import via Option 2 above.</div>
+                    </div>
+                    <textarea id="sync-json-textarea" rows="7" class="w-full p-3 rounded-xl bg-[#14171f] border border-[#323949] font-mono text-xs text-slate-200">${escHtml(syncPayload)}</textarea>
+                    <button type="button" onclick="copySyncTextNow()" class="sm:hidden inline-flex items-center justify-center text-center leading-tight px-3.5 py-1.5 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-xs font-bold text-amber-400">
+                      Copy Sync JSON
+                    </button>
+                  </div>
+                </div>
+              `}
             </div>
           </div>
         `}
@@ -22372,8 +22836,8 @@ async function syncWithArcaneVaultNow(opts = {}) {
           state.vaultSync.status = 'needs_kv';
           state.vaultSync.needsKvBinding = true;
           state.vaultSync.statusText = 'KV Binding Required in Cloudflare';
-          state.vaultSync.errorMsg = getJson.error || 'Bind HESAVI_KV in Cloudflare Workers Settings -> Bindings.';
-          if (!opts.silent) showStatusToast('Setup needed: Bind HESAVI_KV in your Cloudflare Worker settings.');
+          state.vaultSync.errorMsg = getJson.error || 'Bind HESAVI_COMPENDIUM_KV in Cloudflare Workers Settings -> Bindings.';
+          if (!opts.silent) showStatusToast('Setup needed: Bind HESAVI_COMPENDIUM_KV in your Cloudflare Worker settings.');
           _vaultSyncInFlight = false;
           renderApp();
           return;
@@ -22500,7 +22964,7 @@ function renderArcaneVaultSyncCardHtml() {
         <div class="p-3 rounded-xl bg-rose-950/50 border border-rose-500/60 text-xs text-rose-200 space-y-1">
           <div class="font-extrabold text-rose-300 uppercase tracking-wider text-[11px]">One-Time Cloudflare KV Binding Needed</div>
           <p class="text-[11px] leading-relaxed">
-            To activate live cloud storage on your Cloudflare Worker: open your <strong>Cloudflare Dashboard &rarr; Storage &amp; Databases &rarr; KV &rarr; Create a namespace</strong> named <code>HESAVI_KV</code>. Then go to <strong>Workers &amp; Pages &rarr; hesavi-arcane-compendium &rarr; Settings (or Overview) &rarr; Bindings &rarr; Add binding &rarr; KV Namespace</strong> with Variable name <code>HESAVI_KV</code>.
+            To activate live cloud storage on your Cloudflare Worker: open your <strong>Cloudflare Dashboard &rarr; Storage &amp; Databases &rarr; KV &rarr; Create a namespace</strong> named <code>HESAVI_COMPENDIUM_KV</code>. Then go to <strong>Workers &amp; Pages &rarr; hesavi-arcane-compendium &rarr; Settings (or Overview) &rarr; Bindings &rarr; Add binding &rarr; KV Namespace</strong> with Variable name <code>HESAVI_COMPENDIUM_KV</code>.
           </p>
         </div>
       ` : (vs.errorMsg ? `

@@ -122,12 +122,12 @@ export default {
  *   - vault:<hash>:books (Compressed & encrypted uploaded sourcebooks, fetched/written only when changed)
  */
 async function handleVaultApi(request, env, url) {
-  const kv = env && (env.HESAVI_KV || env.ARCANE_VAULT_KV || env.KV);
+  const kv = env && (env.HESAVI_COMPENDIUM_KV || env.HESAVI_COMPENDIUM_KV || env.ARCANE_VAULT_KV || env.KV);
   if (!kv || typeof kv.get !== 'function' || typeof kv.put !== 'function') {
     return jsonResponse({
       ok: false,
       needsKvBinding: true,
-      error: 'Cloudflare KV namespace (HESAVI_KV) is not bound yet. In Cloudflare Dashboard -> Workers & Pages -> hesavi-arcane-compendium -> Settings -> Bindings, add a KV Namespace binding named HESAVI_KV.'
+      error: 'Cloudflare KV namespace (HESAVI_COMPENDIUM_KV) is not bound yet. In Cloudflare Dashboard -> Workers & Pages -> hesavi-arcane-compendium -> Settings -> Bindings, add a KV Namespace binding named HESAVI_COMPENDIUM_KV.'
     }, 503);
   }
 
