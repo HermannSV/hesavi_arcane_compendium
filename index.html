@@ -1214,7 +1214,7 @@ async function loadCharacters() {
     }
     state.characters = sanitizeCharactersArray(loaded || []);
     if (state.characters.length > 0) {
-      await saveCharacters();
+      await saveCharacters(true);
     }
   } catch (e) {
     state.characters = [];
@@ -1223,17 +1223,32 @@ async function loadCharacters() {
 
 async function saveCharacters(skipVaultAutoSync) {
   try {
-    const nowTs = Date.now();
+    const lastVaultTs = (state.vaultSync && Number(state.vaultSync.lastSyncAt)) || 0;
+    const nowTs = Math.max(Date.now(), lastVaultTs + 1);
     const nick = (state.vaultSync && state.vaultSync.nickname) ? state.vaultSync.nickname : '';
+    const activeId = (state.builder && state.builder.char && state.builder.char.id) || state.activeCharacterId;
     const validated = sanitizeCharactersArray(state.characters || []).map(ch => {
       if (!ch.updatedAt) ch.updatedAt = nowTs;
-      if (nick && state.activeCharacterId === ch.id) {
-        ch.updatedAt = nowTs;
-        ch.updatedBy = nick;
+      if (!skipVaultAutoSync && activeId && activeId === ch.id) {
+        ch.updatedAt = Math.max(nowTs, Number(ch.updatedAt || 0) + 1);
+        if (nick) ch.updatedBy = nick;
       }
       return ch;
     });
     state.characters = validated;
+    if (!skipVaultAutoSync && state.vaultSync) {
+      state.hasUnsyncedLocalEdits = true;
+      state.vaultSync.hasLocalUnpushedChanges = true;
+      state.vaultSync.lastLocalEditAt = nowTs;
+      if (!state.vaultSync.dirtyCharIds || typeof state.vaultSync.dirtyCharIds !== 'object') {
+        state.vaultSync.dirtyCharIds = {};
+      }
+      if (activeId) {
+        state.vaultSync.dirtyCharIds[activeId] = nowTs;
+      }
+      if (typeof saveVaultSyncConfig === 'function') saveVaultSyncConfig();
+      if (typeof updateVaultStatusDomBadge === 'function') updateVaultStatusDomBadge();
+    }
     await idbStorage.set(STORAGE_KEY, validated);
     await idbStorage.clear(idbStorage.CHAR_STORE);
     for (const ch of validated) {
@@ -1242,9 +1257,6 @@ async function saveCharacters(skipVaultAutoSync) {
       }
     }
     try { localStorage.removeItem(STORAGE_KEY); } catch (e) {}
-    if (!skipVaultAutoSync && typeof scheduleVaultAutoSync === 'function') {
-      scheduleVaultAutoSync(false);
-    }
   } catch (e) {
     // Ignore storage errors in restricted environments
   }
@@ -1328,7 +1340,7 @@ async function loadSourcebookState() {
   }
 }
 
-async function saveSourcebookState() {
+async function saveSourcebookState(skipVaultAutoSync) {
   try {
     const validPacks = (state.uploadedSourcebooks || []).map(validateSourcebookPackSchema).filter(Boolean);
     state.uploadedSourcebooks = validPacks;
@@ -1356,8 +1368,15 @@ async function saveSourcebookState() {
       await idbStorage.set(REMOVED_BOOKS_STORAGE_KEY, validRem);
     }
     try { localStorage.removeItem(REMOVED_BOOKS_STORAGE_KEY); } catch (e) {}
-    if (typeof scheduleVaultAutoSync === 'function') {
-      scheduleVaultAutoSync(true);
+    if (!skipVaultAutoSync && state.vaultSync) {
+      const nowTs = Math.max(Date.now(), Number(state.vaultSync.lastSyncAt || 0) + 1);
+      state.hasUnsyncedLocalEdits = true;
+      state.vaultSync.hasLocalUnpushedChanges = true;
+      state.vaultSync.pendingBooksPush = true;
+      state.vaultSync.lastLocalEditAt = nowTs;
+      _vaultPendingIncludeBooks = true;
+      if (typeof saveVaultSyncConfig === 'function') saveVaultSyncConfig();
+      if (typeof updateVaultStatusDomBadge === 'function') updateVaultStatusDomBadge();
     }
   } catch (e) {}
 }
@@ -1631,8 +1650,13 @@ async function saveHomebrew(skipVaultAutoSync) {
       await idbStorage.set(HOMEBREW_STORAGE_KEY, state.homebrew);
     }
     try { localStorage.removeItem(HOMEBREW_STORAGE_KEY); } catch (e) {}
-    if (!skipVaultAutoSync && typeof scheduleVaultAutoSync === 'function') {
-      scheduleVaultAutoSync(false);
+    if (!skipVaultAutoSync && state.vaultSync) {
+      const nowTs = Math.max(Date.now(), Number(state.vaultSync.lastSyncAt || 0) + 1);
+      state.hasUnsyncedLocalEdits = true;
+      state.vaultSync.hasLocalUnpushedChanges = true;
+      state.vaultSync.lastLocalEditAt = nowTs;
+      if (typeof saveVaultSyncConfig === 'function') saveVaultSyncConfig();
+      if (typeof updateVaultStatusDomBadge === 'function') updateVaultStatusDomBadge();
     }
   } catch (e) {
     // Ignore storage errors
@@ -12860,6 +12884,10 @@ function renderCharactersTab() {
               Clear
             </button>
           ` : ''}
+          <button type="button" onclick="triggerManualCharacterSheetSync(null)" class="px-2.5 py-1.5 rounded-lg border flex items-center gap-1.5 font-bold transition-colors ${state.vaultSync && state.vaultSync.status === 'syncing' ? 'bg-amber-500/20 border-amber-400 text-amber-300 animate-pulse' : (state.vaultSync && state.vaultSync.hasLocalUnpushedChanges ? 'bg-amber-500/20 hover:bg-amber-500/30 border-amber-400 text-amber-300 shadow' : 'bg-[#232833] hover:bg-[#2e3543] border-[#384152] text-sky-400')}" title="Sync characters across connected devices via Arcane Vault">
+            ${state.vaultSync && state.vaultSync.hasLocalUnpushedChanges ? '<span class="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0"></span>' : ''}
+            <span>${state.vaultSync && state.vaultSync.status === 'syncing' ? 'Syncing...' : 'Sync'}</span>
+          </button>
           <button type="button" onclick="toggleCharSort()" class="px-2.5 py-1.5 rounded-lg bg-[#1b1f27] hover:bg-[#232833] border border-[#2e3543] flex items-center gap-1 text-slate-300 hover:text-white font-semibold">
             <span>Sort: ${state.charSort === 'name' ? 'Name (A-Z)' : 'Level (High-Low)'}</span>
           </button>
@@ -15259,9 +15287,9 @@ function saveBuiltCharacter() {
     }
     state.characters.push(ch);
   }
+  state.activeCharacterId = ch.id;
   saveCharacters();
   refreshStorageEstimate();
-  state.activeCharacterId = ch.id;
   state.builder = null;
   showStatusToast(`Saved ${ch.name}!`);
   renderApp();
@@ -17576,9 +17604,9 @@ function renderCharacterSheetView(ch) {
                   <span class="sm:hidden">Edit</span>
                   <span class="hidden sm:inline">Edit / Level Up</span>
                 </button>
-                <button type="button" onclick="exportSingleCharacterJson('${ch.id}')" class="h-8 px-1.5 sm:px-2.5 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-[11px] font-bold text-sky-400 inline-flex items-center justify-center whitespace-nowrap" title="Export JSON for Sync">
-                  <span class="sm:hidden">Sync</span>
-                  <span class="hidden sm:inline">Sync JSON</span>
+                <button id="sheet-manual-sync-btn" type="button" onclick="triggerManualCharacterSheetSync('${ch.id}')" class="h-8 px-1.5 sm:px-2.5 rounded-lg border text-[11px] font-bold inline-flex items-center justify-center gap-1 whitespace-nowrap transition-colors ${state.vaultSync && state.vaultSync.status === 'syncing' ? 'bg-amber-500/20 border-amber-400 text-amber-300 animate-pulse' : (state.vaultSync && state.vaultSync.hasLocalUnpushedChanges ? 'bg-amber-500/20 hover:bg-amber-500/30 border-amber-400 text-amber-300 shadow' : 'bg-[#232833] hover:bg-[#2e3543] border-[#384152] text-sky-400')}" title="Sync this Character Sheet across your connected devices via Arcane Vault">
+                  <span id="sheet-manual-sync-dot" class="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0 ${state.vaultSync && state.vaultSync.hasLocalUnpushedChanges ? '' : 'hidden'}"></span>
+                  <span id="sheet-manual-sync-label">${state.vaultSync && state.vaultSync.status === 'syncing' ? 'Syncing...' : 'Sync'}</span>
                 </button>
               </div>
             </div>
@@ -20179,8 +20207,12 @@ function saveAppTheme(skipVaultAutoSync) {
     localStorage.setItem(THEME_STORAGE_KEY, JSON.stringify(state.theme || DEFAULT_APP_THEME));
   } catch (e) {}
   applyAppThemeToDom();
-  if (!skipVaultAutoSync && typeof scheduleVaultAutoSync === 'function') {
-    scheduleVaultAutoSync(false);
+  if (!skipVaultAutoSync && state.vaultSync) {
+    state.hasUnsyncedLocalEdits = true;
+    state.vaultSync.hasLocalUnpushedChanges = true;
+    state.vaultSync.lastLocalEditAt = Math.max(Date.now(), Number(state.vaultSync.lastSyncAt || 0) + 1);
+    if (typeof saveVaultSyncConfig === 'function') saveVaultSyncConfig();
+    if (typeof updateVaultStatusDomBadge === 'function') updateVaultStatusDomBadge();
   }
 }
 
@@ -22434,6 +22466,12 @@ function loadVaultSyncConfig() {
         state.vaultSync.lastSyncAt = parsed.lastSyncAt || null;
         state.vaultSync.lastSyncBy = parsed.lastSyncBy || '';
         state.vaultSync.lastSyncedBooksFp = parsed.lastSyncedBooksFp || '';
+        state.vaultSync.hasLocalUnpushedChanges = Boolean(parsed.hasLocalUnpushedChanges);
+        state.vaultSync.lastLocalEditAt = Number(parsed.lastLocalEditAt || 0);
+        state.vaultSync.pendingBooksPush = Boolean(parsed.pendingBooksPush);
+        state.vaultSync.dirtyCharIds = (parsed.dirtyCharIds && typeof parsed.dirtyCharIds === 'object')
+          ? Object.assign({}, parsed.dirtyCharIds)
+          : {};
         if (parsed.tombstones && typeof parsed.tombstones === 'object') {
           state.vaultSync.tombstones = {
             chars: Object.assign({}, parsed.tombstones.chars || {}),
@@ -22464,6 +22502,10 @@ function saveVaultSyncConfig() {
       lastSyncAt: state.vaultSync.lastSyncAt || null,
       lastSyncBy: state.vaultSync.lastSyncBy || '',
       lastSyncedBooksFp: state.vaultSync.lastSyncedBooksFp || '',
+      hasLocalUnpushedChanges: Boolean(state.vaultSync.hasLocalUnpushedChanges),
+      lastLocalEditAt: Number(state.vaultSync.lastLocalEditAt || 0),
+      pendingBooksPush: Boolean(state.vaultSync.pendingBooksPush),
+      dirtyCharIds: state.vaultSync.dirtyCharIds || {},
       tombstones: state.vaultSync.tombstones || { chars: {}, homebrew: {}, books: {} }
     }));
   } catch (e) {}
@@ -22471,14 +22513,19 @@ function saveVaultSyncConfig() {
 
 function recordVaultTombstone(category, idOrKey) {
   if (!idOrKey) return;
+  const nowTs = Math.max(Date.now(), Number((state.vaultSync && state.vaultSync.lastSyncAt) || 0) + 1);
   if (!state.vaultSync.tombstones) {
     state.vaultSync.tombstones = { chars: {}, homebrew: {}, books: {} };
   }
   if (!state.vaultSync.tombstones[category]) {
     state.vaultSync.tombstones[category] = {};
   }
-  state.vaultSync.tombstones[category][String(idOrKey)] = Date.now();
+  state.vaultSync.tombstones[category][String(idOrKey)] = nowTs;
+  state.hasUnsyncedLocalEdits = true;
+  state.vaultSync.hasLocalUnpushedChanges = true;
+  state.vaultSync.lastLocalEditAt = nowTs;
   saveVaultSyncConfig();
+  if (typeof updateVaultStatusDomBadge === 'function') updateVaultStatusDomBadge();
 }
 
 function formatVaultRelativeTime(ts) {
@@ -22640,8 +22687,11 @@ async function decryptVaultRecord(record, vaultCode) {
   return JSON.parse(jsonStr);
 }
 
-async function mergeRemoteVaultIntoLocal(remoteState, remoteBooksArr) {
+async function mergeRemoteVaultIntoLocal(remoteState, remoteBooksArr, opts = {}) {
   if (!remoteState || typeof remoteState !== 'object') return { mergedChars: 0, mergedHb: 0, mergedBooks: 0 };
+
+  const preferRemote = Boolean(opts && opts.preferRemote);
+  const protectedCharIds = (opts && opts.protectedCharIds instanceof Set) ? opts.protectedCharIds : new Set();
 
   // 1. Merge deletion tombstones
   const localTombs = state.vaultSync.tombstones || { chars: {}, homebrew: {}, books: {} };
@@ -22655,12 +22705,12 @@ async function mergeRemoteVaultIntoLocal(remoteState, remoteBooksArr) {
   });
   state.vaultSync.tombstones = localTombs;
 
-  // 2. ID-based Character Merge (respecting updatedAt and deletion tombstones)
+  // 2. ID-based Character Merge (respecting authoritative platform state, updatedAt, and deletion tombstones)
   const charMap = new Map();
   (state.characters || []).forEach(c => {
     if (!c || !c.id) return;
     const delTs = Number(localTombs.chars[c.id] || 0);
-    if (delTs > Number(c.updatedAt || 0)) return;
+    if (delTs > Number(c.updatedAt || 0) && !protectedCharIds.has(c.id)) return;
     charMap.set(c.id, c);
   });
 
@@ -22670,8 +22720,12 @@ async function mergeRemoteVaultIntoLocal(remoteState, remoteBooksArr) {
     const delTs = Number(localTombs.chars[rc.id] || 0);
     const rcTs = Number(rc.updatedAt || 1);
     if (delTs > rcTs) return;
+    if (protectedCharIds.has(rc.id)) {
+      // Local platform modified/pushed this character — keep local authoritative version
+      return;
+    }
     const existing = charMap.get(rc.id);
-    if (!existing || rcTs >= Number(existing.updatedAt || 0)) {
+    if (!existing || preferRemote || rcTs >= Number(existing.updatedAt || 0)) {
       charMap.set(rc.id, rc);
     }
   });
@@ -22698,7 +22752,7 @@ async function mergeRemoteVaultIntoLocal(remoteState, remoteBooksArr) {
         const rTs = Number(rItem.updatedAt || 1);
         if (delTs > rTs) return;
         const existing = hbMap.get(k);
-        if (!existing || rTs >= Number(existing.updatedAt || 0)) {
+        if (!existing || preferRemote || rTs >= Number(existing.updatedAt || 0)) {
           hbMap.set(k, rItem);
         }
       });
@@ -22730,7 +22784,7 @@ async function mergeRemoteVaultIntoLocal(remoteState, remoteBooksArr) {
       if (delTs > rTs) return;
       const existing = bookMap.get(bKey);
       const exTs = existing ? (Date.parse(existing.uploadedAt || '') || 0) : 0;
-      if (!existing || rTs >= exTs) {
+      if (!existing || preferRemote || rTs >= exTs) {
         bookMap.set(bKey, valid);
       }
     });
@@ -22751,7 +22805,7 @@ async function mergeRemoteVaultIntoLocal(remoteState, remoteBooksArr) {
     state.removedSourcebooks = Array.from(remSet);
   }
 
-  await saveSourcebookState();
+  await saveSourcebookState(true);
   rebuildActiveDB();
   await refreshStorageEstimate();
 
@@ -22762,17 +22816,29 @@ async function mergeRemoteVaultIntoLocal(remoteState, remoteBooksArr) {
   };
 }
 
+// Timed background syncs are disabled by design; sync is triggered manually when needed
 function scheduleVaultAutoSync(booksChanged) {
-  if (!state.vaultSync || !state.vaultSync.code) return;
-  if (booksChanged) _vaultPendingIncludeBooks = true;
-  if (_vaultDebounceTimer) clearTimeout(_vaultDebounceTimer);
-  const delayMs = booksChanged ? 2500 : 10000;
-  _vaultDebounceTimer = setTimeout(() => {
-    _vaultDebounceTimer = null;
-    const incBooks = _vaultPendingIncludeBooks;
-    _vaultPendingIncludeBooks = false;
-    syncWithArcaneVaultNow({ pushOnly: false, forceBooks: incBooks, silent: true });
-  }, delayMs);
+  if (booksChanged) {
+    _vaultPendingIncludeBooks = true;
+    if (state.vaultSync) {
+      state.vaultSync.pendingBooksPush = true;
+      saveVaultSyncConfig();
+    }
+  }
+}
+
+async function triggerManualCharacterSheetSync(charId) {
+  const code = (state.vaultSync && state.vaultSync.code || '').trim().toLowerCase();
+  if (!code) {
+    openSettingsSyncSection();
+    showStatusToast('Enter or generate an Arcane Vault Code here to sync across devices!');
+    return;
+  }
+  await syncWithArcaneVaultNow({
+    manualSheetCharId: charId || state.activeCharacterId || null,
+    forceBooks: Boolean(_vaultPendingIncludeBooks || (state.vaultSync && state.vaultSync.pendingBooksPush)),
+    silent: false
+  });
 }
 
 async function connectAndSyncArcaneVault() {
@@ -22825,7 +22891,11 @@ async function syncWithArcaneVaultNow(opts = {}) {
     const includeBooks = state.vaultSync.syncBooks !== false;
     const localBooksFp = includeBooks ? computeBooksFingerprint(state.uploadedSourcebooks) : 'disabled';
 
-    // Step 1: Pull & Merge remote state (and remote books if fingerprint differs)
+    let decryptedState = null;
+    let decryptedBooks = null;
+    let remoteUpdatedAt = 0;
+
+    // Step 1: Fetch remote state from Cloudflare KV
     if (!opts.pushOnly) {
       const getUrl = `/api/vault?hash=${encodeURIComponent(hash)}&includeBooks=${includeBooks ? '1' : '0'}&booksFp=${encodeURIComponent(localBooksFp)}`;
       const getResp = await fetch(getUrl, { method: 'GET', headers: { 'Accept': 'application/json' } });
@@ -22838,8 +22908,6 @@ async function syncWithArcaneVaultNow(opts = {}) {
           state.vaultSync.statusText = 'KV Binding Required in Cloudflare';
           state.vaultSync.errorMsg = getJson.error || 'Bind HESAVI_COMPENDIUM_KV in Cloudflare Workers Settings -> Bindings.';
           if (!opts.silent) showStatusToast('Setup needed: Bind HESAVI_COMPENDIUM_KV in your Cloudflare Worker settings.');
-          _vaultSyncInFlight = false;
-          renderApp();
           return;
         }
         throw new Error((getJson && getJson.error) || `Vault HTTP ${getResp.status}`);
@@ -22848,20 +22916,93 @@ async function syncWithArcaneVaultNow(opts = {}) {
       state.vaultSync.needsKvBinding = false;
 
       if (getJson.exists && getJson.state) {
-        const decryptedState = await decryptVaultRecord(getJson.state, code);
-        let decryptedBooks = null;
+        decryptedState = await decryptVaultRecord(getJson.state, code);
+        remoteUpdatedAt = (decryptedState && Number(decryptedState.updatedAt)) || Number(getJson.state.updatedAt || 0) || 0;
         if (includeBooks && getJson.books && getJson.books.cipherText) {
           decryptedBooks = await decryptVaultRecord(getJson.books, code);
         }
-        await mergeRemoteVaultIntoLocal(decryptedState, decryptedBooks);
       }
     }
 
-    // Step 2: Encrypt & Push merged state (and books if changed or forced)
+    const lastSyncAt = Number(state.vaultSync.lastSyncAt || 0);
+    const lastLocalEditAt = Number(state.vaultSync.lastLocalEditAt || 0);
+    const dirtyCharIds = (state.vaultSync.dirtyCharIds && typeof state.vaultSync.dirtyCharIds === 'object')
+      ? state.vaultSync.dirtyCharIds
+      : {};
+    const hasLocalEdits = Boolean(
+      state.hasUnsyncedLocalEdits ||
+      state.vaultSync.hasLocalUnpushedChanges ||
+      Object.keys(dirtyCharIds).length > 0
+    );
+
+    // Did another connected device push a newer Vault state more recently than any local edit on this device?
+    const remoteIsNewerThanLocal = Boolean(
+      decryptedState &&
+      remoteUpdatedAt > lastSyncAt &&
+      (!hasLocalEdits || remoteUpdatedAt > lastLocalEditAt)
+    );
+
+    // Branch A: Pull-only check (e.g. startup/focus) OR another device pushed newer state and this device wasn't edited since
+    if (opts.pullOnly || (remoteIsNewerThanLocal && !opts.forceBooks)) {
+      if (decryptedState && (remoteUpdatedAt > lastSyncAt || (state.characters || []).length === 0)) {
+        await mergeRemoteVaultIntoLocal(decryptedState, decryptedBooks, {
+          preferRemote: true,
+          protectedCharIds: new Set()
+        });
+        state.hasUnsyncedLocalEdits = false;
+        state.vaultSync.hasLocalUnpushedChanges = false;
+        state.vaultSync.dirtyCharIds = {};
+        state.vaultSync.lastSyncAt = Math.max(Date.now(), remoteUpdatedAt);
+        state.vaultSync.lastSyncBy = decryptedState.updatedBy || 'connected device';
+        state.vaultSync.lastSyncedBooksFp = includeBooks ? computeBooksFingerprint(state.uploadedSourcebooks) : 'disabled';
+        state.vaultSync.status = 'synced';
+        state.vaultSync.statusText = `Synced • ${formatVaultRelativeTime(state.vaultSync.lastSyncAt)}`;
+        state.vaultSync.errorMsg = '';
+        saveVaultSyncConfig();
+        if (!opts.silent) {
+          showStatusToast('Synced from Arcane Vault — Character Sheet updated!');
+        }
+      } else {
+        state.vaultSync.status = 'synced';
+        state.vaultSync.statusText = `Synced • ${formatVaultRelativeTime(state.vaultSync.lastSyncAt || Date.now())}`;
+        saveVaultSyncConfig();
+        if (!opts.silent && opts.pullOnly) {
+          showStatusToast('Character Sheet is already up to date with Arcane Vault.');
+        }
+      }
+      if (opts.pullOnly || remoteIsNewerThanLocal) {
+        return;
+      }
+    }
+
+    // Branch B: Treat information entered on THIS platform as the most updated state and push to Cloudflare KV
+    const authoritativeTs = Math.max(Date.now(), remoteUpdatedAt + 1, lastSyncAt + 1, lastLocalEditAt + 1);
+    const protectedCharIds = new Set(Object.keys(dirtyCharIds));
+    if (opts.manualSheetCharId) protectedCharIds.add(opts.manualSheetCharId);
+    if (state.activeCharacterId) protectedCharIds.add(state.activeCharacterId);
+
+    const nick = state.vaultSync.nickname || '';
+    (state.characters || []).forEach(ch => {
+      if (!ch || !ch.id) return;
+      if (protectedCharIds.size === 0 || protectedCharIds.has(ch.id)) {
+        ch.updatedAt = authoritativeTs;
+        if (nick) ch.updatedBy = nick;
+      }
+    });
+
+    if (decryptedState) {
+      await mergeRemoteVaultIntoLocal(decryptedState, decryptedBooks, {
+        preferRemote: false,
+        protectedCharIds
+      });
+    } else {
+      await saveCharacters(true);
+    }
+
     const updatedBooksFp = includeBooks ? computeBooksFingerprint(state.uploadedSourcebooks) : 'disabled';
     const statePayload = {
       version: 2,
-      updatedAt: Date.now(),
+      updatedAt: authoritativeTs,
       updatedBy: state.vaultSync.nickname || 'Adventurer',
       characters: state.characters || [],
       homebrew: state.homebrew || { spells: [], items: [], feats: [], monsters: [] },
@@ -22878,6 +23019,8 @@ async function syncWithArcaneVaultNow(opts = {}) {
     let encryptedBooks = null;
     const shouldPushBooks = includeBooks && (
       opts.forceBooks ||
+      state.vaultSync.pendingBooksPush ||
+      _vaultPendingIncludeBooks ||
       updatedBooksFp !== state.vaultSync.lastSyncedBooksFp
     ) && (state.uploadedSourcebooks || []).length > 0;
 
@@ -22901,7 +23044,12 @@ async function syncWithArcaneVaultNow(opts = {}) {
       throw new Error((postJson && postJson.error) || `Vault write HTTP ${postResp.status}`);
     }
 
-    state.vaultSync.lastSyncAt = Date.now();
+    state.hasUnsyncedLocalEdits = false;
+    state.vaultSync.hasLocalUnpushedChanges = false;
+    state.vaultSync.dirtyCharIds = {};
+    state.vaultSync.pendingBooksPush = false;
+    _vaultPendingIncludeBooks = false;
+    state.vaultSync.lastSyncAt = authoritativeTs;
     state.vaultSync.lastSyncBy = state.vaultSync.nickname || 'this device';
     state.vaultSync.lastSyncedBooksFp = updatedBooksFp;
     state.vaultSync.status = 'synced';
@@ -22910,7 +23058,14 @@ async function syncWithArcaneVaultNow(opts = {}) {
     saveVaultSyncConfig();
 
     if (!opts.silent) {
-      showStatusToast(`Arcane Vault synced (${state.characters.length} character(s), ${(state.uploadedSourcebooks || []).length} sourcebook pack(s))!`);
+      const syncedChar = opts.manualSheetCharId
+        ? (state.characters || []).find(c => c.id === opts.manualSheetCharId)
+        : null;
+      if (syncedChar) {
+        showStatusToast(`Synced ${syncedChar.name || 'Character'} to Arcane Vault!`);
+      } else {
+        showStatusToast(`Arcane Vault synced (${state.characters.length} character(s), ${(state.uploadedSourcebooks || []).length} sourcebook pack(s))!`);
+      }
     }
   } catch (err) {
     state.vaultSync.status = 'error';
@@ -22922,14 +23077,33 @@ async function syncWithArcaneVaultNow(opts = {}) {
   } finally {
     _vaultSyncInFlight = false;
     updateVaultStatusDomBadge();
-    if (state.activeTab === 'settings') renderApp();
+    if (!state.builder) renderApp();
   }
 }
 
 function updateVaultStatusDomBadge() {
   const badge = document.getElementById('vault-live-status-pill');
-  if (!badge) return;
-  badge.textContent = state.vaultSync.statusText || 'Local Only';
+  if (badge) {
+    badge.textContent = state.vaultSync.statusText || 'Local Only';
+  }
+  const sheetBtn = document.getElementById('sheet-manual-sync-btn');
+  const sheetDot = document.getElementById('sheet-manual-sync-dot');
+  const sheetLbl = document.getElementById('sheet-manual-sync-label');
+  if (sheetLbl) {
+    sheetLbl.textContent = (state.vaultSync && state.vaultSync.status === 'syncing') ? 'Syncing...' : 'Sync';
+  }
+  if (sheetDot) {
+    sheetDot.classList.toggle('hidden', !(state.vaultSync && state.vaultSync.hasLocalUnpushedChanges));
+  }
+  if (sheetBtn && state.vaultSync) {
+    if (state.vaultSync.status === 'syncing') {
+      sheetBtn.className = 'h-8 px-1.5 sm:px-2.5 rounded-lg border text-[11px] font-bold inline-flex items-center justify-center gap-1 whitespace-nowrap transition-colors bg-amber-500/20 border-amber-400 text-amber-300 animate-pulse';
+    } else if (state.vaultSync.hasLocalUnpushedChanges) {
+      sheetBtn.className = 'h-8 px-1.5 sm:px-2.5 rounded-lg border text-[11px] font-bold inline-flex items-center justify-center gap-1 whitespace-nowrap transition-colors bg-amber-500/20 hover:bg-amber-500/30 border-amber-400 text-amber-300 shadow';
+    } else {
+      sheetBtn.className = 'h-8 px-1.5 sm:px-2.5 rounded-lg border text-[11px] font-bold inline-flex items-center justify-center gap-1 whitespace-nowrap transition-colors bg-[#232833] hover:bg-[#2e3543] border-[#384152] text-sky-400';
+    }
+  }
 }
 
 function renderArcaneVaultSyncCardHtml() {
@@ -23040,15 +23214,6 @@ function renderArcaneVaultSyncCardHtml() {
   `;
 }
 
-document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'hidden' && _vaultDebounceTimer && state.vaultSync && state.vaultSync.code) {
-    clearTimeout(_vaultDebounceTimer);
-    _vaultDebounceTimer = null;
-    syncWithArcaneVaultNow({ pushOnly: false, forceBooks: _vaultPendingIncludeBooks, silent: true });
-    _vaultPendingIncludeBooks = false;
-  }
-});
-
 window.addEventListener('DOMContentLoaded', async () => {
   loadAppTheme();
   loadVaultSyncConfig();
@@ -23065,8 +23230,8 @@ window.addEventListener('DOMContentLoaded', async () => {
   renderApp();
   if (state.vaultSync && state.vaultSync.code) {
     setTimeout(() => {
-      syncWithArcaneVaultNow({ pushOnly: false, forceBooks: false, silent: true });
-    }, 600);
+      syncWithArcaneVaultNow({ pullOnly: true, forceBooks: false, silent: true });
+    }, 400);
   }
 });
 
