@@ -2,7 +2,7 @@
  * Hesavi's Arcane Compendium - Offline-First PWA Service Worker
  * Compatible with Cloudflare Workers & GitHub Pages hosting (relative './' scope).
  */
-const CACHE_NAME = 'hesavi-arcane-compendium-v11';
+const CACHE_NAME = 'hesavi-arcane-compendium-v13';
 
 // Core files to pre-cache on install. We cache each individually via Promise.allSettled
 // so whether your HTML file is named 'index.html' or
@@ -10,12 +10,13 @@ const CACHE_NAME = 'hesavi-arcane-compendium-v11';
 const PRECACHE_URLS = [
   './',
   './index.html',
-  './hesavi_arcane_compendium_prod.html',
   './manifest.json',
   './icon-192.png',
   './icon-512.png',
   './apple-touch-icon.png'
 ];
+
+const GOOGLE_FONTS_CSS_URL = 'https://fonts.googleapis.com/css2?family=Cinzel+Decorative:wght@700;900&family=Cinzel:wght@600;700;800;900&family=Crimson+Pro:ital,wght@0,400;0,600;1,400&family=Inter:wght@400;500;600;700;800&display=swap';
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -32,6 +33,24 @@ self.addEventListener('install', (event) => {
           }
         })
       );
+      try {
+        const cssResp = await fetch(GOOGLE_FONTS_CSS_URL);
+        if (cssResp && cssResp.ok) {
+          await cache.put(GOOGLE_FONTS_CSS_URL, cssResp.clone());
+          const cssText = await cssResp.text();
+          const fontUrls = Array.from(new Set(cssText.match(/https:\/\/fonts\.gstatic\.com\/[^)"'\s]+/g) || []));
+          await Promise.allSettled(
+            fontUrls.map(async (fontUrl) => {
+              const fontResp = await fetch(fontUrl);
+              if (fontResp && (fontResp.ok || fontResp.type === 'opaque')) {
+                await cache.put(fontUrl, fontResp);
+              }
+            })
+          );
+        }
+      } catch (_) {
+        // Offline or blocked font fetch during install is non-fatal
+      }
     }).then(() => self.skipWaiting())
   );
 });
@@ -67,27 +86,30 @@ self.addEventListener('fetch', (event) => {
 
   if (!isSameOrigin && !isGoogleFonts) return;
 
-  // Navigation requests (HTML page load): Network-first with offline cache fallback
+  // Navigation requests (HTML page load): Network-first with 2.5s lie-fi timeout + offline fallback
   if (req.mode === 'navigate') {
-    event.respondWith(
-      fetch(req)
-        .then((networkResp) => {
-          if (networkResp && networkResp.ok) {
-            const copy = networkResp.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));
-          }
-          return networkResp;
-        })
-        .catch(async () => {
-          const cache = await caches.open(CACHE_NAME);
-          return (
-            (await cache.match(req)) ||
-            (await cache.match('./index.html')) ||
-            (await cache.match('./hesavi_arcane_compendium_prod.html')) ||
-            (await cache.match('./'))
-          );
-        })
-    );
+    event.respondWith((async () => {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 2500);
+      try {
+        const networkResp = await fetch(req, { signal: controller.signal });
+        clearTimeout(timeoutId);
+        if (networkResp && networkResp.ok) {
+          const copy = networkResp.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));
+        }
+        return networkResp;
+      } catch (_) {
+        clearTimeout(timeoutId);
+        const cache = await caches.open(CACHE_NAME);
+        return (
+          (await cache.match(req)) ||
+          (await cache.match('./index.html')) ||
+          (await cache.match('./')) ||
+          Response.error()
+        );
+      }
+    })());
     return;
   }
 
@@ -102,7 +124,7 @@ self.addEventListener('fetch', (event) => {
           }
           return networkResp;
         })
-        .catch(() => cachedResp);
+        .catch(() => cachedResp || Response.error());
 
       return cachedResp || fetchPromise;
     })

@@ -26,6 +26,49 @@ const CONFIG = {
   COOKIE_NAME: "hesavi_arcane_auth"
 };
 
+const MAX_VAULT_POST_BYTES = 10 * 1024 * 1024; // 10 MB
+
+export async function deriveSessionToken(secretKey) {
+  const bytes = new TextEncoder().encode('hesavi-gate-session-v1:' + String(secretKey || ''));
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
+}
+
+export async function timingSafeEqualStr(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string') return false;
+  const enc = new TextEncoder();
+  const [ha, hb] = await Promise.all([
+    crypto.subtle.digest('SHA-256', enc.encode(a)),
+    crypto.subtle.digest('SHA-256', enc.encode(b))
+  ]);
+  const va = new Uint8Array(ha);
+  const vb = new Uint8Array(hb);
+  let diff = a.length ^ b.length;
+  for (let i = 0; i < va.length; i++) diff |= va[i] ^ vb[i];
+  return diff === 0;
+}
+
+export function safeDecodeCookieValue(raw) {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
+
+export function parseCookies(cookieHeader) {
+  const out = {};
+  if (!cookieHeader) return out;
+  for (const part of String(cookieHeader).split(';')) {
+    const idx = part.indexOf('=');
+    if (idx === -1) continue;
+    const k = part.slice(0, idx).trim();
+    if (!k) continue;
+    out[k] = safeDecodeCookieValue(part.slice(idx + 1).trim());
+  }
+  return out;
+}
+
 export default {
   async fetch(request, env) {
     const isEnabled = env && env.GATE_ENABLED !== undefined
@@ -40,8 +83,9 @@ export default {
 
     // 1. Check Magic Link (?access=SECRET or ?key=SECRET)
     if (isEnabled) {
+      const sessionToken = await deriveSessionToken(secretKey);
       const queryAccess = url.searchParams.get('access') || url.searchParams.get('key');
-      if (queryAccess && queryAccess.trim() === secretKey) {
+      if (queryAccess && await timingSafeEqualStr(queryAccess.trim(), secretKey)) {
         url.searchParams.delete('access');
         url.searchParams.delete('key');
         const cleanPath = url.pathname + (url.search ? url.search : '') + url.hash;
@@ -50,7 +94,7 @@ export default {
           status: 302,
           headers: {
             'Location': cleanPath || '/',
-            'Set-Cookie': `${cookieName}=${encodeURIComponent(secretKey)}; Path=/; Max-Age=${sessionSeconds}; HttpOnly; Secure; SameSite=Lax`
+            'Set-Cookie': `${cookieName}=${encodeURIComponent(sessionToken)}; Path=/; Max-Age=${sessionSeconds}; HttpOnly; Secure; SameSite=Lax`
           }
         });
       }
@@ -59,13 +103,13 @@ export default {
       if (request.method === 'POST' && url.pathname === '/__hesavi_auth') {
         try {
           const formData = await request.formData();
-          const enteredKey = (formData.get('passkey') || '').trim();
-          if (enteredKey === secretKey) {
+          const enteredKey = String(formData.get('passkey') || '').trim();
+          if (await timingSafeEqualStr(enteredKey, secretKey)) {
             return new Response(null, {
               status: 302,
               headers: {
                 'Location': '/',
-                'Set-Cookie': `${cookieName}=${encodeURIComponent(secretKey)}; Path=/; Max-Age=${sessionSeconds}; HttpOnly; Secure; SameSite=Lax`
+                'Set-Cookie': `${cookieName}=${encodeURIComponent(sessionToken)}; Path=/; Max-Age=${sessionSeconds}; HttpOnly; Secure; SameSite=Lax`
               }
             });
           }
@@ -82,15 +126,9 @@ export default {
       }
 
       // 3. Verify Existing Authorized Session Cookie
-      const cookieHeader = request.headers.get('Cookie') || '';
-      const cookies = Object.fromEntries(
-        cookieHeader.split(';').map(c => {
-          const [k, ...v] = c.trim().split('=');
-          return [k, decodeURIComponent(v.join('='))];
-        })
-      );
+      const cookies = parseCookies(request.headers.get('Cookie') || '');
 
-      if (cookies[cookieName] !== secretKey) {
+      if (!await timingSafeEqualStr(cookies[cookieName] || '', sessionToken)) {
         if (url.pathname.startsWith('/api/')) {
           return jsonResponse({ ok: false, error: 'Unauthorized: Arcane Seal passkey required.' }, 401);
         }
@@ -169,7 +207,15 @@ async function handleVaultApi(request, env, url) {
 
   if (request.method === 'POST') {
     try {
-      const body = await request.json();
+      const contentLen = Number(request.headers.get('Content-Length') || 0);
+      if (contentLen > MAX_VAULT_POST_BYTES) {
+        return jsonResponse({ ok: false, error: 'Payload Too Large (max 10 MB).' }, 413);
+      }
+      const rawText = await request.text();
+      if (new TextEncoder().encode(rawText).byteLength > MAX_VAULT_POST_BYTES) {
+        return jsonResponse({ ok: false, error: 'Payload Too Large (max 10 MB).' }, 413);
+      }
+      const body = JSON.parse(rawText);
       const hash = body && typeof body.hash === 'string' ? body.hash.trim() : '';
       if (!isValidHash(hash)) {
         return jsonResponse({ ok: false, error: 'Invalid vault hash.' }, 400);
@@ -193,7 +239,9 @@ async function handleVaultApi(request, env, url) {
         await kv.put(stateKey, JSON.stringify(stateRecord));
       }
 
-      if (body.booksBlob && typeof body.booksBlob === 'object' && typeof body.booksBlob.cipherText === 'string') {
+      if (body.clearBooks === true && typeof kv.delete === 'function') {
+        await kv.delete(booksKey);
+      } else if (body.booksBlob && typeof body.booksBlob === 'object' && typeof body.booksBlob.cipherText === 'string') {
         const booksRecord = {
           cipherText: body.booksBlob.cipherText,
           iv: body.booksBlob.iv,
@@ -324,6 +372,7 @@ function renderLockScreenHtml(hasError) {
       transition: border-color 0.15s;
     }
     input:focus { border-color: #e11d48; }
+    :is(input, button):focus-visible { outline: 2px solid #eab308; outline-offset: 2px; }
     button {
       width: 100%;
       padding: 0.8rem;
@@ -346,7 +395,7 @@ function renderLockScreenHtml(hasError) {
 </head>
 <body>
   <div class="card">
-    <div class="icon-badge">&#x1F512;</div>
+    <div class="icon-badge"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></div>
     <h1 class="title">Arcane Seal</h1>
     <p class="desc">This realm is currently under private playtesting. Enter the secret passkey or use your invitation link.</p>
     

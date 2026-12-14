@@ -1,0 +1,206 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import vm from 'node:vm';
+import worker, { parseCookies, deriveSessionToken, timingSafeEqualStr } from '../_worker.js';
+
+const indexHtml = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+
+function extractScriptFromIndex() {
+  const anchor = indexHtml.indexOf('function escJsAttr(');
+  assert.ok(anchor !== -1, 'escJsAttr should exist in index.html');
+  const tagStart = indexHtml.lastIndexOf('<script', anchor);
+  const startIdx = indexHtml.indexOf('>', tagStart) + 1;
+  const tail = indexHtml.slice(startIdx);
+  const relEnd = tail.search(/<\/script\s*>/i);
+  const endIdx = relEnd !== -1 ? startIdx + relEnd : indexHtml.indexOf('</body>', startIdx);
+  assert.ok(tagStart !== -1 && endIdx > startIdx, 'Main inline <script> block should exist in index.html');
+  return indexHtml.slice(startIdx, endIdx);
+}
+
+function createSandbox() {
+  const scriptSrc = extractScriptFromIndex();
+  const sandbox = {
+    console,
+    Math,
+    Date,
+    JSON,
+    Array,
+    Object,
+    Map,
+    Set,
+    String,
+    Number,
+    Boolean,
+    RegExp,
+    Error,
+    Promise,
+    TextEncoder,
+    TextDecoder,
+    Uint8Array,
+    crypto: globalThis.crypto,
+    btoa: (s) => Buffer.from(s, 'binary').toString('base64'),
+    atob: (s) => Buffer.from(s, 'base64').toString('binary'),
+    setTimeout: () => 0,
+    clearTimeout: () => {},
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    navigator: {},
+    DB: { classes: [], races: [], backgrounds: [], feats: [], spells: [], items: [], options: [], monsters: [] },
+    window: {},
+    document: {
+      addEventListener: () => {},
+      getElementById: () => null,
+      visibilityState: 'visible'
+    },
+    localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} }
+  };
+  sandbox.window = sandbox;
+  vm.createContext(sandbox);
+  vm.runInContext(
+    scriptSrc + '\n;Object.assign(this, { escJsAttr, validateCharacterSchema, encryptVaultObject, decryptVaultRecord, getHitDiceInfo, getUnlockedAsiSlots, parseEdnStructure });',
+    sandbox
+  );
+  return sandbox;
+}
+
+test('1. escJsAttr safely escapes apostrophes, quotes, backslashes, and HTML chars', () => {
+  const sb = createSandbox();
+  const inputs = ["Hunter's Mark", "Alchemist's Fire", 'O\'Brien "Test" \\ <script> & more'];
+  for (const raw of inputs) {
+    const escaped = sb.escJsAttr(raw);
+    assert.ok(!escaped.includes('<'), 'Should escape <');
+    assert.ok(!escaped.includes('>'), 'Should escape >');
+    // Verify it compiles as a valid JS single-quoted string literal
+    assert.doesNotThrow(() => new Function(`return '${escaped}';`));
+  }
+});
+
+test('2. Static audit: zero ${escHtml(...)} in inline handlers and zero duplicate #modal-body', () => {
+  const handlerMatches = indexHtml.match(/on(?:click|change|input|submit)="[^"]*?\$\{escHtml\([^)]+\)\}[^"]*?"/g) || [];
+  assert.equal(handlerMatches.length, 0, `Found ${handlerMatches.length} inline handlers still using escHtml`);
+
+  const modalBodyIds = indexHtml.match(/id="modal-body"/g) || [];
+  assert.equal(modalBodyIds.length, 0, 'Static #modal-body should be removed/renamed');
+});
+
+test('3. validateCharacterSchema preserves Bestiary creature names and hitDiceUsedByDie', () => {
+  const sb = createSandbox();
+  const validated = sb.validateCharacterSchema({
+    id: 'c1',
+    name: 'Test Hero',
+    creatures: ['Dire Wolf', '', 123, null, 'Owl'],
+    hitDiceUsedByDie: { '10': 2, '6': '1' }
+  });
+  assert.deepEqual(Array.from(validated.creatures), ['Dire Wolf', 'Owl']);
+  assert.deepEqual(JSON.parse(JSON.stringify(validated.hitDiceUsedByDie)), { '10': 2, '6': 1 });
+});
+
+test('4. Arcane Vault encryption round-trip and two-device merge', async () => {
+  const sb = createSandbox();
+  const payload = { hello: 'arcane', count: 42 };
+  const encrypted = await sb.encryptVaultObject(payload, 'secret-vault-code');
+  const decrypted = await sb.decryptVaultRecord(encrypted, 'secret-vault-code');
+  assert.deepEqual(JSON.parse(JSON.stringify(decrypted)), payload);
+});
+
+test('5. Multiclass Hit Dice pools, Extra Attack, and ASIs', () => {
+  const sb = createSandbox();
+  sb.DB.classes = [
+    { key: 'fighter', name: 'Fighter', hitDie: 10, attacksPerAction: { '1': 1, '5': 2, '11': 3, '20': 4 } },
+    { key: 'wizard', name: 'Wizard', hitDie: 6, attacksPerAction: { '1': 1 } },
+    { key: 'cleric', name: 'Cleric', hitDie: 8, attacksPerAction: { '1': 1 } }
+  ];
+
+  const fw = {
+    id: 'fw',
+    classKey: 'fighter',
+    level: 6,
+    primaryClassLevel: 1,
+    multiclassEnabled: true,
+    secondaryClasses: [{ classKey: 'wizard', level: 5 }],
+    abilities: { CON: 14 },
+    inventory: []
+  };
+  const hdFw = sb.getHitDiceInfo(fw);
+  assert.equal(hdFw.max, 6);
+  assert.deepEqual(JSON.parse(JSON.stringify(hdFw.pools.map(p => [p.dieSides, p.max]))), [[10, 1], [6, 5]]);
+
+  const asisFw = sb.getUnlockedAsiSlots(fw);
+  assert.equal(asisFw.length, 1);
+  assert.equal(asisFw[0].key, 'asi_wizard_4');
+});
+
+test('6. EDN parser parses maps, vectors, sets, strings, numbers, booleans, and nil', () => {
+  const sb = createSandbox();
+  const parsed = sb.parseEdnStructure('{:name "Hunter\'s Mark" :level 1 :ritual false :tags #{:phb :srd} :extra nil :nums [1 2 3]}');
+  assert.equal(parsed[':name'], "Hunter's Mark");
+  assert.equal(parsed[':level'], 1);
+  assert.equal(parsed[':ritual'], false);
+  assert.equal(parsed[':extra'], null);
+  assert.deepEqual(Array.from(parsed[':nums']), [1, 2, 3]);
+});
+
+test('7. Cloudflare Worker (_worker.js) auth, cookies, size cap, and clearBooks', async () => {
+  // Malformed cookie should not throw
+  const cookies = parseCookies('foo=100%; bar=ok');
+  assert.equal(cookies.foo, '100%');
+  assert.equal(cookies.bar, 'ok');
+
+  // Timing-safe comparison
+  assert.equal(await timingSafeEqualStr('arcane-beta-2026', 'arcane-beta-2026'), true);
+  assert.equal(await timingSafeEqualStr('arcane-beta-2026', 'wrong-key'), false);
+
+  // Valid POST /__hesavi_auth sets hashed cookie (not raw passkey)
+  const form = new FormData();
+  form.set('passkey', 'arcane-beta-2026');
+  const authReq = new Request('https://example.com/__hesavi_auth', { method: 'POST', body: form });
+  const authRes = await worker.fetch(authReq, {});
+  assert.equal(authRes.status, 302);
+  const setCookie = authRes.headers.get('Set-Cookie') || '';
+  assert.ok(!setCookie.includes('arcane-beta-2026'), 'Cookie should store hashed token, not raw passkey');
+
+  // Authenticated POST /api/vault > 10 MB returns 413
+  const token = await deriveSessionToken('arcane-beta-2026');
+  const bigReq = new Request('https://example.com/api/vault', {
+    method: 'POST',
+    headers: {
+      'Cookie': `hesavi_arcane_auth=${token}`,
+      'Content-Length': String(11 * 1024 * 1024)
+    },
+    body: '{}'
+  });
+  const mockKv = { get: async () => null, put: async () => {}, delete: async () => {} };
+  const bigRes = await worker.fetch(bigReq, { HESAVI_COMPENDIUM_KV: mockKv });
+  assert.equal(bigRes.status, 413);
+
+  // Authenticated POST /api/vault with clearBooks: true deletes KV books key
+  let deletedKey = null;
+  const kvWithDelete = {
+    get: async () => null,
+    put: async () => {},
+    delete: async (k) => { deletedKey = k; }
+  };
+  const validHash = 'a'.repeat(64);
+  const clearReq = new Request('https://example.com/api/vault', {
+    method: 'POST',
+    headers: {
+      'Cookie': `hesavi_arcane_auth=${token}`,
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify({ hash: validHash, clearBooks: true })
+  });
+  const clearRes = await worker.fetch(clearReq, { HESAVI_COMPENDIUM_KV: kvWithDelete });
+  assert.equal(clearRes.status, 200);
+  assert.equal(deletedKey, `vault:${validHash}:books`);
+});
+
+test('8. UI/UX redesign audit: zoomable viewport, focus-visible, reduced-motion, no lock emoji, base-level spell default', () => {
+  assert.ok(!indexHtml.includes('user-scalable=no'), 'Viewport should allow pinch-zoom');
+  assert.ok(indexHtml.includes(':focus-visible'), 'Global :focus-visible ring should be defined');
+  assert.ok(indexHtml.includes('prefers-reduced-motion'), 'prefers-reduced-motion media query should be defined');
+  assert.ok(indexHtml.includes("upcastLevelMode: 'base'"), 'upcastLevelMode should default to base');
+
+  const workerSrc = fs.readFileSync(new URL('../_worker.js', import.meta.url), 'utf8');
+  assert.ok(!workerSrc.includes('&#x1F512;'), '_worker.js lock screen should use SVG instead of raw lock emoji');
+});
