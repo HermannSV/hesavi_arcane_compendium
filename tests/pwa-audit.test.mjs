@@ -242,5 +242,85 @@ test('11. Pull-to-refresh, status bar viewport, and unified FAB dock audit', () 
   assert.ok(!badgeFn.includes('.className ='), 'updateGameLogBadge must not clobber .ui-fab-btn className');
 
   const swSrc = fs.readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
-  assert.ok(swSrc.includes('hesavi-arcane-compendium-v16'), 'sw.js cache version should be bumped to v16');
+  assert.ok(swSrc.includes('hesavi-arcane-compendium-v17'), 'sw.js cache version should be bumped to v17');
+});
+
+test('12. Live DOMContentLoaded boot smoke test renders Characters immediately without clicking', async () => {
+  const vm = await import('node:vm');
+  const scripts = [...indexHtml.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
+  assert.ok(scripts.length >= 2, 'Expected inline scripts in index.html');
+
+  const listeners = {};
+  const elements = {};
+  const makeEl = (id) => {
+    if (!elements[id]) {
+      elements[id] = {
+        id,
+        innerHTML: '',
+        textContent: '',
+        style: { setProperty() {} },
+        className: '',
+        classList: { toggle() {}, add() {}, remove() {}, contains() { return false; } },
+        setAttribute() {},
+        removeAttribute() {},
+        getAttribute() { return null; },
+        querySelector() { return null; },
+        querySelectorAll() { return []; },
+        addEventListener() {},
+        focus() {},
+        closest() { return null; }
+      };
+    }
+    return elements[id];
+  };
+  [
+    'app-main', 'global-inline-drawers', 'search-side-panel-root',
+    'game-log-count-badge', 'btn-game-log', 'btn-quick-dice',
+    'nav-characters', 'nav-search', 'nav-vault', 'header-title', 'header-subtitle'
+  ].forEach(makeEl);
+
+  const storage = new Map();
+  const sandbox = {
+    console, setTimeout, clearTimeout, setInterval, clearInterval,
+    Promise, Map, Set, URL, Blob, TextEncoder, TextDecoder,
+    crypto: globalThis.crypto,
+    localStorage: {
+      getItem: (k) => (storage.has(k) ? storage.get(k) : null),
+      setItem: (k, v) => storage.set(k, String(v)),
+      removeItem: (k) => storage.delete(k)
+    },
+    navigator: {
+      storage: { estimate: async () => ({ usage: 1000, quota: 1000000 }) }
+    },
+    document: {
+      documentElement: makeEl('html'),
+      body: makeEl('body'),
+      activeElement: null,
+      getElementById: (id) => elements[id] || null,
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      addEventListener: (ev, fn) => { (listeners['doc:' + ev] ||= []).push(fn); }
+    },
+    window: null
+  };
+  sandbox.window = sandbox;
+  sandbox.window.location = { protocol: 'https:', hostname: 'example.workers.dev' };
+  sandbox.window.addEventListener = (ev, fn) => { (listeners['win:' + ev] ||= []).push(fn); };
+  sandbox.window.matchMedia = () => ({ matches: false });
+
+  vm.createContext(sandbox);
+  for (const s of scripts) vm.runInContext(s, sandbox);
+  await Promise.all((listeners['win:DOMContentLoaded'] || []).map((fn) => fn()));
+
+  assert.ok(elements['app-main'].innerHTML.length > 500, 'Initial boot should render Characters view into #app-main');
+  assert.ok(elements['app-main'].innerHTML.includes('Characters'), 'Initial boot should show Characters heading');
+
+  sandbox.switchMainTab('search');
+  assert.ok(elements['app-main'].innerHTML.length > 500, 'Search tab should render cleanly');
+  sandbox.switchMainTab('vault');
+  assert.ok(elements['app-main'].innerHTML.length > 500, 'Vault Compendium tab should render cleanly');
+  sandbox.openSettingsSyncSection();
+  assert.ok(elements['app-main'].innerHTML.length > 500, 'Vault Sync & Settings tab should render cleanly');
+  sandbox.switchMainTab('characters');
+  assert.ok(elements['app-main'].innerHTML.includes('Characters'), 'Switching back to Characters should render cleanly');
 });
