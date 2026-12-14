@@ -808,6 +808,102 @@
     body.sheet-modal-open {
       overflow: hidden;
     }
+
+    /* ========================================================================
+       Compact Vitals Tactile Pills & Abbreviated Interactive Tag Tooltip
+       ======================================================================== */
+    .ui-vital-btn {
+      min-height: 1.9rem;
+      padding: 0.2rem 0.55rem;
+      border-radius: 0.55rem;
+      border: 1px solid var(--ddb-border);
+      background-color: var(--ddb-input-bg);
+      display: inline-flex;
+      align-items: center;
+      gap: 0.3rem;
+      font-size: 0.72rem;
+      font-weight: 800;
+      line-height: 1;
+      transition: transform 120ms ease, border-color 140ms ease, background-color 140ms ease;
+      cursor: pointer;
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+    }
+    .ui-vital-btn:active {
+      transform: scale(0.96);
+    }
+    .ui-vital-btn-hp {
+      border-color: rgba(16, 185, 129, 0.5);
+      background-color: rgba(16, 185, 129, 0.12);
+      color: #34d399;
+    }
+    .ui-vital-btn-hp:hover {
+      border-color: #10b981;
+      background-color: rgba(16, 185, 129, 0.2);
+    }
+    .ui-vital-btn-init {
+      border-color: rgba(251, 191, 36, 0.45);
+      background-color: rgba(245, 158, 11, 0.12);
+      color: #fbbf24;
+    }
+    .ui-vital-btn-init:hover {
+      border-color: #fbbf24;
+      background-color: rgba(245, 158, 11, 0.22);
+    }
+    .ui-vital-btn-insp {
+      border-color: var(--ddb-border);
+      background-color: var(--ddb-input-bg);
+      color: var(--ddb-text-muted);
+    }
+    .ui-vital-btn-insp.is-on {
+      border-color: #fbbf24;
+      background-color: rgba(245, 158, 11, 0.22);
+      color: #fde68a;
+    }
+    .ui-vital-stat {
+      min-height: 1.9rem;
+      padding: 0.2rem 0.45rem;
+      border-radius: 0.5rem;
+      background-color: transparent;
+      display: inline-flex;
+      align-items: center;
+      gap: 0.25rem;
+      font-size: 0.72rem;
+      font-weight: 700;
+      color: var(--ddb-text-muted);
+    }
+    .ui-abbr-tag {
+      cursor: pointer;
+      user-select: none;
+      position: relative;
+      transition: filter 120ms ease, transform 120ms ease;
+    }
+    .ui-abbr-tag:active {
+      transform: scale(0.95);
+    }
+    #ui-tag-tooltip {
+      position: fixed;
+      z-index: 70;
+      pointer-events: none;
+      padding: 0.3rem 0.6rem;
+      border-radius: 0.5rem;
+      background-color: var(--ddb-header-bg);
+      border: 1px solid var(--ddb-gold);
+      color: var(--ddb-text);
+      font-size: 0.7rem;
+      font-weight: 700;
+      line-height: 1.2;
+      box-shadow: 0 10px 24px rgba(0, 0, 0, 0.65);
+      opacity: 0;
+      transform: translateY(3px);
+      transition: opacity 140ms ease, transform 140ms ease;
+      max-width: min(18rem, calc(100vw - 1.5rem));
+      white-space: normal;
+      text-align: center;
+    }
+    #ui-tag-tooltip.is-visible {
+      opacity: 1;
+      transform: translateY(0);
+    }
   </style>
 </head>
 <body class="min-h-screen flex flex-col bg-[#111318] text-slate-100 select-none">
@@ -844,6 +940,9 @@
 
   <!-- CHARACTER SHEET OPTIONS EDIT MODAL LAYER -->
   <div id="sheet-edit-modal-root"></div>
+
+  <!-- FLOATING ABBREVIATED TAG TOOLTIP -->
+  <div id="ui-tag-tooltip" role="tooltip" aria-hidden="true"></div>
 
   <!-- GENERAL TOAST NOTIFICATION -->
   <div id="status-toast" class="fixed top-20 left-1/2 -translate-x-1/2 z-50 hidden bg-emerald-900/95 border border-emerald-500 text-emerald-100 px-4 py-2 rounded-lg shadow-xl text-xs font-semibold">
@@ -1118,7 +1217,7 @@ const state = {
   customDiceMod: 0,
   homebrewDrawerOpen: false,
   inlinePanel: null,
-  sheetHeaderCollapsed: false,
+  sheetHeaderCollapsed: (typeof window !== 'undefined' && typeof window.innerWidth === 'number' && window.innerWidth > 0 && window.innerWidth < 640),
   openSheetDrawer: null, // 'hp' | 'shortRest' | 'conditions' | 'advDis' | 'subclass' | 'fightingStyle' | 'sectionNav'
   shortRestDiceCount: 1,
   shortRestUseSongOfRest: true,
@@ -4736,10 +4835,10 @@ function renderFeatureTrackersCard(ch, compactMode, actionEconomyFilter) {
         <div class="grid grid-cols-1 ${compactMode ? 'sm:grid-cols-2' : 'sm:grid-cols-2'} gap-2.5">
           ${trackers.map(tr => {
             const rechBadge = tr.recharge === 'short'
-              ? '<span class="px-1.5 py-0.2 rounded bg-amber-500/20 border border-amber-500/40 text-amber-300 text-[9px] font-bold uppercase">Short Rest</span>'
+              ? renderAbbrTag('SR', 'Short Rest', 'bg-amber-500/20 border-amber-500/40 text-amber-300')
               : (tr.recharge === 'long'
-                  ? '<span class="px-1.5 py-0.2 rounded bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 text-[9px] font-bold uppercase">Long Rest</span>'
-                  : '<span class="px-1.5 py-0.2 rounded bg-purple-500/20 border border-purple-500/40 text-purple-300 text-[9px] font-bold uppercase">Dawn</span>');
+                  ? renderAbbrTag('LR', 'Long Rest', 'bg-emerald-500/20 border-emerald-500/40 text-emerald-300')
+                  : renderAbbrTag('DN', 'Dawn Recharge', 'bg-purple-500/20 border-purple-500/40 text-purple-300'));
 
             if (tr.isPortent) {
               const pRolls = Array.isArray(ch.portentRolls) && ch.portentRolls.length === tr.max ? ch.portentRolls : null;
@@ -8742,19 +8841,19 @@ function renderAdvDisBadge(node, compact) {
 
   if (node.state === 'adv') {
     const src = node.adv[0] || 'Advantage';
-    return `<span title="${escHtml(allReasons)}" class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-500/20 border border-emerald-500/50 text-emerald-300 text-[9px] font-extrabold uppercase tracking-wider shrink-0">ADV${!compact && src ? ` <span class="font-semibold text-[9px] opacity-90 truncate max-w-[110px]">(${escHtml(src)})</span>` : ''}</span>`;
+    return `<span data-full-label="${escHtml(allReasons || 'Advantage')}" title="${escHtml(allReasons || 'Advantage')}" role="button" tabindex="0" onclick="event.stopPropagation(); showAbbrTagPopover(this, true);" class="ui-abbr-tag inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-500/20 border border-emerald-500/50 text-emerald-300 text-[9px] font-extrabold uppercase tracking-wider shrink-0">ADV${!compact && src ? ` <span class="font-semibold text-[9px] opacity-90 truncate max-w-[110px]">(${escHtml(src)})</span>` : ''}</span>`;
   }
   if (node.state === 'dis') {
     const src = node.dis[0] || 'Disadvantage';
-    return `<span title="${escHtml(allReasons)}" class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-rose-500/20 border border-rose-500/50 text-rose-300 text-[9px] font-extrabold uppercase tracking-wider shrink-0">DIS${!compact && src ? ` <span class="font-semibold text-[9px] opacity-90 truncate max-w-[110px]">(${escHtml(src)})</span>` : ''}</span>`;
+    return `<span data-full-label="${escHtml(allReasons || 'Disadvantage')}" title="${escHtml(allReasons || 'Disadvantage')}" role="button" tabindex="0" onclick="event.stopPropagation(); showAbbrTagPopover(this, true);" class="ui-abbr-tag inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-rose-500/20 border border-rose-500/50 text-rose-300 text-[9px] font-extrabold uppercase tracking-wider shrink-0">DIS${!compact && src ? ` <span class="font-semibold text-[9px] opacity-90 truncate max-w-[110px]">(${escHtml(src)})</span>` : ''}</span>`;
   }
   if (node.state === 'canceled') {
-    return `<span title="${escHtml(allReasons)}" class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-700/60 border border-slate-500 text-slate-200 text-[9px] font-extrabold uppercase tracking-wider shrink-0">CANCELED</span>`;
+    return `<span data-full-label="${escHtml(allReasons || 'Advantage & Disadvantage Canceled')}" title="${escHtml(allReasons || 'Advantage & Disadvantage Canceled')}" role="button" tabindex="0" onclick="event.stopPropagation(); showAbbrTagPopover(this, true);" class="ui-abbr-tag inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-700/60 border border-slate-500 text-slate-200 text-[9px] font-extrabold uppercase tracking-wider shrink-0">CANC</span>`;
   }
   if (node.condAdv.length > 0 || node.condDis.length > 0) {
     const isAdv = node.condAdv.length > 0;
     const firstCond = isAdv ? node.condAdv[0] : node.condDis[0];
-    return `<span title="${escHtml(allReasons)}" class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/40 text-amber-300 text-[9px] font-bold tracking-tight shrink-0">${compact ? 'COND' : escHtml(firstCond)}</span>`;
+    return `<span data-full-label="${escHtml(allReasons || firstCond)}" title="${escHtml(allReasons || firstCond)}" role="button" tabindex="0" onclick="event.stopPropagation(); showAbbrTagPopover(this, true);" class="ui-abbr-tag inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/40 text-amber-300 text-[9px] font-bold tracking-tight shrink-0">${compact ? 'COND' : escHtml(firstCond)}</span>`;
   }
   return '';
 }
@@ -9807,6 +9906,76 @@ function rollDamageString(title, dmgStr, modBonus, forceCrit, extraSpellDiceStr)
 function uiChevronSvg(isOpen, extraClass) {
   return `<svg class="ui-chevron ${isOpen ? 'open' : ''} ${extraClass || ''}" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></svg>`;
 }
+
+let _uiTagTooltipTimer = null;
+
+function renderAbbrTag(abbr, fullLabel, styleCls) {
+  const full = fullLabel || abbr || '';
+  return `<span class="ui-abbr-tag px-1.5 py-0.5 rounded border text-[9px] font-extrabold uppercase tracking-wider shrink-0 inline-flex items-center ${styleCls || ''}" data-full-label="${escHtml(full)}" title="${escHtml(full)}" role="button" tabindex="0" onclick="event.stopPropagation(); showAbbrTagPopover(this, true);">${escHtml(abbr)}</span>`;
+}
+
+function showAbbrTagPopover(el, autoHide) {
+  const tip = document.getElementById('ui-tag-tooltip');
+  if (!tip || !el) return;
+  const full = (el.getAttribute && (el.getAttribute('data-full-label') || el.getAttribute('title'))) || '';
+  if (!full) return;
+  if (_uiTagTooltipTimer) {
+    clearTimeout(_uiTagTooltipTimer);
+    _uiTagTooltipTimer = null;
+  }
+  tip.textContent = full;
+  tip.classList.add('is-visible');
+  tip.setAttribute('aria-hidden', 'false');
+  if (typeof el.getBoundingClientRect === 'function' && tip.style) {
+    const rect = el.getBoundingClientRect();
+    const vw = (typeof window !== 'undefined' && window.innerWidth) ? window.innerWidth : 390;
+    const tipW = Math.min(260, Math.max(80, full.length * 7 + 20));
+    let left = rect.left + (rect.width / 2) - (tipW / 2);
+    left = Math.max(8, Math.min(vw - tipW - 8, left));
+    const placeBelow = rect.top < 44;
+    const top = placeBelow ? (rect.bottom + 6) : Math.max(8, rect.top - 32);
+    tip.style.left = Math.round(left) + 'px';
+    tip.style.top = Math.round(top) + 'px';
+  }
+  if (autoHide) {
+    _uiTagTooltipTimer = setTimeout(() => hideAbbrTagPopover(), 1800);
+  }
+}
+
+function hideAbbrTagPopover() {
+  if (_uiTagTooltipTimer) {
+    clearTimeout(_uiTagTooltipTimer);
+    _uiTagTooltipTimer = null;
+  }
+  const tip = document.getElementById('ui-tag-tooltip');
+  if (!tip) return;
+  tip.classList.remove('is-visible');
+  tip.setAttribute('aria-hidden', 'true');
+}
+
+(function initAbbrTagTooltipListeners() {
+  if (typeof document === 'undefined' || !document.addEventListener) return;
+  const findTag = (target) => (target && target.closest ? target.closest('.ui-abbr-tag') : null);
+  document.addEventListener('mouseover', (e) => {
+    const tag = findTag(e.target);
+    if (tag) showAbbrTagPopover(tag, false);
+  });
+  document.addEventListener('mouseout', (e) => {
+    const tag = findTag(e.target);
+    if (tag) hideAbbrTagPopover();
+  });
+  document.addEventListener('focusin', (e) => {
+    const tag = findTag(e.target);
+    if (tag) showAbbrTagPopover(tag, false);
+  });
+  document.addEventListener('focusout', (e) => {
+    const tag = findTag(e.target);
+    if (tag) hideAbbrTagPopover();
+  });
+  document.addEventListener('click', (e) => {
+    if (!findTag(e.target)) hideAbbrTagPopover();
+  });
+})();
 
 const SHEET_EDIT_ARMOR_OPTS = ['Light Armor', 'Medium Armor', 'Heavy Armor', 'Shields'];
 const SHEET_EDIT_WEAPON_OPTS = [
@@ -17341,17 +17510,26 @@ function renderActionTypeBadge(actionType, customLabel) {
   };
   const cls = styles[actionType] || 'bg-purple-500/20 border-purple-400/60 text-purple-300';
   const label = customLabel || actionType;
-  const shortMap = {
-    'Action': 'Act',
-    'Bonus Action': 'Bonus',
-    'Bonus Action (Off-Hand)': 'Bonus (Off)',
-    'Bonus Action (Martial Arts)': 'Bonus (MA)',
-    'Reaction': 'React',
-    'Combat Ability': 'Combat',
-    'Ritual / Longer': 'Ritual'
+  const abbrMap = {
+    'Action': 'A',
+    'Bonus Action': 'BA',
+    'Bonus Action (Off-Hand)': 'BA·OH',
+    'Bonus Action (Martial Arts)': 'BA·MA',
+    'Reaction': 'RX',
+    'Combat Ability': 'CA',
+    'Ritual / Longer': 'RIT'
   };
-  const mobileLabel = shortMap[label] || (label.length > 10 ? label.slice(0, 8) + '.' : label);
-  return `<span class="px-1.5 py-0.5 rounded border text-[9px] font-extrabold uppercase tracking-wider shrink-0 inline-flex items-center ${cls}"><span class="sm:hidden">${escHtml(mobileLabel)}</span><span class="hidden sm:inline">${escHtml(label)}</span></span>`;
+  let abbr = abbrMap[label];
+  if (!abbr) {
+    const low = String(label).trim().toLowerCase();
+    if (/^1\s*min/.test(low)) abbr = '1m';
+    else if (/^10\s*min/.test(low)) abbr = '10m';
+    else if (/^1\s*hour/.test(low)) abbr = '1h';
+    else if (/^8\s*hour/.test(low)) abbr = '8h';
+    else if (/^24\s*hour/.test(low)) abbr = '24h';
+    else abbr = label.length > 6 ? label.slice(0, 4).toUpperCase() : label;
+  }
+  return renderAbbrTag(abbr, label, cls);
 }
 
 function classifySpellActionEconomy(sp) {
@@ -18948,14 +19126,23 @@ function renderCharacterSheetView(ch) {
         </div>
 
         ${state.sheetHeaderCollapsed ? `
-          <div class="ddb-card-alt px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-            <div class="flex items-center gap-2 flex-wrap">
-              <button type="button" onclick="openHpModal('${safeChId}')" class="ui-num font-extrabold text-emerald-400">HP ${curHpVal}/${maxHpVal}${ch.tempHp ? `+${ch.tempHp}` : ''}</button>
-              <span class="ui-num font-bold text-white">AC <strong class="text-amber-400">${ac}</strong></span>
-              <button type="button" onclick="rollDiceExpr('Initiative', 'Initiative', 20, 1, ${initBonus}, '${advEngine.initiative.state}', '${escJsAttr(advEngine.initiative.state === 'adv' ? advEngine.initiative.adv.join(', ') : advEngine.initiative.dis.join(', '))}')" class="ui-num font-bold text-amber-400">Init ${fmtMod(initBonus)}</button>
-              <span class="ui-num text-slate-300">${(ch.customSpeeds && ch.customSpeeds.walk !== null && ch.customSpeeds.walk !== undefined) ? ch.customSpeeds.walk : race.speed} ft</span>
+          <div class="ddb-card-alt px-2 py-1.5 flex flex-wrap items-center justify-between gap-1.5 text-xs">
+            <div class="flex items-center gap-1.5 flex-wrap">
+              <button type="button" onclick="openHpModal('${safeChId}')" class="ui-vital-btn ui-vital-btn-hp ui-num" aria-label="Manage Hit Points">
+                <span class="w-1.5 h-1.5 rounded-full ${hpBarColor} shrink-0" aria-hidden="true"></span>
+                <span>HP ${curHpVal}/${maxHpVal}${ch.tempHp ? `+${ch.tempHp}` : ''}</span>
+              </button>
+              <button type="button" onclick="rollDiceExpr('Initiative', 'Initiative', 20, 1, ${initBonus}, '${advEngine.initiative.state}', '${escJsAttr(advEngine.initiative.state === 'adv' ? advEngine.initiative.adv.join(', ') : advEngine.initiative.dis.join(', '))}')" class="ui-vital-btn ui-vital-btn-init ui-num" aria-label="Roll Initiative">
+                <svg class="w-3.5 h-3.5 shrink-0" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><polygon points="12 2 21 7 21 17 12 22 3 17 3 7 12 2"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>
+                <span>Init ${fmtMod(initBonus)}</span>
+              </button>
+              <span class="ui-vital-stat ui-num"><span>AC</span><strong class="text-white">${ac}</strong></span>
+              <span class="ui-vital-stat ui-num"><strong class="text-slate-200">${(ch.customSpeeds && ch.customSpeeds.walk !== null && ch.customSpeeds.walk !== undefined) ? ch.customSpeeds.walk : race.speed}</strong><span>ft</span></span>
             </div>
-            <button type="button" onclick="toggleCharInspiration('${safeChId}')" class="px-2 py-0.5 rounded border text-[10px] font-bold ${ch.inspiration ? 'bg-amber-500/20 border-amber-400 text-amber-300' : 'bg-[#14171f] border-[#323949] text-slate-400'}">INSP: ${ch.inspiration ? 'ON' : 'OFF'}</button>
+            <button type="button" onclick="toggleCharInspiration('${safeChId}')" class="ui-vital-btn ui-vital-btn-insp ${ch.inspiration ? 'is-on' : ''}" aria-pressed="${Boolean(ch.inspiration)}">
+              <span>INSP</span>
+              <span>${ch.inspiration ? 'ON' : 'OFF'}</span>
+            </button>
           </div>
         ` : `
           <!-- 5 FUNDAMENTAL VITALS -->
@@ -20328,8 +20515,8 @@ function renderSheetSpellsResultsListHtml(ch) {
                   <div class="min-w-0 flex-1">
                     <div class="flex items-center gap-1.5 flex-wrap">
                       <span class="text-xs sm:text-sm font-bold text-white truncate">${escHtml(displayTitle)}</span>
-                      ${sp.concentration ? '<span class="ui-chip-muted text-sky-300">C</span>' : ''}
-                      ${sp.ritual ? '<span class="ui-chip-muted text-purple-300">R</span>' : ''}
+                      ${sp.concentration ? renderAbbrTag('C', 'Concentration', 'bg-sky-950 border-sky-500/40 text-sky-300') : ''}
+                      ${sp.ritual ? renderAbbrTag('R', 'Ritual', 'bg-purple-950 border-purple-500/40 text-purple-300') : ''}
                       ${sp.isUpcast ? `<span class="ui-chip-muted text-sky-200">Upcast</span>` : ''}
                       ${isSpellAtk ? renderAdvDisBadge(spellAdvNode, true) : ''}
                       ${(() => {
@@ -20400,7 +20587,7 @@ function renderMagicItemSpellsSectionHtml(ch, filteredItemSpells, magicBenefits,
                       ${renderActionTypeBadge(spEcon, customLbl)}
                       <span class="px-1.5 py-0.2 rounded bg-purple-950/90 border border-purple-500/50 text-purple-200 text-[9px] font-extrabold uppercase">${escHtml(entry.itemName)}</span>
                       <span class="px-1.5 py-0.2 rounded bg-[#14171f] border ${canCast ? 'border-amber-500/40 text-amber-300' : 'border-rose-500/40 text-rose-300'} text-[9px] font-bold">${entry.cost > 0 ? `${entry.cost} Chg (${entry.remainingCharges}/${entry.maxCharges})` : 'At Will (0 Chg)'}</span>
-                      ${sp.concentration ? '<span class="px-1.5 py-0.2 rounded bg-sky-950 text-sky-300 text-[9px] font-bold">C</span>' : ''}
+                      ${sp.concentration ? renderAbbrTag('C', 'Concentration', 'bg-sky-950 border-sky-500/40 text-sky-300') : ''}
                     </div>
                     <div class="text-[10px] sm:text-[11px] text-slate-400 truncate mt-0.5">${sp.level === 0 ? 'Cantrip' : 'Lvl ' + sp.level} ${escHtml(sp.school)} &bull; ${escHtml(sp.castingTime)} &bull; ${escHtml(sp.range)}${entry.note ? ' &bull; ' + escHtml(entry.note) : ''}</div>
                   </div>

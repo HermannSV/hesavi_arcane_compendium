@@ -242,7 +242,7 @@ test('11. Pull-to-refresh, status bar viewport, and unified FAB dock audit', () 
   assert.ok(!badgeFn.includes('.className ='), 'updateGameLogBadge must not clobber .ui-fab-btn className');
 
   const swSrc = fs.readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
-  assert.ok(swSrc.includes('hesavi-arcane-compendium-v20'), 'sw.js cache version should be bumped to v20');
+  assert.ok(swSrc.includes('hesavi-arcane-compendium-v21'), 'sw.js cache version should be bumped to v21');
 });
 
 test('12. Live DOMContentLoaded boot smoke test renders Characters immediately without clicking', async () => {
@@ -550,4 +550,90 @@ test('15. Character sheet pop-up edit modals and SVG collapse/expand chevrons au
   assert.ok(mainHtml.includes('Blindsight:'), 'Sheet should show custom Blindsight sense');
   sandbox.closeSheetEditModal();
   assert.equal(elements['sheet-edit-modal-root'].innerHTML, '');
+});
+
+test('16. Mobile compact vitals default, clickable pills, and abbreviated interactive tags', async () => {
+  const vm = await import('node:vm');
+  const scripts = [...indexHtml.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
+  const bootWithWidth = async (innerWidth) => {
+    const listeners = {};
+    const elements = {};
+    const makeEl = (id) => {
+      if (!elements[id]) {
+        elements[id] = {
+          id, innerHTML: '', textContent: '', style: { setProperty() {} }, className: '',
+          classList: {
+            _set: new Set(),
+            toggle(c, f) { if (f === undefined) { this._set.has(c) ? this._set.delete(c) : this._set.add(c); } else if (f) this._set.add(c); else this._set.delete(c); },
+            add(c) { this._set.add(c); },
+            remove(c) { this._set.delete(c); },
+            contains(c) { return this._set.has(c); }
+          },
+          setAttribute() {}, removeAttribute() {}, getAttribute() { return null; },
+          querySelector() { return null; }, querySelectorAll() { return []; },
+          addEventListener() {}, focus() {}, closest() { return null; }
+        };
+      }
+      return elements[id];
+    };
+    [
+      'app-main', 'global-inline-drawers', 'search-side-panel-root', 'sheet-edit-modal-root', 'ui-tag-tooltip',
+      'game-log-count-badge', 'btn-game-log', 'btn-quick-dice',
+      'nav-characters', 'nav-search', 'nav-vault', 'header-title', 'header-subtitle'
+    ].forEach(makeEl);
+    const storage = new Map();
+    const sandbox = {
+      console, setTimeout, clearTimeout, setInterval, clearInterval,
+      Promise, Map, Set, URL, Blob, TextEncoder, TextDecoder, crypto: globalThis.crypto,
+      localStorage: { getItem: (k) => (storage.has(k) ? storage.get(k) : null), setItem: (k, v) => storage.set(k, String(v)), removeItem: (k) => storage.delete(k) },
+      navigator: { storage: { estimate: async () => ({ usage: 1000, quota: 1000000 }) } },
+      document: {
+        documentElement: makeEl('html'), body: makeEl('body'), activeElement: null,
+        getElementById: (id) => elements[id] || null, querySelector: () => null, querySelectorAll: () => [],
+        addEventListener: (ev, fn) => { (listeners['doc:' + ev] ||= []).push(fn); }
+      },
+      window: null
+    };
+    sandbox.window = sandbox;
+    sandbox.window.innerWidth = innerWidth;
+    sandbox.window.location = { protocol: 'https:', hostname: 'example.workers.dev' };
+    sandbox.window.addEventListener = (ev, fn) => { (listeners['win:' + ev] ||= []).push(fn); };
+    sandbox.window.matchMedia = () => ({ matches: false });
+    vm.createContext(sandbox);
+    for (const s of scripts) vm.runInContext(s, sandbox);
+    await Promise.all((listeners['win:DOMContentLoaded'] || []).map((fn) => fn()));
+    return { sandbox, elements };
+  };
+
+  const mob = await bootWithWidth(390);
+  assert.equal(vm.runInContext('state.sheetHeaderCollapsed', mob.sandbox), true, 'Mobile viewport should default to compact vitals');
+  const desk = await bootWithWidth(1024);
+  assert.equal(vm.runInContext('state.sheetHeaderCollapsed', desk.sandbox), false, 'Desktop viewport should default to expanded vitals');
+
+  vm.runInContext("state.characters = [validateCharacterSchema({ id: 'pal_t', name: 'Emen', classKey: 'paladin', raceKey: 'half-orc', level: 11 })]; state.activeCharacterId = 'pal_t'; renderApp();", mob.sandbox);
+  const sheetHtml = mob.elements['app-main'].innerHTML;
+  assert.ok(sheetHtml.includes('ui-vital-btn-hp'), 'Compact vitals should render clickable HP button');
+  assert.ok(sheetHtml.includes('ui-vital-btn-init'), 'Compact vitals should render clickable Init button');
+  assert.ok(sheetHtml.includes('ui-vital-btn-insp'), 'Compact vitals should render clickable INSP toggle');
+  assert.ok(sheetHtml.includes('ui-vital-stat'), 'Compact vitals should render static AC/Speed readouts');
+
+  const actTag = mob.sandbox.renderActionTypeBadge('Action');
+  const baTag = mob.sandbox.renderActionTypeBadge('Bonus Action');
+  const rxTag = mob.sandbox.renderActionTypeBadge('Reaction');
+  const caTag = mob.sandbox.renderActionTypeBadge('Combat Ability');
+  assert.ok(actTag.includes('>A<') && actTag.includes('data-full-label="Action"'));
+  assert.ok(baTag.includes('>BA<') && baTag.includes('data-full-label="Bonus Action"'));
+  assert.ok(rxTag.includes('>RX<') && rxTag.includes('data-full-label="Reaction"'));
+  assert.ok(caTag.includes('>CA<') && caTag.includes('data-full-label="Combat Ability"'));
+
+  const pal = vm.runInContext('state.characters[0]', mob.sandbox);
+  const trackersHtml = mob.sandbox.renderFeatureTrackersCard(pal, true, 'all');
+  assert.ok(trackersHtml.includes('>LR<') && trackersHtml.includes('data-full-label="Long Rest"'));
+  assert.ok(trackersHtml.includes('>SR<') && trackersHtml.includes('data-full-label="Short Rest"'));
+
+  mob.sandbox.showAbbrTagPopover({ getAttribute: (k) => (k === 'data-full-label' ? 'Bonus Action' : null) }, false);
+  assert.equal(mob.elements['ui-tag-tooltip'].textContent, 'Bonus Action');
+  assert.ok(mob.elements['ui-tag-tooltip'].classList.contains('is-visible'));
+  mob.sandbox.hideAbbrTagPopover();
+  assert.ok(!mob.elements['ui-tag-tooltip'].classList.contains('is-visible'));
 });
