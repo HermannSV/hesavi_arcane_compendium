@@ -28,6 +28,13 @@ const CONFIG = {
 
 const MAX_VAULT_POST_BYTES = 10 * 1024 * 1024; // 10 MB
 
+const PUBLIC_PWA_ASSET_PATHS = new Set([
+  '/manifest.json',
+  '/icon-192.png',
+  '/icon-512.png',
+  '/apple-touch-icon.png'
+]);
+
 export async function deriveSessionToken(secretKey) {
   const bytes = new TextEncoder().encode('hesavi-gate-session-v1:' + String(secretKey || ''));
   const digest = await crypto.subtle.digest('SHA-256', bytes);
@@ -80,6 +87,12 @@ export default {
     const sessionSeconds = CONFIG.SESSION_DAYS * 86400;
 
     const url = new URL(request.url);
+
+    // Allow public PWA manifest and launcher icons so browsers & Android WebAPK
+    // can verify installability without credentials (app HTML, SW, and /api/* remain locked)
+    if ((request.method === 'GET' || request.method === 'HEAD') && PUBLIC_PWA_ASSET_PATHS.has(url.pathname)) {
+      return serveAssets(request, env);
+    }
 
     // 1. Check Magic Link (?access=SECRET or ?key=SECRET)
     if (isEnabled) {

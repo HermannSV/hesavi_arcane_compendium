@@ -242,7 +242,7 @@ test('11. Pull-to-refresh, status bar viewport, and unified FAB dock audit', () 
   assert.ok(!badgeFn.includes('.className ='), 'updateGameLogBadge must not clobber .ui-fab-btn className');
 
   const swSrc = fs.readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
-  assert.ok(swSrc.includes('hesavi-arcane-compendium-v17'), 'sw.js cache version should be bumped to v17');
+  assert.ok(swSrc.includes('hesavi-arcane-compendium-v18'), 'sw.js cache version should be bumped to v18');
 });
 
 test('12. Live DOMContentLoaded boot smoke test renders Characters immediately without clicking', async () => {
@@ -323,4 +323,31 @@ test('12. Live DOMContentLoaded boot smoke test renders Characters immediately w
   assert.ok(elements['app-main'].innerHTML.length > 500, 'Vault Sync & Settings tab should render cleanly');
   sandbox.switchMainTab('characters');
   assert.ok(elements['app-main'].innerHTML.includes('Characters'), 'Switching back to Characters should render cleanly');
+});
+
+test('13. PWA installability: public manifest/icons bypass gatekeeper while app & API remain locked', async () => {
+  const { default: worker } = await import('../_worker.js');
+  const mockEnv = {
+    ASSETS: {
+      fetch: async (req) => new Response('ok:' + new URL(req.url).pathname, { status: 200 })
+    }
+  };
+
+  for (const p of ['/manifest.json', '/icon-192.png', '/icon-512.png', '/apple-touch-icon.png']) {
+    const res = await worker.fetch(new Request(`https://example.com${p}`), mockEnv);
+    assert.equal(res.status, 200, `${p} should be served publicly without cookie`);
+    assert.equal(await res.text(), `ok:${p}`);
+  }
+
+  for (const p of ['/', '/index.html', '/sw.js', '/api/vault']) {
+    const res = await worker.fetch(new Request(`https://example.com${p}`), mockEnv);
+    assert.equal(res.status, 401, `${p} must remain locked behind Arcane Seal without cookie`);
+  }
+
+  assert.ok(
+    indexHtml.includes('<link rel="manifest" href="./manifest.json" crossorigin="use-credentials" />'),
+    'index.html manifest link should include crossorigin="use-credentials"'
+  );
+  const manifest = JSON.parse(fs.readFileSync(new URL('../manifest.json', import.meta.url), 'utf8'));
+  assert.equal(manifest.id, './', 'manifest.json should include explicit id');
 });

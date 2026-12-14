@@ -2,6 +2,7 @@
   "name": "Hesavi's Arcane Compendium",
   "short_name": "Arcane Compendium",
   "description": "D&D 5e Offline Compendium, Character Builder & Interactive Sheet Companion",
+  "id": "./",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
