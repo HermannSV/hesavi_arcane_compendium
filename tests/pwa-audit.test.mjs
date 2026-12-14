@@ -204,3 +204,17 @@ test('8. UI/UX redesign audit: zoomable viewport, focus-visible, reduced-motion,
   const workerSrc = fs.readFileSync(new URL('../_worker.js', import.meta.url), 'utf8');
   assert.ok(!workerSrc.includes('&#x1F512;'), '_worker.js lock screen should use SVG instead of raw lock emoji');
 });
+
+test('9. 3-tab Vault restructure and in-sheet Search side panel', () => {
+  assert.ok(indexHtml.includes('grid-cols-3'), 'Top nav should use 3-column grid');
+  assert.ok(indexHtml.includes('id="nav-characters"'), 'nav-characters should exist');
+  assert.ok(indexHtml.includes('id="nav-search"'), 'nav-search should exist');
+  assert.ok(indexHtml.includes('id="nav-vault"'), 'nav-vault should exist');
+  assert.ok(!indexHtml.includes('id="nav-library"'), 'nav-library should be merged into Vault');
+  assert.ok(!indexHtml.includes('id="nav-settings"'), 'nav-settings should be merged into Vault');
+  assert.ok(indexHtml.includes("activeTab: 'characters'"), 'Default activeTab should be characters');
+  assert.ok(indexHtml.includes('id="search-side-panel-root"'), 'Side panel root should exist');
+  assert.ok(indexHtml.includes('function renderVaultTab('), 'renderVaultTab should exist');
+  assert.ok(indexHtml.includes('function openSearchSidePanel('), 'openSearchSidePanel should exist');
+  assert.ok(indexHtml.includes('function closeSearchSidePanel('), 'closeSearchSidePanel should exist');
+});

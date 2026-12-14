@@ -568,6 +568,55 @@
       .sm\:w-64 { width: 16rem; }
       .sm\:min-w-\[3\.5rem\] { min-width: 3.5rem; }
     }
+
+    /* ========================================================================
+       Modal Search Side Panel Layer (In-Sheet Overlay)
+       ======================================================================== */
+    body.search-panel-open {
+      overflow: hidden;
+    }
+    .ui-side-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 45;
+      background-color: rgba(0, 0, 0, 0.62);
+      display: flex;
+      justify-content: flex-end;
+      align-items: stretch;
+    }
+    .ui-side-panel {
+      width: min(540px, 95vw);
+      max-width: 100%;
+      height: 100%;
+      background-color: var(--ddb-bg);
+      border-left: 1px solid var(--ddb-border);
+      display: flex;
+      flex-direction: column;
+      box-shadow: -12px 0 36px rgba(0, 0, 0, 0.6);
+      animation: ui-slide-in 180ms cubic-bezier(0.16, 1, 0.3, 1);
+    }
+    @keyframes ui-slide-in {
+      from { transform: translateX(100%); opacity: 0.85; }
+      to { transform: translateX(0); opacity: 1; }
+    }
+    .ui-side-panel-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      padding: 0.75rem 1rem;
+      padding-top: max(0.75rem, env(safe-area-inset-top, 0px));
+      background-color: var(--ddb-header-bg);
+      border-bottom: 1px solid var(--ddb-border);
+      flex-shrink: 0;
+    }
+    .ui-side-panel-body {
+      flex: 1 1 auto;
+      min-height: 0;
+      overflow-y: auto;
+      -webkit-overflow-scrolling: touch;
+      padding: 0.75rem 1rem calc(2rem + env(safe-area-inset-bottom, 0px));
+    }
   </style>
 </head>
 <body class="min-h-screen flex flex-col bg-[#111318] text-slate-100 select-none">
@@ -575,22 +624,18 @@
   <!-- TOP HEADER NAVIGATION BAR -->
   <header class="sticky top-0 z-30 bg-[#151820]/98 backdrop-blur border-b border-[#2a303c]">
     <div class="sr-only"><span id="header-title">Hesavi's Arcane Compendium</span><span id="header-subtitle">D&amp;D 5e Offline Companion</span></div>
-    <nav class="max-w-3xl mx-auto grid grid-cols-4 h-14 sm:h-16">
-      <button id="nav-library" type="button" onclick="switchMainTab('library')" aria-current="page" class="nav-tab-btn is-active flex flex-col items-center justify-center gap-1 transition-colors">
-        <svg class="w-5 h-5" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
-        <span class="text-[11px] font-semibold">Library</span>
+    <nav class="max-w-3xl mx-auto grid grid-cols-3 h-14 sm:h-16">
+      <button id="nav-characters" type="button" onclick="switchMainTab('characters')" aria-current="page" class="nav-tab-btn is-active flex flex-col items-center justify-center gap-1 transition-colors">
+        <svg class="w-5 h-5" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+        <span class="text-[11px] font-semibold">Characters</span>
       </button>
       <button id="nav-search" type="button" onclick="switchMainTab('search')" class="nav-tab-btn flex flex-col items-center justify-center gap-1 text-slate-400 hover:text-white transition-colors">
         <svg class="w-5 h-5" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
         <span class="text-[11px] font-semibold">Search</span>
       </button>
-      <button id="nav-characters" type="button" onclick="switchMainTab('characters')" class="nav-tab-btn flex flex-col items-center justify-center gap-1 text-slate-400 hover:text-white transition-colors">
-        <svg class="w-5 h-5" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
-        <span class="text-[11px] font-semibold">Characters</span>
-      </button>
-      <button id="nav-settings" type="button" onclick="switchMainTab('settings')" class="nav-tab-btn flex flex-col items-center justify-center gap-1 text-slate-400 hover:text-white transition-colors">
-        <svg class="w-5 h-5" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-        <span class="text-[11px] font-semibold">Settings</span>
+      <button id="nav-vault" type="button" onclick="switchMainTab('vault')" class="nav-tab-btn flex flex-col items-center justify-center gap-1 text-slate-400 hover:text-white transition-colors">
+        <svg class="w-5 h-5" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+        <span class="text-[11px] font-semibold">Vault</span>
       </button>
     </nav>
   </header>
@@ -602,6 +647,9 @@
   <main id="app-main" class="flex-1 w-full max-w-6xl mx-auto px-3 sm:px-6 pt-3 pb-24">
     <!-- Rendered dynamically by JS -->
   </main>
+
+  <!-- MODAL SEARCH SIDE PANEL LAYER (IN-SHEET OVERLAY) -->
+  <div id="search-side-panel-root"></div>
 
   <!-- GENERAL TOAST NOTIFICATION -->
   <div id="status-toast" class="fixed top-20 left-1/2 -translate-x-1/2 z-50 hidden bg-emerald-900/95 border border-emerald-500 text-emerald-100 px-4 py-2 rounded-lg shadow-xl text-xs font-semibold">
@@ -796,7 +844,9 @@ function getClassFightingStyleOptions(classKey, level, subclassKey) {
 }
 
 const state = {
-  activeTab: 'library',
+  activeTab: 'characters',
+  vaultSubTab: 'compendium',
+  searchDrawerOpen: false,
   characters: [],
   charSearch: '',
   charSort: 'name',
@@ -9399,7 +9449,7 @@ function toggleCompendiumExpand(cat, key) {
   const k = (cat || 'item') + ':' + key;
   state.expandedCompendium[k] = !state.expandedCompendium[k];
   const searchEl = document.getElementById('global-search-results');
-  if (state.activeTab === 'search' && searchEl) {
+  if ((state.activeTab === 'search' || state.searchDrawerOpen) && searchEl) {
     searchEl.innerHTML = renderGlobalSearchResults();
     return;
   }
@@ -9415,7 +9465,7 @@ function toggleSubItemExpand(subKey) {
   state.expandedSubItems = state.expandedSubItems || {};
   state.expandedSubItems[subKey] = !state.expandedSubItems[subKey];
   const searchEl = document.getElementById('global-search-results');
-  if (state.activeTab === 'search' && searchEl) {
+  if ((state.activeTab === 'search' || state.searchDrawerOpen) && searchEl) {
     searchEl.innerHTML = renderGlobalSearchResults();
     return;
   }
@@ -9615,7 +9665,7 @@ function renderGlobalInlineDrawers() {
     `);
   }
 
-  if (state.homebrewDrawerOpen && window._hbDraft && state.activeTab !== 'library') {
+  if (state.homebrewDrawerOpen && window._hbDraft && !(state.activeTab === 'vault' && state.vaultSubTab === 'compendium')) {
     topBlocks.push(renderInlineHomebrewDrawerHtml());
   }
 
@@ -9651,21 +9701,21 @@ function renderGlobalInlineDrawers() {
 // Navigation, Library, Listings & Global Compendium Search
 // ============================================================================
 
-function switchMainTab(tab) {
-  if (tab === 'listings') tab = 'search';
-  if (tab === 'sync') tab = 'settings';
-  state.activeTab = tab;
-  if (tab === 'settings') {
-    refreshStorageEstimate();
-  }
-  if (tab !== 'characters') {
-    state.builder = null;
-  }
-  const tabs = ['library', 'search', 'characters', 'settings'];
+function isActiveSheetView() {
+  return Boolean(
+    state.activeTab === 'characters' &&
+    state.activeCharacterId &&
+    !state.builder &&
+    (state.characters || []).some(c => c.id === state.activeCharacterId)
+  );
+}
+
+function updateMainNavHighlight(tabName) {
+  const tabs = ['characters', 'search', 'vault'];
   tabs.forEach(t => {
     const btn = document.getElementById('nav-' + t);
     if (btn) {
-      if (t === tab) {
+      if (t === tabName) {
         btn.className = 'nav-tab-btn is-active flex flex-col items-center justify-center gap-1 transition-colors';
         btn.setAttribute('aria-current', 'page');
       } else {
@@ -9674,7 +9724,133 @@ function switchMainTab(tab) {
       }
     }
   });
+}
+
+function openSearchSidePanel(opts) {
+  if (!isActiveSheetView()) {
+    switchMainTab('search');
+    return;
+  }
+  opts = opts || {};
+  if (opts.cat !== undefined) {
+    state.globalSearchCat = opts.cat;
+    resetGlobalSearchFilters();
+  }
+  if (opts.book !== undefined) state.globalSearchBook = opts.book;
+  if (opts.query !== undefined) state.globalSearchQuery = opts.query;
+  state.searchDrawerOpen = true;
+  renderSearchSidePanel();
+  setTimeout(() => {
+    const inp = document.getElementById('global-search-input');
+    if (inp) inp.focus();
+  }, 40);
+}
+
+function closeSearchSidePanel() {
+  state.searchDrawerOpen = false;
+  if (document.body) document.body.classList.remove('search-panel-open');
+  const root = document.getElementById('search-side-panel-root');
+  if (root) root.innerHTML = '';
+  updateMainNavHighlight('characters');
+}
+
+function renderSearchSidePanel() {
+  const root = document.getElementById('search-side-panel-root');
+  if (!root) return;
+  if (!isActiveSheetView() || !state.searchDrawerOpen) {
+    if (document.body) document.body.classList.remove('search-panel-open');
+    root.innerHTML = '';
+    return;
+  }
+  if (document.body) document.body.classList.add('search-panel-open');
+  const activeCh = (state.characters || []).find(c => c.id === state.activeCharacterId);
+  root.innerHTML = `
+    <div class="ui-side-backdrop" role="dialog" aria-modal="true" aria-label="Compendium Search" onclick="closeSearchSidePanel()">
+      <div class="ui-side-panel" onclick="event.stopPropagation()">
+        <div class="ui-side-panel-header">
+          <div class="min-w-0 flex items-center gap-2 flex-wrap">
+            <h2 class="text-sm font-extrabold text-white">Compendium Search</h2>
+            ${activeCh ? `<span class="ui-chip-muted text-amber-300 truncate max-w-[180px]">Hero: ${escHtml(activeCh.name)}</span>` : ''}
+          </div>
+          <button type="button" onclick="closeSearchSidePanel()" class="h-8 px-3 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-xs font-bold text-slate-200 hover:text-white shrink-0" aria-label="Close Search Panel">&times; Close</button>
+        </div>
+        <div class="ui-side-panel-body">
+          ${renderSearchTab({ inDrawer: true })}
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && state && state.searchDrawerOpen) {
+    closeSearchSidePanel();
+    return;
+  }
+  if ((e.ctrlKey || e.metaKey) && String(e.key || '').toLowerCase() === 'k' && typeof isActiveSheetView === 'function' && isActiveSheetView()) {
+    e.preventDefault();
+    if (state.searchDrawerOpen) closeSearchSidePanel();
+    else openSearchSidePanel();
+  }
+});
+
+function switchMainTab(tab) {
+  if (tab === 'search' && isActiveSheetView()) {
+    openSearchSidePanel();
+    return;
+  }
+  if (tab === 'listings') tab = 'search';
+  if (tab === 'library') {
+    state.vaultSubTab = 'compendium';
+    tab = 'vault';
+  }
+  if (tab === 'settings' || tab === 'sync') {
+    state.vaultSubTab = 'settings';
+    tab = 'vault';
+  }
+  state.searchDrawerOpen = false;
+  state.activeTab = tab;
+  if (tab === 'vault' && state.vaultSubTab === 'settings') {
+    refreshStorageEstimate();
+  }
+  if (tab !== 'characters') {
+    state.builder = null;
+  }
+  updateMainNavHighlight(tab);
   renderApp();
+}
+
+function openVaultCompendiumSection() {
+  state.vaultSubTab = 'compendium';
+  switchMainTab('vault');
+}
+
+function renderVaultTab() {
+  const sub = state.vaultSubTab === 'settings' ? 'settings' : 'compendium';
+  const vs = state.vaultSync || {};
+  const hasUnsynced = Boolean(vs.hasLocalUnpushedChanges);
+  const contentHtml = sub === 'settings' ? renderSettingsTab() : renderLibraryTab();
+  const _ht = document.getElementById('header-title'); if (_ht) _ht.textContent = 'Arcane Vault & Settings';
+  const _hs = document.getElementById('header-subtitle'); if (_hs) _hs.textContent = sub === 'settings' ? 'Arcane Vault sync, themes & local storage' : 'Sourcebook packs, categories & homebrew';
+
+  return `
+    <div class="space-y-4">
+      <div class="ddb-card p-2.5 flex flex-wrap items-center justify-between gap-2">
+        <div class="ui-seg w-full sm:w-auto">
+          <button type="button" onclick="state.vaultSubTab='compendium'; renderApp();" class="ui-seg-btn flex-1 sm:flex-initial ${sub === 'compendium' ? 'active' : ''}">
+            <span>Compendium</span>
+            <span class="ui-num opacity-75">(${getAllSourcebooks().length})</span>
+          </button>
+          <button type="button" onclick="state.vaultSubTab='settings'; refreshStorageEstimate(); renderApp();" class="ui-seg-btn flex-1 sm:flex-initial ${sub === 'settings' ? 'active' : ''}">
+            ${hasUnsynced ? '<span class="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0"></span>' : ''}
+            <span>Sync &amp; Settings</span>
+          </button>
+        </div>
+        <span class="hidden sm:inline text-[11px] text-slate-400">Manage packs, homebrew, sync &amp; themes</span>
+      </div>
+      ${contentHtml}
+    </div>
+  `;
 }
 
 function getAllSourcebooks() {
@@ -10138,6 +10314,10 @@ function renderLibraryTab() {
 }
 
 function openListingsCategory(catId) {
+  if (isActiveSheetView()) {
+    openSearchSidePanel({ cat: catId, book: 'all', query: '' });
+    return;
+  }
   state.globalSearchCat = catId;
   resetGlobalSearchFilters();
   state.globalSearchBook = 'all';
@@ -10146,6 +10326,10 @@ function openListingsCategory(catId) {
 }
 
 function filterGlobalSearchByBook(bookName) {
+  if (isActiveSheetView()) {
+    openSearchSidePanel({ cat: 'all', book: bookName, query: '' });
+    return;
+  }
   state.globalSearchBook = bookName;
   state.globalSearchCat = 'all';
   resetGlobalSearchFilters();
@@ -10872,9 +11056,12 @@ function setSearchFilterField(field, val) {
   renderApp();
 }
 
-function renderSearchTab() {
-  const _ht = document.getElementById('header-title'); if (_ht) _ht.textContent = 'Compendium Search';
-  const _hs = document.getElementById('header-subtitle'); if (_hs) _hs.textContent = `${getTotalLoadedEntriesCount().toLocaleString()} loaded 5e entries`;
+function renderSearchTab(opts) {
+  const inDrawer = Boolean(opts && opts.inDrawer);
+  if (!inDrawer) {
+    const _ht = document.getElementById('header-title'); if (_ht) _ht.textContent = 'Compendium Search';
+    const _hs = document.getElementById('header-subtitle'); if (_hs) _hs.textContent = `${getTotalLoadedEntriesCount().toLocaleString()} loaded 5e entries`;
+  }
 
   const cats = [
     { id: 'all', label: 'All' },
@@ -13067,6 +13254,16 @@ function renderCharactersTab() {
           <button type="button" onclick="toggleCharSort()" class="h-10 px-3 rounded-xl bg-[#18181b] hover:bg-[#232833] border border-[#323949] text-xs font-bold text-slate-200 shrink-0">
             Sort: ${state.charSort === 'name' ? 'A–Z' : 'Level'}
           </button>
+        </div>
+      ` : ''}
+
+      ${getAllSourcebooks().length === 0 ? `
+        <div class="ddb-card-alt px-3 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <span class="text-slate-300">No sourcebooks loaded yet &mdash; upload packs or sync your Arcane Vault.</span>
+          <div class="flex items-center gap-1.5 shrink-0">
+            <button type="button" onclick="openVaultCompendiumSection()" class="px-2.5 py-1 rounded-lg ddb-btn-primary text-xs font-bold">Upload Packs</button>
+            <button type="button" onclick="openSettingsSyncSection()" class="px-2.5 py-1 rounded-lg bg-[#232833] border border-[#384152] text-xs font-bold text-amber-300">Sync Vault</button>
+          </div>
         </div>
       ` : ''}
 
@@ -17803,6 +18000,10 @@ function renderCharacterSheetView(ch) {
           </div>
 
           <div class="flex items-center gap-1.5 shrink-0">
+            <button type="button" onclick="openSearchSidePanel()" class="h-8 px-2.5 rounded-lg bg-[#14171f] hover:bg-[#232833] border border-[#2e3543] text-xs font-bold text-slate-200 hover:text-white inline-flex items-center gap-1.5 transition-colors" title="Search Compendium (Ctrl+K)" aria-label="Search Compendium">
+              <svg class="w-3.5 h-3.5" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+              <span class="hidden sm:inline">Search</span>
+            </button>
             <button type="button" onclick="openShortRestDrawer('${safeChId}')" class="h-8 px-2.5 sm:px-3 rounded-lg border text-xs font-bold inline-flex items-center gap-1 transition-colors ${state.openSheetDrawer === 'shortRest' || state.openSheetDrawer === 'rest' ? 'bg-amber-500 text-black border-amber-300' : 'bg-[#232833] hover:bg-[#2e3543] border-[#384152] text-amber-300'}" title="Short &amp; Long Rest (${hdInfo.remaining}/${hdInfo.max} d${hdInfo.dieSides} Hit Dice)">
               <span>Rest</span>
             </button>
@@ -20432,23 +20633,13 @@ function buildFullSyncPayloadObject() {
 }
 
 function openSettingsSyncSection() {
-  state.activeTab = 'settings';
+  state.activeTab = 'vault';
+  state.vaultSubTab = 'settings';
+  state.searchDrawerOpen = false;
   state.builder = null;
   if (!state.collapsedContainers) state.collapsedContainers = {};
   state.collapsedContainers['settings_sync'] = false;
-  const tabs = ['library', 'search', 'characters', 'settings'];
-  tabs.forEach(t => {
-    const btn = document.getElementById('nav-' + t);
-    if (btn) {
-      if (t === 'settings') {
-        btn.className = 'nav-tab-btn is-active flex flex-col items-center justify-center gap-1 transition-colors';
-        btn.setAttribute('aria-current', 'page');
-      } else {
-        btn.className = 'nav-tab-btn flex flex-col items-center justify-center gap-1 text-slate-400 hover:text-white transition-colors';
-        btn.removeAttribute('aria-current');
-      }
-    }
-  });
+  updateMainNavHighlight('vault');
   refreshStorageEstimate();
   renderApp();
   setTimeout(() => {
@@ -20895,27 +21086,27 @@ document.addEventListener('fullscreenchange', () => {
 
 function renderApp() {
   const focusSnap = captureActiveInputFocus();
-  const isSheetView = Boolean(
-    state.activeTab === 'characters' &&
-    state.activeCharacterId &&
-    !state.builder &&
-    (state.characters || []).some(c => c.id === state.activeCharacterId)
-  );
+  const isSheetView = isActiveSheetView();
+  if (!isSheetView && state.searchDrawerOpen) {
+    state.searchDrawerOpen = false;
+  }
   if (document.body) {
     document.body.classList.toggle('in-character-sheet', isSheetView);
   }
   renderGlobalInlineDrawers();
   const main = document.getElementById('app-main');
   if (!main) return;
-  if (state.activeTab === 'library') {
-    main.innerHTML = renderLibraryTab();
+  if (state.activeTab === 'vault' || state.activeTab === 'library' || state.activeTab === 'settings' || state.activeTab === 'sync') {
+    if (state.activeTab === 'library') state.vaultSubTab = 'compendium';
+    if (state.activeTab === 'settings' || state.activeTab === 'sync') state.vaultSubTab = 'settings';
+    state.activeTab = 'vault';
+    main.innerHTML = renderVaultTab();
   } else if (state.activeTab === 'search') {
     main.innerHTML = renderSearchTab();
-  } else if (state.activeTab === 'settings' || state.activeTab === 'sync') {
-    main.innerHTML = renderSettingsTab();
   } else {
     main.innerHTML = renderCharactersTab();
   }
+  renderSearchSidePanel();
   restoreActiveInputFocus(focusSnap);
 }
 
@@ -20943,7 +21134,7 @@ const MONSTER_TYPES_LIST = [
 
 function closeHomebrewDrawer() {
   state.homebrewDrawerOpen = false;
-  if (state.activeTab === 'library') {
+  if (state.activeTab === 'vault' && state.vaultSubTab === 'compendium') {
     renderApp();
   }
   renderGlobalInlineDrawers();
@@ -21424,7 +21615,7 @@ function renderHomebrewModal() {
   window._hbBodyHtml = body;
   window._hbIsEdit = isEdit;
   state.homebrewDrawerOpen = true;
-  if (state.activeTab === 'library') {
+  if (state.activeTab === 'vault' && state.vaultSubTab === 'compendium') {
     const libSlot = document.getElementById('lib-homebrew-inline-drawer');
     if (libSlot) {
       renderApp();
@@ -22431,6 +22622,10 @@ function initMobileSwipeNavigation() {
   };
 
   document.addEventListener('touchstart', (e) => {
+    if (state.searchDrawerOpen) {
+      ignoreSwipe = true;
+      return;
+    }
     if (!e.touches || e.touches.length !== 1) {
       ignoreSwipe = true;
       return;
@@ -22498,7 +22693,7 @@ function initMobileSwipeNavigation() {
     }
 
     // Otherwise (or when swiping on the top navigation bar), cycle main app tabs
-    const mainTabs = ['library', 'search', 'characters', 'settings'];
+    const mainTabs = ['characters', 'search', 'vault'];
     const curTabIdx = Math.max(0, mainTabs.indexOf(state.activeTab));
     const nextTabIdx = curTabIdx + dir;
     if (nextTabIdx >= 0 && nextTabIdx < mainTabs.length) {

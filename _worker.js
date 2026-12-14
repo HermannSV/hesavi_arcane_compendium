@@ -402,7 +402,7 @@ function renderLockScreenHtml(hasError) {
     ${hasError ? `<div class="error-box">The arcane seal rejected your passkey. Try again.</div>` : ''}
 
     <form method="POST" action="/__hesavi_auth">
-      <input type="password" name="passkey" placeholder="Enter party passkey..." required autofocus />
+      <input type="text" name="passkey" autocomplete="off" placeholder="Enter party passkey..." required autofocus />
       <button type="submit">Unlock Compendium</button>
     </form>
 
