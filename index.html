@@ -2,7 +2,7 @@
 <html lang="en" class="dark">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#121215" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -222,13 +222,12 @@
       }
     }
 
-    /* Edge-to-Edge Mobile Fullscreen & Notification Bar Safe-Area Merging */
+    /* Mobile Safe-Area & Native Pull-to-Refresh */
     html, body {
       min-height: 100dvh;
-      overscroll-behavior-y: none;
+      overscroll-behavior-y: auto;
     }
     header {
-      padding-top: env(safe-area-inset-top, 0px);
       padding-left: env(safe-area-inset-left, 0px);
       padding-right: env(safe-area-inset-right, 0px);
       transition: all 0.15s ease;
@@ -472,6 +471,36 @@
       border-radius: 9999px;
       transition: width 200ms ease;
     }
+    .ui-roster-stat {
+      position: relative;
+      height: 2.75rem;
+      border-radius: 0.5rem;
+      background-color: var(--ddb-input-bg);
+      border: 1px solid var(--ddb-border);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding-bottom: 0.25rem;
+      transition: border-color 150ms ease;
+    }
+    .ui-roster-stat-ac {
+      width: 2.5rem;
+    }
+    .ui-roster-stat-hp {
+      width: 4.15rem;
+      padding-left: 0.3rem;
+      padding-right: 0.3rem;
+    }
+    .ui-roster-stat-hp .ui-hp-track {
+      position: absolute;
+      left: 0.3rem;
+      right: 0.3rem;
+      bottom: 0.2rem;
+      width: auto;
+      margin-top: 0;
+    }
     .ui-chip {
       display: inline-flex;
       align-items: center;
@@ -501,32 +530,64 @@
     .ui-fab-dock {
       pointer-events: auto;
       display: inline-flex;
-      align-items: center;
-      gap: 0.35rem;
-      padding: 0.25rem;
+      align-items: stretch;
+      height: 2.75rem;
+      padding: 0;
+      gap: 0;
       border-radius: 9999px;
+      overflow: hidden;
       background-color: var(--ddb-header-bg);
       border: 1px solid var(--ddb-border);
-      box-shadow: 0 12px 28px rgba(0, 0, 0, 0.5);
+      box-shadow: 0 12px 28px rgba(0, 0, 0, 0.55);
       margin-bottom: env(safe-area-inset-bottom, 0px);
     }
+    .ui-fab-divider {
+      width: 1px;
+      align-self: stretch;
+      background-color: var(--ddb-border);
+      opacity: 0.85;
+    }
     .ui-fab-btn {
-      height: 2.25rem;
-      padding: 0 0.75rem;
-      border-radius: 9999px;
-      background-color: var(--ddb-card-alt);
-      border: 1px solid var(--ddb-border);
+      height: 100%;
+      padding: 0 0.95rem;
+      border: 0;
+      border-radius: 0;
+      background-color: transparent;
       color: var(--ddb-gold);
       font-size: 0.75rem;
       font-weight: 700;
       display: inline-flex;
       align-items: center;
-      gap: 0.35rem;
-      transition: border-color 150ms ease, background-color 150ms ease;
+      justify-content: center;
+      gap: 0.4rem;
+      transition: background-color 150ms ease, color 150ms ease;
     }
     .ui-fab-btn:hover {
-      border-color: var(--ddb-red);
+      background-color: var(--ddb-card-alt);
       color: var(--ddb-text);
+    }
+    .ui-fab-btn.is-active {
+      background-color: rgba(225, 29, 72, 0.22);
+      color: #fde68a;
+    }
+    .ui-fab-badge {
+      min-width: 1.25rem;
+      height: 1.25rem;
+      padding: 0 0.35rem;
+      border-radius: 9999px;
+      background-color: var(--ddb-card-alt);
+      border: 1px solid var(--ddb-border);
+      color: var(--ddb-gold);
+      font-size: 0.65rem;
+      font-weight: 800;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      line-height: 1;
+    }
+    .ui-fab-btn.is-active .ui-fab-badge {
+      border-color: var(--ddb-red);
+      background-color: var(--ddb-header-bg);
     }
     .nav-tab-btn.is-active {
       color: var(--ddb-red);
@@ -685,13 +746,14 @@
 
     <!-- FLOATING DICE & LOG BUTTONS -->
     <div class="ui-fab-dock">
-      <button id="btn-quick-dice" type="button" onclick="toggleDiceModal()" class="ui-fab-btn" title="Quick Dice Roller" aria-label="Quick Dice Roller">
+      <button id="btn-quick-dice" type="button" onclick="toggleDiceModal()" class="ui-fab-btn" title="Quick Dice Roller" aria-label="Quick Dice Roller" aria-expanded="false">
         <svg class="w-4 h-4 shrink-0" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><polygon points="12 2 21 7 21 17 12 22 3 17 3 7 12 2"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>
         <span>Dice</span>
       </button>
-      <button id="btn-game-log" type="button" onclick="toggleGameLogDrawer()" class="ui-fab-btn" title="Game Log (Last 15 Dice Rolls)" aria-label="Game Log">
+      <span class="ui-fab-divider" aria-hidden="true"></span>
+      <button id="btn-game-log" type="button" onclick="toggleGameLogDrawer()" class="ui-fab-btn" title="Game Log (Last 15 Dice Rolls)" aria-label="Game Log" aria-expanded="false">
         <span>Log</span>
-        <span id="game-log-count-badge" class="ui-num px-1.5 py-0.2 rounded-full bg-[#151820] border border-[#363e4f] text-[10px] font-extrabold text-amber-400 inline-flex items-center justify-center text-center leading-tight">0</span>
+        <span id="game-log-count-badge" class="ui-num ui-fab-badge">0</span>
       </button>
     </div>
   </div>
@@ -9207,19 +9269,15 @@ function updateGameLogBadge() {
   }
   const btn = document.getElementById('btn-game-log');
   if (btn) {
-    if (state.gameLogDrawerOpen) {
-      btn.className = 'h-9 sm:h-10 px-3 sm:px-3.5 rounded-lg bg-[#c53131]/25 hover:bg-[#c53131]/35 border border-[#c53131] text-xs font-bold text-amber-300 inline-flex items-center justify-center gap-1.5 transition-colors';
-    } else {
-      btn.className = 'h-9 sm:h-10 px-3 sm:px-3.5 rounded-lg bg-[#232833] hover:bg-[#2c3340] border border-[#363e4f] text-xs font-bold text-amber-300 inline-flex items-center justify-center gap-1.5 transition-colors';
-    }
+    const isOpen = Boolean(state.gameLogDrawerOpen);
+    btn.classList.toggle('is-active', isOpen);
+    btn.setAttribute('aria-expanded', String(isOpen));
   }
   const diceBtn = document.getElementById('btn-quick-dice');
   if (diceBtn) {
-    if (state.diceDrawerOpen) {
-      diceBtn.className = 'h-9 sm:h-10 px-3 sm:px-3.5 rounded-lg bg-[#c53131]/25 hover:bg-[#c53131]/35 border border-[#c53131] text-xs font-bold text-amber-400 inline-flex items-center justify-center transition-colors';
-    } else {
-      diceBtn.className = 'h-9 sm:h-10 px-3 sm:px-3.5 rounded-lg bg-[#232833] hover:bg-[#2c3340] border border-[#363e4f] text-xs font-bold text-amber-400 inline-flex items-center justify-center transition-colors';
-    }
+    const isOpen = Boolean(state.diceDrawerOpen);
+    diceBtn.classList.toggle('is-active', isOpen);
+    diceBtn.setAttribute('aria-expanded', String(isOpen));
   }
 }
 
@@ -13194,24 +13252,24 @@ function renderCharactersTab() {
 
   return `
     <div class="space-y-3.5">
-      <!-- TOP ROSTER HEADER: PRIMARY "+ NEW CHARACTER" AT TOP + SYNC + ON-DEMAND MANAGE -->
-      <div class="ddb-card p-3 flex flex-wrap items-center justify-between gap-2.5">
+      <!-- TOP ROSTER HEADER: PRIMARY "+ NEW" AT TOP + SYNC + ON-DEMAND MANAGE -->
+      <div class="flex flex-wrap items-center justify-between gap-2 pt-0.5">
         <div class="flex items-center gap-2">
           <h1 class="text-sm sm:text-base font-extrabold text-white">Characters</h1>
           <span class="ui-chip-muted ui-num">${state.characters.length}</span>
         </div>
         <div class="flex items-center gap-1.5 flex-wrap">
-          <button type="button" onclick="triggerManualCharacterSheetSync(null)" class="h-9 px-3 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 transition-colors ${state.vaultSync && state.vaultSync.status === 'syncing' ? 'bg-amber-500/20 border-amber-400 text-amber-300 animate-pulse' : (state.vaultSync && state.vaultSync.hasLocalUnpushedChanges ? 'bg-amber-500/20 border-amber-400 text-amber-300' : 'bg-[#14171f] hover:bg-[#232833] border-[#323949] text-sky-400')}" title="Sync characters via Arcane Vault">
+          <button type="button" onclick="triggerManualCharacterSheetSync(null)" class="h-8 sm:h-9 px-2.5 sm:px-3 rounded-lg border text-xs font-bold inline-flex items-center gap-1.5 transition-colors ${state.vaultSync && state.vaultSync.status === 'syncing' ? 'bg-amber-500/20 border-amber-400 text-amber-300 animate-pulse' : (state.vaultSync && state.vaultSync.hasLocalUnpushedChanges ? 'bg-amber-500/20 border-amber-400 text-amber-300' : 'bg-[#14171f] hover:bg-[#232833] border-[#323949] text-sky-400')}" title="Sync characters via Arcane Vault">
             ${state.vaultSync && state.vaultSync.hasLocalUnpushedChanges ? '<span class="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0"></span>' : ''}
             <span>${state.vaultSync && state.vaultSync.status === 'syncing' ? 'Syncing...' : 'Sync'}</span>
           </button>
           ${state.characters.length > 0 ? `
-            <button type="button" onclick="state.charRosterManage=!state.charRosterManage; state.confirmBulkDeleteChars=false; renderApp();" class="h-9 px-3 rounded-xl border text-xs font-bold transition-colors ${state.charRosterManage ? 'bg-[#232833] border-amber-400 text-amber-300' : 'bg-[#14171f] hover:bg-[#232833] border-[#323949] text-slate-300 hover:text-white'}">
+            <button type="button" onclick="state.charRosterManage=!state.charRosterManage; state.confirmBulkDeleteChars=false; renderApp();" class="h-8 sm:h-9 px-2.5 sm:px-3 rounded-lg border text-xs font-bold transition-colors ${state.charRosterManage ? 'bg-[#232833] border-amber-400 text-amber-300' : 'bg-[#14171f] hover:bg-[#232833] border-[#323949] text-slate-300 hover:text-white'}">
               ${state.charRosterManage ? 'Done' : 'Manage'}
             </button>
           ` : ''}
-          <button type="button" onclick="openCharacterBuilder()" class="h-9 px-3.5 rounded-xl ddb-btn-primary text-xs font-extrabold inline-flex items-center gap-1 shadow">
-            <span>+ New Character</span>
+          <button type="button" onclick="openCharacterBuilder()" class="h-8 sm:h-9 px-3 sm:px-3.5 rounded-lg ddb-btn-primary text-xs font-extrabold inline-flex items-center gap-1 shadow">
+            <span>+ New<span class="hidden sm:inline"> Character</span></span>
           </button>
         </div>
       </div>
@@ -13473,7 +13531,7 @@ function renderCharacterListCards() {
         const safeChId = escJsAttr(ch.id);
         return `
           <div class="ddb-card overflow-hidden ${isCharSelected ? 'border-[#c53131] bg-[#c53131]/10' : 'hover:border-[#c53131]'} transition-colors">
-            <div class="p-3 sm:p-3.5 flex items-center justify-between gap-2.5">
+            <div class="p-2.5 sm:p-3.5 flex items-center justify-between gap-2">
               <div class="flex items-center gap-2.5 min-w-0 flex-1 cursor-pointer" onclick="openCharacterSheet('${safeChId}')">
                 ${state.charRosterManage ? `
                   <input type="checkbox" ${isCharSelected ? 'checked' : ''} onchange="toggleSelectCharacter('${safeChId}')" onclick="event.stopPropagation()" class="w-4 h-4 rounded accent-[#c53131] shrink-0 cursor-pointer" aria-label="Select ${escHtml(ch.name)}" />
@@ -13488,17 +13546,17 @@ function renderCharacterListCards() {
                 </div>
               </div>
 
-              <div class="flex items-center gap-1.5 shrink-0">
-                <button type="button" onclick="openCharacterSheet('${safeChId}')" class="w-11 h-11 rounded-lg bg-[#14171f] border border-[#2a303c] flex flex-col items-center justify-center text-center">
+              <div class="flex items-center gap-1 sm:gap-1.5 shrink-0">
+                <button type="button" onclick="openCharacterSheet('${safeChId}')" class="ui-roster-stat ui-roster-stat-ac">
                   <span class="text-[9px] leading-none text-slate-400 uppercase font-bold">AC</span>
                   <span class="ui-num text-xs font-extrabold text-white mt-0.5">${ac}</span>
                 </button>
-                <button type="button" onclick="openCharacterSheet('${safeChId}')" class="w-[4.5rem] h-11 px-1.5 rounded-lg bg-[#14171f] border border-[#2a303c] flex flex-col items-center justify-center text-center">
+                <button type="button" onclick="openCharacterSheet('${safeChId}')" class="ui-roster-stat ui-roster-stat-hp">
                   <span class="text-[9px] leading-none text-slate-400 uppercase font-bold">HP</span>
                   <span class="ui-num text-xs font-extrabold text-emerald-400 mt-0.5 whitespace-nowrap">${curHp}/${maxHp}</span>
                   <div class="ui-hp-track"><div class="ui-hp-fill ${hpBarColor}" style="width:${hpPct}%"></div></div>
                 </button>
-                <button type="button" onclick="state.openCharCardMenuId = (state.openCharCardMenuId === '${safeChId}' ? null : '${safeChId}'); state.confirmDeleteCharId=null; renderApp();" class="w-9 h-11 rounded-lg bg-[#14171f] hover:bg-[#232833] border border-[#2a303c] text-slate-300 hover:text-white inline-flex items-center justify-center font-bold" aria-label="Character actions for ${escHtml(ch.name)}" aria-expanded="${menuOpen}">
+                <button type="button" onclick="state.openCharCardMenuId = (state.openCharCardMenuId === '${safeChId}' ? null : '${safeChId}'); state.confirmDeleteCharId=null; renderApp();" class="w-8 h-11 rounded-lg bg-[#14171f] hover:bg-[#232833] border border-[#2a303c] text-slate-300 hover:text-white inline-flex items-center justify-center font-bold" aria-label="Character actions for ${escHtml(ch.name)}" aria-expanded="${menuOpen}">
                   <svg class="w-4 h-4" aria-hidden="true" fill="currentColor" viewBox="0 0 24 24"><circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/></svg>
                 </button>
               </div>

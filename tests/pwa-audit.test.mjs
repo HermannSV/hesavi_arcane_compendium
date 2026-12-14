@@ -230,3 +230,17 @@ test('10. PWA notification bar fix: standalone manifest, black status bar, netwo
   const swSrc = fs.readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
   assert.ok(swSrc.includes("url.pathname.endsWith('/manifest.json')"), 'sw.js should fetch manifest.json network-first');
 });
+
+test('11. Pull-to-refresh, status bar viewport, and unified FAB dock audit', () => {
+  assert.ok(!indexHtml.includes('overscroll-behavior-y: none'), 'overscroll-behavior-y: none must be removed so native pull-to-refresh works');
+  assert.ok(!indexHtml.includes('viewport-fit=cover'), 'viewport-fit=cover must be removed so mobile status/notification bar stays visible');
+  assert.ok(indexHtml.includes('ui-fab-divider'), 'Floating Dice & Log dock should use unified capsule with divider');
+  const badgeFnStart = indexHtml.indexOf('function updateGameLogBadge()');
+  const badgeFnEnd = indexHtml.indexOf('\nfunction ', badgeFnStart + 10);
+  const badgeFn = indexHtml.slice(badgeFnStart, badgeFnEnd);
+  assert.ok(badgeFn.includes("classList.toggle('is-active'"), 'updateGameLogBadge should toggle is-active class');
+  assert.ok(!badgeFn.includes('.className ='), 'updateGameLogBadge must not clobber .ui-fab-btn className');
+
+  const swSrc = fs.readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
+  assert.ok(swSrc.includes('hesavi-arcane-compendium-v16'), 'sw.js cache version should be bumped to v16');
+});
