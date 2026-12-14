@@ -242,7 +242,7 @@ test('11. Pull-to-refresh, status bar viewport, and unified FAB dock audit', () 
   assert.ok(!badgeFn.includes('.className ='), 'updateGameLogBadge must not clobber .ui-fab-btn className');
 
   const swSrc = fs.readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
-  assert.ok(swSrc.includes('hesavi-arcane-compendium-v19'), 'sw.js cache version should be bumped to v19');
+  assert.ok(swSrc.includes('hesavi-arcane-compendium-v20'), 'sw.js cache version should be bumped to v20');
 });
 
 test('12. Live DOMContentLoaded boot smoke test renders Characters immediately without clicking', async () => {
@@ -466,4 +466,88 @@ test('14. Built-in Basic Rules source and .orcbrew class/weapon/armor parsing', 
   assert.ok(w && w.category === 'Weapon' && w.damage === '1d6' && w.properties.includes('Finesse'));
   assert.ok(a && a.category === 'Armor' && a.baseAc === 18 && a.stealthDisadv === true && a.strReq === 15);
   assert.ok(m && m.category === 'Magic Item');
+});
+
+test('15. Character sheet pop-up edit modals and SVG collapse/expand chevrons audit', async () => {
+  assert.ok(!indexHtml.includes('<span class="chevron-badge'), 'Legacy .chevron-badge Unicode triangles should all be replaced with uiChevronSvg');
+  assert.ok(indexHtml.includes('id="sheet-edit-modal-root"'), '#sheet-edit-modal-root should exist');
+  assert.ok(indexHtml.includes('function openSheetEditModal('), 'openSheetEditModal should exist');
+
+  const vm = await import('node:vm');
+  const scripts = [...indexHtml.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
+  const listeners = {};
+  const elements = {};
+  const makeEl = (id) => {
+    if (!elements[id]) {
+      elements[id] = {
+        id, innerHTML: '', textContent: '', style: { setProperty() {} }, className: '',
+        classList: { toggle() {}, add() {}, remove() {}, contains() { return false; } },
+        setAttribute() {}, removeAttribute() {}, getAttribute() { return null; },
+        querySelector() { return null; }, querySelectorAll() { return []; },
+        addEventListener() {}, focus() {}, closest() { return null; }
+      };
+    }
+    return elements[id];
+  };
+  [
+    'app-main', 'global-inline-drawers', 'search-side-panel-root', 'sheet-edit-modal-root',
+    'game-log-count-badge', 'btn-game-log', 'btn-quick-dice',
+    'nav-characters', 'nav-search', 'nav-vault', 'header-title', 'header-subtitle'
+  ].forEach(makeEl);
+
+  const storage = new Map();
+  const sandbox = {
+    console, setTimeout, clearTimeout, setInterval, clearInterval,
+    Promise, Map, Set, URL, Blob, TextEncoder, TextDecoder, crypto: globalThis.crypto,
+    localStorage: {
+      getItem: (k) => (storage.has(k) ? storage.get(k) : null),
+      setItem: (k, v) => storage.set(k, String(v)),
+      removeItem: (k) => storage.delete(k)
+    },
+    navigator: { storage: { estimate: async () => ({ usage: 1000, quota: 1000000 }) } },
+    document: {
+      documentElement: makeEl('html'), body: makeEl('body'), activeElement: null,
+      getElementById: (id) => elements[id] || null, querySelector: () => null, querySelectorAll: () => [],
+      addEventListener: (ev, fn) => { (listeners['doc:' + ev] ||= []).push(fn); }
+    },
+    window: null
+  };
+  sandbox.window = sandbox;
+  sandbox.window.location = { protocol: 'https:', hostname: 'example.workers.dev' };
+  sandbox.window.addEventListener = (ev, fn) => { (listeners['win:' + ev] ||= []).push(fn); };
+  sandbox.window.matchMedia = () => ({ matches: false });
+
+  vm.createContext(sandbox);
+  for (const s of scripts) vm.runInContext(s, sandbox);
+  await Promise.all((listeners['win:DOMContentLoaded'] || []).map((fn) => fn()));
+
+  const validated = sandbox.validateCharacterSchema({
+    id: 'pal_test', name: 'Emen', classKey: 'paladin', raceKey: 'half-orc', level: 11,
+    customProfs: { armor: ['Shields'], weapons: ['Whip'], tools: ["Smith's Tools"], languages: ['Celestial'] },
+    customSenses: { darkvision: 60, blindsight: 30, tremorsense: 0, truesight: 0 },
+    customSaveProfs: ['CON'],
+    customSpeeds: { walk: 35, fly: 30, swim: 0, climb: 0 },
+    customResistances: ['Fire'],
+    customImmunities: ['Poison']
+  });
+  assert.ok(validated.customProfs.weapons.includes('Whip'));
+  assert.equal(validated.customSenses.blindsight, 30);
+  assert.ok(validated.customSaveProfs.includes('CON'));
+  assert.equal(validated.customSpeeds.walk, 35);
+  assert.ok(validated.customResistances.includes('Fire'));
+
+  vm.runInContext("state.characters = [validateCharacterSchema({ id: 'pal_test', name: 'Emen', classKey: 'paladin', raceKey: 'half-orc', level: 11 })]; state.activeCharacterId = 'pal_test'; state.collapsedContainers.sec_proficiencies = false; state.collapsedContainers.sec_senses = false; renderApp();", sandbox);
+  sandbox.openSheetEditModal('pal_test', 'proficiencies');
+  assert.ok(elements['sheet-edit-modal-root'].innerHTML.includes('Proficiency &amp; Training'));
+  sandbox.sheetModalToggleCustomProf('pal_test', 'tools', "Smith's Tools");
+  sandbox.sheetModalToggleCustomProf('pal_test', 'languages', 'Celestial');
+  sandbox.sheetModalSetSense('pal_test', 'blindsight', 30);
+  sandbox.sheetModalToggleSaveProf('pal_test', 'CON');
+  sandbox.sheetModalToggleDefense('pal_test', 'res', 'Fire');
+  const mainHtml = elements['app-main'].innerHTML;
+  assert.ok(mainHtml.includes("Smith&#39;s Tools (Trained)"), 'Sheet should show trained tool');
+  assert.ok(mainHtml.includes('Celestial (Trained)'), 'Sheet should show trained language');
+  assert.ok(mainHtml.includes('Blindsight:'), 'Sheet should show custom Blindsight sense');
+  sandbox.closeSheetEditModal();
+  assert.equal(elements['sheet-edit-modal-root'].innerHTML, '');
 });

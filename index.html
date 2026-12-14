@@ -88,9 +88,16 @@
       border-color: var(--ddb-gold);
     }
     .chevron-badge {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 1.5rem;
+      height: 1.5rem;
+      border-radius: 0.45rem;
       background-color: var(--ddb-input-bg);
       border: 1px solid var(--ddb-border);
       color: var(--ddb-gold);
+      flex-shrink: 0;
     }
     .collapsible-header:hover .chevron-badge {
       border-color: var(--ddb-red);
@@ -681,6 +688,126 @@
       -webkit-overflow-scrolling: touch;
       padding: 0.75rem 1rem calc(2rem + env(safe-area-inset-bottom, 0px));
     }
+
+    /* ========================================================================
+       Subtle Sheet Section Edit Triggers & Options-Only Pop-Up Modal
+       ======================================================================== */
+    .ui-sheet-edit-btn {
+      width: 1.65rem;
+      height: 1.65rem;
+      border-radius: 0.45rem;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--ddb-text-muted);
+      opacity: 0.65;
+      background: transparent;
+      border: 1px solid transparent;
+      transition: all 150ms ease;
+      flex-shrink: 0;
+    }
+    .ui-sheet-edit-btn:hover {
+      opacity: 1;
+      color: var(--ddb-gold);
+      background-color: var(--ddb-card-alt);
+      border-color: var(--ddb-border);
+    }
+    .ui-sheet-modal-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 60;
+      background: rgba(0, 0, 0, 0.72);
+      backdrop-filter: blur(4px);
+      display: flex;
+      align-items: flex-end;
+      justify-content: center;
+      padding: 0;
+    }
+    @media (min-width: 640px) {
+      .ui-sheet-modal-backdrop {
+        align-items: center;
+        padding: 1rem;
+      }
+    }
+    .ui-sheet-modal-card {
+      width: 100%;
+      max-width: 34rem;
+      max-height: 85dvh;
+      display: flex;
+      flex-direction: column;
+      background-color: var(--ddb-card);
+      border: 1px solid var(--ddb-border);
+      border-radius: 1rem 1rem 0 0;
+      overflow: hidden;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.75);
+    }
+    @media (min-width: 640px) {
+      .ui-sheet-modal-card {
+        border-radius: 1rem;
+      }
+    }
+    .ui-sheet-modal-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      padding: 0.85rem 1rem;
+      background-color: var(--ddb-header-bg);
+      border-bottom: 1px solid var(--ddb-border);
+      flex-shrink: 0;
+    }
+    .ui-sheet-modal-body {
+      flex: 1 1 auto;
+      min-height: 0;
+      overflow-y: auto;
+      -webkit-overflow-scrolling: touch;
+      padding: 0.9rem 1rem calc(1.25rem + env(safe-area-inset-bottom, 0px));
+      display: flex;
+      flex-direction: column;
+      gap: 1rem;
+    }
+    .ui-sheet-modal-foot {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 0.5rem;
+      padding: 0.7rem 1rem calc(0.7rem + env(safe-area-inset-bottom, 0px));
+      background-color: var(--ddb-header-bg);
+      border-top: 1px solid var(--ddb-border);
+      flex-shrink: 0;
+    }
+    .ui-opt-chip {
+      min-height: 2rem;
+      padding: 0.25rem 0.65rem;
+      border-radius: 9999px;
+      font-size: 0.75rem;
+      font-weight: 600;
+      border: 1px solid var(--ddb-border);
+      background-color: var(--ddb-input-bg);
+      color: var(--ddb-text-muted);
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35rem;
+      transition: all 140ms ease;
+    }
+    .ui-opt-chip:hover {
+      border-color: var(--ddb-gold);
+      color: var(--ddb-text);
+    }
+    .ui-opt-chip.is-selected {
+      background-color: rgba(225, 29, 72, 0.22);
+      border-color: var(--ddb-red);
+      color: #ffffff;
+    }
+    .ui-opt-chip.is-inherited {
+      background-color: var(--ddb-card-alt);
+      border-color: var(--ddb-border);
+      color: var(--ddb-gold);
+      cursor: default;
+    }
+    body.sheet-modal-open {
+      overflow: hidden;
+    }
   </style>
 </head>
 <body class="min-h-screen flex flex-col bg-[#111318] text-slate-100 select-none">
@@ -714,6 +841,9 @@
 
   <!-- MODAL SEARCH SIDE PANEL LAYER (IN-SHEET OVERLAY) -->
   <div id="search-side-panel-root"></div>
+
+  <!-- CHARACTER SHEET OPTIONS EDIT MODAL LAYER -->
+  <div id="sheet-edit-modal-root"></div>
 
   <!-- GENERAL TOAST NOTIFICATION -->
   <div id="status-toast" class="fixed top-20 left-1/2 -translate-x-1/2 z-50 hidden bg-emerald-900/95 border border-emerald-500 text-emerald-100 px-4 py-2 rounded-lg shadow-xl text-xs font-semibold">
@@ -912,6 +1042,7 @@ const state = {
   activeTab: 'characters',
   vaultSubTab: 'compendium',
   searchDrawerOpen: false,
+  sheetEditModal: null,
   characters: [],
   charSearch: '',
   charSort: 'name',
@@ -1205,7 +1336,45 @@ function validateCharacterSchema(ch) {
       ? Object.fromEntries(Object.entries(ch.hitDiceUsedByDie).map(([k, v]) => [String(k), Math.max(0, parseInt(v, 10) || 0)]))
       : undefined,
     journalEntries: Array.isArray(ch.journalEntries) ? ch.journalEntries.filter(isPlainObject) : [],
-    customTrackers: Array.isArray(ch.customTrackers) ? ch.customTrackers.filter(isPlainObject) : []
+    customTrackers: Array.isArray(ch.customTrackers) ? ch.customTrackers.filter(isPlainObject) : [],
+    customProfs: (() => {
+      const cp = isPlainObject(ch.customProfs) ? ch.customProfs : {};
+      const cleanArr = (arr) => Array.isArray(arr) ? arr.filter(x => typeof x === 'string' && x.trim()).map(x => x.trim()) : [];
+      return {
+        armor: cleanArr(cp.armor),
+        weapons: cleanArr(cp.weapons),
+        tools: cleanArr(cp.tools),
+        languages: cleanArr(cp.languages)
+      };
+    })(),
+    customSenses: (() => {
+      const cs = isPlainObject(ch.customSenses) ? ch.customSenses : {};
+      const cleanDist = (v) => Math.max(0, Math.min(300, parseInt(v, 10) || 0));
+      return {
+        darkvision: cleanDist(cs.darkvision),
+        blindsight: cleanDist(cs.blindsight),
+        tremorsense: cleanDist(cs.tremorsense),
+        truesight: cleanDist(cs.truesight)
+      };
+    })(),
+    customSaveProfs: Array.isArray(ch.customSaveProfs)
+      ? ch.customSaveProfs.filter(k => ['STR', 'DEX', 'CON', 'INT', 'WIS', 'CHA'].includes(k))
+      : [],
+    customSpeeds: (() => {
+      const sp = isPlainObject(ch.customSpeeds) ? ch.customSpeeds : {};
+      const cleanSp = (v) => Math.max(0, Math.min(300, parseInt(v, 10) || 0));
+      return {
+        walk: (sp.walk !== null && sp.walk !== undefined && !isNaN(Number(sp.walk))) ? cleanSp(sp.walk) : null,
+        fly: cleanSp(sp.fly),
+        swim: cleanSp(sp.swim),
+        climb: cleanSp(sp.climb)
+      };
+    })(),
+    customResistances: Array.isArray(ch.customResistances) ? ch.customResistances.filter(x => typeof x === 'string' && x.trim()) : [],
+    customImmunities: Array.isArray(ch.customImmunities) ? ch.customImmunities.filter(x => typeof x === 'string' && x.trim()) : [],
+    customExtraAttacks: (ch.customExtraAttacks !== null && ch.customExtraAttacks !== undefined && !isNaN(Number(ch.customExtraAttacks)))
+      ? Math.max(1, Math.min(4, parseInt(ch.customExtraAttacks, 10)))
+      : null
   });
 }
 
@@ -4428,7 +4597,7 @@ function renderFeatureTrackersCard(ch, compactMode, actionEconomyFilter) {
     <div class="ddb-card overflow-hidden border-l-2 border-l-amber-400">
       <div onclick="toggleContainerCollapse('${cKey}')" class="px-4 py-3 bg-[#151820] border-b border-[#2a303c] flex flex-wrap items-center justify-between gap-2 collapsible-header">
         <div class="flex items-center gap-2">
-          <span class="chevron-badge">${collapsed ? '&#x25B8;' : '&#x25BE;'}</span>
+          ${uiChevronSvg(!(collapsed))}
           <div>
             <span class="text-xs font-extrabold uppercase tracking-wider text-white">Feature &amp; Trait Use Trackers (${trackers.length})</span>
             <div class="text-[11px] text-slate-400">Auto-recharges on Short Rest / Long Rest${hiddenCount > 0 ? ` &bull; <span class="text-amber-300 font-semibold">${hiddenCount} hidden</span>` : ''}</div>
@@ -4788,7 +4957,7 @@ function renderAsiAndFeatChoicesBlock(target) {
     <div class="ddb-card-alt overflow-hidden border-l-2 border-l-emerald-500">
       <div onclick="toggleContainerCollapse('${cKey}')" class="p-3.5 flex flex-wrap items-center justify-between gap-2 collapsible-header">
         <div class="flex items-center gap-2">
-          <span class="chevron-badge">${collapsed ? '&#x25B8;' : '&#x25BE;'}</span>
+          ${uiChevronSvg(!(collapsed))}
           <div>
             <div class="text-xs font-extrabold uppercase tracking-wider text-white">Level-Up Ability Score Improvements &amp; Feats (${slots.length} Unlocked)</div>
             <div class="text-[11px] text-slate-400">${escHtml(cls ? cls.name : 'Class')} unlocks ASI / Feat choices at Levels ${asiLevels.join(', ')}${ch.raceKey === 'human' && ch.subraceKey === 'variant-human' ? ' + Variant Human Lvl 1 Feat' : ''}.</div>
@@ -4882,7 +5051,7 @@ function renderSelectableFeaturesEditorBlock(target) {
     <div class="ddb-card overflow-hidden border-l-2 border-l-[#c53131]">
       <div onclick="toggleContainerCollapse('${cKey}')" class="px-4 py-3 bg-[#151820] border-b border-[#2a303c] flex flex-wrap items-center justify-between gap-2 collapsible-header">
         <div class="flex items-center gap-2">
-          <span class="chevron-badge">${collapsed ? '&#x25B8;' : '&#x25BE;'}</span>
+          ${uiChevronSvg(!(collapsed))}
           <div>
             <h4 class="text-xs font-extrabold uppercase tracking-wider text-white">Selectable Class &amp; Subclass Features, Options &amp; Domain Spells</h4>
             <p class="text-[11px] text-slate-400">Customize your character's selectable traits, invocations, metamagic, maneuvers, runes, and always-prepared spells</p>
@@ -9639,6 +9808,511 @@ function uiChevronSvg(isOpen, extraClass) {
   return `<svg class="ui-chevron ${isOpen ? 'open' : ''} ${extraClass || ''}" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></svg>`;
 }
 
+const SHEET_EDIT_ARMOR_OPTS = ['Light Armor', 'Medium Armor', 'Heavy Armor', 'Shields'];
+const SHEET_EDIT_WEAPON_OPTS = [
+  'Simple Weapons', 'Martial Weapons', 'Firearms (Optional)',
+  'Longswords', 'Shortswords', 'Rapiers', 'Scimitars', 'Hand Crossbows',
+  'Light Crossbows', 'Heavy Crossbows', 'Longbows', 'Shortbows', 'Whip'
+];
+const SHEET_EDIT_TOOL_OPTS = [
+  "Alchemist's Supplies", "Brewer's Supplies", "Calligrapher's Supplies", "Carpenter's Tools",
+  "Cartographer's Tools", "Cobbler's Tools", "Cook's Utensils", "Glassblower's Tools",
+  "Jeweler's Tools", "Leatherworker's Tools", "Mason's Tools", "Painter's Supplies",
+  "Potter's Tools", "Smith's Tools", "Tinker's Tools", "Weaver's Tools",
+  "Woodcarver's Tools", "Thieves' Tools", 'Herbalism Kit', 'Disguise Kit',
+  'Forgery Kit', "Poisoner's Kit", "Navigator's Tools", 'Musical Instrument',
+  'Gaming Set', 'Land Vehicles', 'Water Vehicles'
+];
+const SHEET_EDIT_LANGUAGE_OPTS = [
+  'Common', 'Dwarvish', 'Elvish', 'Giant', 'Gnomish', 'Goblin', 'Halfling', 'Orc',
+  'Abyssal', 'Celestial', 'Draconic', 'Deep Speech', 'Infernal', 'Primordial',
+  'Sylvan', 'Undercommon', 'Aarakocra', 'Druidic', "Thieves' Cant"
+];
+const SHEET_EDIT_DAMAGE_TYPES = [
+  'Acid', 'Bludgeoning', 'Cold', 'Fire', 'Force', 'Lightning',
+  'Necrotic', 'Piercing', 'Poison', 'Psychic', 'Radiant', 'Slashing', 'Thunder'
+];
+const SHEET_EDIT_SENSE_DISTANCES = [0, 10, 30, 60, 90, 120];
+const SHEET_EDIT_WALK_SPEEDS = [null, 20, 25, 30, 35, 40, 45, 50, 60];
+const SHEET_EDIT_ALT_SPEEDS = [0, 20, 30, 40, 60, 80];
+
+function uiSheetEditBtn(charId, section, label) {
+  return `<button type="button" onclick="event.stopPropagation(); openSheetEditModal('${escJsAttr(charId)}', '${escJsAttr(section)}')" class="ui-sheet-edit-btn" title="Edit ${escHtml(label)}" aria-label="Edit ${escHtml(label)}"><svg class="w-3.5 h-3.5" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 1 1 3 3L7 19l-4 1 1-4 12.5-12.5z"/></svg></button>`;
+}
+
+function openSheetEditModal(charId, section) {
+  state.sheetEditModal = { charId, section, filter: '' };
+  renderSheetEditModal();
+}
+
+function closeSheetEditModal() {
+  if (!state.sheetEditModal) return;
+  state.sheetEditModal = null;
+  renderSheetEditModal();
+}
+
+function updateSheetModalCharacter(charId, mutator) {
+  const ch = (state.characters || []).find(c => c.id === charId);
+  if (!ch) return;
+  mutator(ch);
+  saveCharacters();
+  renderApp();
+}
+
+function sheetModalStepAbility(charId, abKey, delta) {
+  updateSheetModalCharacter(charId, ch => {
+    ch.baseAbilities = ch.baseAbilities || { STR: 10, DEX: 10, CON: 10, INT: 10, WIS: 10, CHA: 10 };
+    const cur = parseInt(ch.baseAbilities[abKey], 10) || 10;
+    ch.baseAbilities[abKey] = Math.max(1, Math.min(30, cur + delta));
+  });
+}
+
+function sheetModalToggleSaveProf(charId, abKey) {
+  updateSheetModalCharacter(charId, ch => {
+    ch.customSaveProfs = Array.isArray(ch.customSaveProfs) ? ch.customSaveProfs : [];
+    const idx = ch.customSaveProfs.indexOf(abKey);
+    if (idx >= 0) ch.customSaveProfs.splice(idx, 1);
+    else ch.customSaveProfs.push(abKey);
+  });
+}
+
+function sheetModalSetSense(charId, senseKey, dist) {
+  updateSheetModalCharacter(charId, ch => {
+    ch.customSenses = ch.customSenses || { darkvision: 0, blindsight: 0, tremorsense: 0, truesight: 0 };
+    ch.customSenses[senseKey] = Math.max(0, parseInt(dist, 10) || 0);
+  });
+}
+
+function sheetModalToggleCustomProf(charId, category, value) {
+  updateSheetModalCharacter(charId, ch => {
+    ch.customProfs = ch.customProfs || { armor: [], weapons: [], tools: [], languages: [] };
+    const list = Array.isArray(ch.customProfs[category]) ? ch.customProfs[category] : (ch.customProfs[category] = []);
+    const idx = list.findIndex(x => x.toLowerCase() === String(value).toLowerCase());
+    if (idx >= 0) list.splice(idx, 1);
+    else list.push(value);
+  });
+}
+
+function sheetModalSetBackground(charId, bgKey) {
+  updateSheetModalCharacter(charId, ch => {
+    ch.backgroundKey = bgKey;
+  });
+}
+
+function sheetModalSetSkillState(charId, skillName, mode) {
+  updateSheetModalCharacter(charId, ch => {
+    ch.skillProfs = (ch.skillProfs || []).filter(s => s !== skillName);
+    ch.skillExpertise = (ch.skillExpertise || []).filter(s => s !== skillName);
+    if (mode === 'prof') ch.skillProfs.push(skillName);
+    else if (mode === 'exp') {
+      ch.skillProfs.push(skillName);
+      ch.skillExpertise.push(skillName);
+    }
+  });
+}
+
+function sheetModalSetFightingStyle(charId, styleKey) {
+  updateSheetModalCharacter(charId, ch => {
+    ch.fightingStyle = styleKey || '';
+  });
+}
+
+function sheetModalSetExtraAttacks(charId, val) {
+  updateSheetModalCharacter(charId, ch => {
+    ch.customExtraAttacks = (val === null || val === undefined || val === '') ? null : Math.max(1, Math.min(4, parseInt(val, 10) || 1));
+  });
+}
+
+function sheetModalSetSpeed(charId, speedKey, val) {
+  updateSheetModalCharacter(charId, ch => {
+    ch.customSpeeds = ch.customSpeeds || { walk: null, fly: 0, swim: 0, climb: 0 };
+    if (speedKey === 'walk') ch.customSpeeds.walk = (val === null || val === undefined) ? null : parseInt(val, 10);
+    else ch.customSpeeds[speedKey] = Math.max(0, parseInt(val, 10) || 0);
+  });
+}
+
+function sheetModalToggleDefense(charId, kind, dmgType) {
+  updateSheetModalCharacter(charId, ch => {
+    const field = kind === 'imm' ? 'customImmunities' : 'customResistances';
+    const list = Array.isArray(ch[field]) ? ch[field] : (ch[field] = []);
+    const idx = list.indexOf(dmgType);
+    if (idx >= 0) list.splice(idx, 1);
+    else list.push(dmgType);
+  });
+}
+
+function sheetModalSetLevel(charId, lvl) {
+  updateSheetModalCharacter(charId, ch => {
+    const nextLvl = Math.max(1, Math.min(20, parseInt(lvl, 10) || 1));
+    ch.level = nextLvl;
+    if (!ch.multiclassEnabled) ch.primaryClassLevel = nextLvl;
+    else syncCharacterTotalLevel(ch);
+  });
+}
+
+function sheetModalSetSubclass(charId, scKey) {
+  updateSheetModalCharacter(charId, ch => {
+    ch.subclassKey = scKey || '';
+  });
+}
+
+function sheetModalSetRace(charId, raceKey) {
+  updateSheetModalCharacter(charId, ch => {
+    ch.raceKey = raceKey;
+    const r = getRaceObj(raceKey);
+    const subs = (r && r.subraces) || [];
+    ch.subraceKey = subs.length > 0 ? subs[0].key : '';
+  });
+}
+
+function sheetModalSetSubrace(charId, subraceKey) {
+  updateSheetModalCharacter(charId, ch => {
+    ch.subraceKey = subraceKey || '';
+  });
+}
+
+function sheetModalToggleFeat(charId, featKey) {
+  updateSheetModalCharacter(charId, ch => {
+    ch.feats = Array.isArray(ch.feats) ? ch.feats : [];
+    const idx = ch.feats.indexOf(featKey);
+    if (idx >= 0) ch.feats.splice(idx, 1);
+    else ch.feats.push(featKey);
+  });
+}
+
+function sheetModalToggleOption(charId, optKey) {
+  updateSheetModalCharacter(charId, ch => {
+    ch.options = Array.isArray(ch.options) ? ch.options : [];
+    const idx = ch.options.indexOf(optKey);
+    if (idx >= 0) ch.options.splice(idx, 1);
+    else ch.options.push(optKey);
+  });
+}
+
+function renderSheetEditModal() {
+  const root = document.getElementById('sheet-edit-modal-root');
+  if (!root) return;
+  const modal = state.sheetEditModal;
+  const ch = modal ? (state.characters || []).find(c => c.id === modal.charId) : null;
+  if (!modal || !ch || !isActiveSheetView()) {
+    if (document.body) document.body.classList.remove('sheet-modal-open');
+    root.innerHTML = '';
+    return;
+  }
+  if (document.body) document.body.classList.add('sheet-modal-open');
+
+  const safeId = escJsAttr(ch.id);
+  const cls = getClassObj(ch.classKey);
+  const race = getRaceObj(ch.raceKey);
+  const sec = modal.section;
+  let title = 'Edit Character';
+  let subtitle = ch.name;
+  let bodyHtml = '';
+
+  if (sec === 'proficiencies') {
+    title = 'Proficiency & Training';
+    subtitle = 'Toggle extra armor, weapons, tools & languages';
+    const cp = ch.customProfs || { armor: [], weapons: [], tools: [], languages: [] };
+    const clsArmor = new Set((cls.armorProfs || []).map(x => x.toLowerCase()));
+    const clsWeapons = new Set((cls.weaponProfs || []).map(x => x.toLowerCase()));
+    const clsTools = new Set((cls.toolProfs || []).map(x => x.toLowerCase()));
+    const raceLangs = new Set((race.languages || ['Common']).map(x => x.toLowerCase()));
+    const renderChipGroup = (label, cat, opts, inheritedSet, customArr) => {
+      const custSet = new Set((customArr || []).map(x => x.toLowerCase()));
+      return `
+        <div class="space-y-2">
+          <div class="text-[11px] font-extrabold uppercase tracking-wider text-amber-400">${label}</div>
+          <div class="flex flex-wrap gap-1.5">
+            ${opts.map(opt => {
+              const low = opt.toLowerCase();
+              const isInh = inheritedSet.has(low);
+              const isSel = custSet.has(low);
+              if (isInh) {
+                return `<span class="ui-opt-chip is-inherited" title="Granted by class or race">${escHtml(opt)} &bull; Base</span>`;
+              }
+              return `<button type="button" onclick="sheetModalToggleCustomProf('${safeId}', '${cat}', '${escJsAttr(opt)}')" class="ui-opt-chip ${isSel ? 'is-selected' : ''}">${isSel ? '&check; ' : '+ '}${escHtml(opt)}</button>`;
+            }).join('')}
+          </div>
+        </div>
+      `;
+    };
+    bodyHtml = [
+      renderChipGroup('Armor', 'armor', SHEET_EDIT_ARMOR_OPTS, clsArmor, cp.armor),
+      renderChipGroup('Weapons', 'weapons', SHEET_EDIT_WEAPON_OPTS, clsWeapons, cp.weapons),
+      renderChipGroup('Tools & Kits', 'tools', SHEET_EDIT_TOOL_OPTS, clsTools, cp.tools),
+      renderChipGroup('Languages', 'languages', SHEET_EDIT_LANGUAGE_OPTS, raceLangs, cp.languages)
+    ].join('');
+  } else if (sec === 'senses') {
+    title = 'Senses & Vision';
+    subtitle = 'Select custom sense ranges (combines with racial & magic)';
+    const cs = ch.customSenses || { darkvision: 0, blindsight: 0, tremorsense: 0, truesight: 0 };
+    const senseDefs = [
+      ['darkvision', 'Darkvision', `Race base: ${Number(race.darkvision || 0)} ft.`],
+      ['blindsight', 'Blindsight', 'Detect surroundings without sight'],
+      ['tremorsense', 'Tremorsense', 'Detect ground vibrations'],
+      ['truesight', 'Truesight', 'See through illusions & invisibility']
+    ];
+    bodyHtml = senseDefs.map(([k, lbl, hint]) => `
+      <div class="space-y-2">
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-[11px] font-extrabold uppercase tracking-wider text-amber-400">${lbl}</span>
+          <span class="text-[11px] text-slate-400">${hint}</span>
+        </div>
+        <div class="flex flex-wrap gap-1.5">
+          ${SHEET_EDIT_SENSE_DISTANCES.map(d => {
+            const active = Number(cs[k] || 0) === d;
+            return `<button type="button" onclick="sheetModalSetSense('${safeId}', '${k}', ${d})" class="ui-opt-chip ui-num ${active ? 'is-selected' : ''}">${d === 0 ? 'None' : d + ' ft.'}</button>`;
+          }).join('')}
+        </div>
+      </div>
+    `).join('');
+  } else if (sec === 'saves') {
+    title = 'Saving Throw Proficiencies';
+    subtitle = 'Toggle bonus save proficiencies (e.g. Resilient feat)';
+    const customSaves = ch.customSaveProfs || [];
+    bodyHtml = `
+      <div class="grid grid-cols-2 gap-2">
+        ${ABILITIES.map(ab => {
+          const isClass = (cls.saves || []).includes(ab.key);
+          const isCustom = customSaves.includes(ab.key);
+          if (isClass) {
+            return `<div class="ddb-card-alt p-3 flex items-center justify-between"><span class="text-xs font-extrabold text-white">${escHtml(ab.name)}</span><span class="ui-opt-chip is-inherited">Class</span></div>`;
+          }
+          return `<button type="button" onclick="sheetModalToggleSaveProf('${safeId}', '${ab.key}')" class="ddb-card-alt p-3 flex items-center justify-between hover:border-[#c53131]"><span class="text-xs font-extrabold text-white">${escHtml(ab.name)}</span><span class="ui-opt-chip ${isCustom ? 'is-selected' : ''}">${isCustom ? '&check; Proficient' : '+ Grant'}</span></button>`;
+        }).join('')}
+      </div>
+    `;
+  } else if (sec === 'abilities') {
+    title = 'Base Ability Scores';
+    subtitle = 'Adjust base scores (racial & magic bonuses apply automatically)';
+    const baseAb = ch.baseAbilities || { STR: 10, DEX: 10, CON: 10, INT: 10, WIS: 10, CHA: 10 };
+    const totals = computeTotalAbilities(ch);
+    bodyHtml = `
+      <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
+        ${ABILITIES.map(ab => {
+          const baseVal = parseInt(baseAb[ab.key], 10) || 10;
+          const totVal = totals[ab.key];
+          return `
+            <div class="ddb-card-alt p-3 flex flex-col items-center gap-2">
+              <div class="text-[11px] font-extrabold uppercase tracking-wider text-amber-400">${escHtml(ab.name)}</div>
+              <div class="flex items-center gap-2">
+                <button type="button" onclick="sheetModalStepAbility('${safeId}', '${ab.key}', -1)" class="w-7 h-7 rounded-lg bg-[#14171f] border border-[#323949] text-sm font-extrabold text-white">-</button>
+                <span class="ui-num text-lg font-extrabold text-white">${baseVal}</span>
+                <button type="button" onclick="sheetModalStepAbility('${safeId}', '${ab.key}', 1)" class="w-7 h-7 rounded-lg bg-[#14171f] border border-[#323949] text-sm font-extrabold text-white">+</button>
+              </div>
+              <div class="text-[10px] text-slate-400">Total: <strong class="text-white ui-num">${totVal}</strong> (${fmtMod(getMod(totVal))})</div>
+            </div>
+          `;
+        }).join('')}
+      </div>
+    `;
+  } else if (sec === 'background') {
+    title = 'Background';
+    subtitle = 'Choose a character background';
+    const bgs = DB.backgrounds || [];
+    bodyHtml = `
+      <div class="flex flex-wrap gap-1.5">
+        ${bgs.map(b => {
+          const active = ch.backgroundKey === b.key;
+          return `<button type="button" onclick="sheetModalSetBackground('${safeId}', '${escJsAttr(b.key)}')" class="ui-opt-chip ${active ? 'is-selected' : ''}">${active ? '&check; ' : ''}${escHtml(formatCleanName(b.name))}</button>`;
+        }).join('')}
+      </div>
+    `;
+  } else if (sec === 'skills') {
+    title = 'Skills Proficiency & Expertise';
+    subtitle = 'Set None, Proficient, or Expertise per skill';
+    bodyHtml = `
+      <div class="space-y-1.5">
+        ${SKILLS_LIST.map(sk => {
+          const isExp = (ch.skillExpertise || []).includes(sk.name);
+          const isProf = (ch.skillProfs || []).includes(sk.name);
+          const curMode = isExp ? 'exp' : (isProf ? 'prof' : 'none');
+          return `
+            <div class="ddb-card-alt px-3 py-2 flex items-center justify-between gap-2">
+              <div class="min-w-0">
+                <span class="text-xs font-bold text-white">${escHtml(sk.name)}</span>
+                <span class="text-[10px] text-slate-400 ml-1">(${sk.ability})</span>
+              </div>
+              <div class="flex items-center gap-1 shrink-0">
+                <button type="button" onclick="sheetModalSetSkillState('${safeId}', '${escJsAttr(sk.name)}', 'none')" class="ui-opt-chip ${curMode === 'none' ? 'is-selected' : ''}">None</button>
+                <button type="button" onclick="sheetModalSetSkillState('${safeId}', '${escJsAttr(sk.name)}', 'prof')" class="ui-opt-chip ${curMode === 'prof' ? 'is-selected' : ''}">Prof</button>
+                <button type="button" onclick="sheetModalSetSkillState('${safeId}', '${escJsAttr(sk.name)}', 'exp')" class="ui-opt-chip ${curMode === 'exp' ? 'is-selected' : ''}">Exp</button>
+              </div>
+            </div>
+          `;
+        }).join('')}
+      </div>
+    `;
+  } else if (sec === 'combat') {
+    title = 'Combat Options';
+    subtitle = 'Fighting Style & Attacks per Action override';
+    bodyHtml = `
+      <div class="space-y-2">
+        <div class="text-[11px] font-extrabold uppercase tracking-wider text-amber-400">Fighting Style</div>
+        <div class="flex flex-wrap gap-1.5">
+          <button type="button" onclick="sheetModalSetFightingStyle('${safeId}', '')" class="ui-opt-chip ${!ch.fightingStyle ? 'is-selected' : ''}">None</button>
+          ${FIGHTING_STYLES.map(fs => {
+            const active = ch.fightingStyle === fs.key;
+            return `<button type="button" onclick="sheetModalSetFightingStyle('${safeId}', '${escJsAttr(fs.key)}')" class="ui-opt-chip ${active ? 'is-selected' : ''}">${active ? '&check; ' : ''}${escHtml(fs.name)}</button>`;
+          }).join('')}
+        </div>
+      </div>
+      <div class="space-y-2">
+        <div class="text-[11px] font-extrabold uppercase tracking-wider text-amber-400">Attacks Per Action</div>
+        <div class="flex flex-wrap gap-1.5">
+          ${[null, 1, 2, 3, 4].map(n => {
+            const active = (ch.customExtraAttacks === null || ch.customExtraAttacks === undefined) ? n === null : Number(ch.customExtraAttacks) === n;
+            return `<button type="button" onclick="sheetModalSetExtraAttacks('${safeId}', ${n === null ? 'null' : n})" class="ui-opt-chip ui-num ${active ? 'is-selected' : ''}">${n === null ? 'Auto (Class)' : n + ' Attack' + (n > 1 ? 's' : '')}</button>`;
+          }).join('')}
+        </div>
+      </div>
+    `;
+  } else if (sec === 'defenses') {
+    title = 'Speed & Defenses';
+    subtitle = 'Movement speeds, damage resistances & immunities';
+    const cs = ch.customSpeeds || { walk: null, fly: 0, swim: 0, climb: 0 };
+    const cRes = ch.customResistances || [];
+    const cImm = ch.customImmunities || [];
+    bodyHtml = `
+      <div class="space-y-2">
+        <div class="text-[11px] font-extrabold uppercase tracking-wider text-amber-400">Walking Speed Override</div>
+        <div class="flex flex-wrap gap-1.5">
+          ${SHEET_EDIT_WALK_SPEEDS.map(v => {
+            const active = (cs.walk === null || cs.walk === undefined) ? v === null : Number(cs.walk) === v;
+            return `<button type="button" onclick="sheetModalSetSpeed('${safeId}', 'walk', ${v === null ? 'null' : v})" class="ui-opt-chip ui-num ${active ? 'is-selected' : ''}">${v === null ? 'Auto (' + race.speed + ' ft.)' : v + ' ft.'}</button>`;
+          }).join('')}
+        </div>
+      </div>
+      ${[['fly', 'Fly Speed'], ['swim', 'Swim Speed'], ['climb', 'Climb Speed']].map(([sk, lbl]) => `
+        <div class="space-y-2">
+          <div class="text-[11px] font-extrabold uppercase tracking-wider text-amber-400">${lbl}</div>
+          <div class="flex flex-wrap gap-1.5">
+            ${SHEET_EDIT_ALT_SPEEDS.map(v => {
+              const active = Number(cs[sk] || 0) === v;
+              return `<button type="button" onclick="sheetModalSetSpeed('${safeId}', '${sk}', ${v})" class="ui-opt-chip ui-num ${active ? 'is-selected' : ''}">${v === 0 ? 'None' : v + ' ft.'}</button>`;
+            }).join('')}
+          </div>
+        </div>
+      `).join('')}
+      <div class="space-y-2">
+        <div class="text-[11px] font-extrabold uppercase tracking-wider text-amber-400">Damage Resistances</div>
+        <div class="flex flex-wrap gap-1.5">
+          ${SHEET_EDIT_DAMAGE_TYPES.map(dt => {
+            const active = cRes.includes(dt);
+            return `<button type="button" onclick="sheetModalToggleDefense('${safeId}', 'res', '${escJsAttr(dt)}')" class="ui-opt-chip ${active ? 'is-selected' : ''}">${active ? '&check; ' : '+ '}${escHtml(dt)}</button>`;
+          }).join('')}
+        </div>
+      </div>
+      <div class="space-y-2">
+        <div class="text-[11px] font-extrabold uppercase tracking-wider text-amber-400">Damage Immunities</div>
+        <div class="flex flex-wrap gap-1.5">
+          ${SHEET_EDIT_DAMAGE_TYPES.map(dt => {
+            const active = cImm.includes(dt);
+            return `<button type="button" onclick="sheetModalToggleDefense('${safeId}', 'imm', '${escJsAttr(dt)}')" class="ui-opt-chip ${active ? 'is-selected' : ''}">${active ? '&check; ' : '+ '}${escHtml(dt)}</button>`;
+          }).join('')}
+        </div>
+      </div>
+    `;
+  } else if (sec === 'class_subclass') {
+    title = 'Level & Subclass';
+    subtitle = `${cls.name} progression options`;
+    const subclasses = cls.subclasses || [];
+    bodyHtml = `
+      <div class="space-y-2">
+        <div class="text-[11px] font-extrabold uppercase tracking-wider text-amber-400">Character Level</div>
+        <div class="flex flex-wrap gap-1.5">
+          ${Array.from({ length: 20 }, (_, i) => i + 1).map(lvl => `
+            <button type="button" onclick="sheetModalSetLevel('${safeId}', ${lvl})" class="ui-opt-chip ui-num ${Number(ch.level) === lvl ? 'is-selected' : ''}">${lvl}</button>
+          `).join('')}
+        </div>
+      </div>
+      <div class="space-y-2">
+        <div class="text-[11px] font-extrabold uppercase tracking-wider text-amber-400">${escHtml(cls.subclassTitle || 'Subclass')}</div>
+        <div class="flex flex-wrap gap-1.5">
+          <button type="button" onclick="sheetModalSetSubclass('${safeId}', '')" class="ui-opt-chip ${!ch.subclassKey ? 'is-selected' : ''}">None</button>
+          ${subclasses.map(scItem => {
+            const active = ch.subclassKey === scItem.key;
+            return `<button type="button" onclick="sheetModalSetSubclass('${safeId}', '${escJsAttr(scItem.key)}')" class="ui-opt-chip ${active ? 'is-selected' : ''}">${active ? '&check; ' : ''}${escHtml(formatCleanName(scItem.name))}</button>`;
+          }).join('')}
+        </div>
+      </div>
+    `;
+  } else if (sec === 'race') {
+    title = 'Species / Race';
+    subtitle = 'Choose race and subrace';
+    const subraces = (race && race.subraces) || [];
+    bodyHtml = `
+      <div class="space-y-2">
+        <div class="text-[11px] font-extrabold uppercase tracking-wider text-amber-400">Race</div>
+        <div class="flex flex-wrap gap-1.5">
+          ${(DB.races || []).map(r => {
+            const active = ch.raceKey === r.key;
+            return `<button type="button" onclick="sheetModalSetRace('${safeId}', '${escJsAttr(r.key)}')" class="ui-opt-chip ${active ? 'is-selected' : ''}">${active ? '&check; ' : ''}${escHtml(formatCleanName(r.name))}</button>`;
+          }).join('')}
+        </div>
+      </div>
+      ${subraces.length > 0 ? `
+        <div class="space-y-2">
+          <div class="text-[11px] font-extrabold uppercase tracking-wider text-amber-400">Subrace / Lineage</div>
+          <div class="flex flex-wrap gap-1.5">
+            ${subraces.map(srItem => {
+              const active = ch.subraceKey === srItem.key;
+              return `<button type="button" onclick="sheetModalSetSubrace('${safeId}', '${escJsAttr(srItem.key)}')" class="ui-opt-chip ${active ? 'is-selected' : ''}">${active ? '&check; ' : ''}${escHtml(formatCleanName(srItem.name))}</button>`;
+            }).join('')}
+          </div>
+        </div>
+      ` : ''}
+    `;
+  } else if (sec === 'feats_options') {
+    title = 'Feats & Class Options';
+    subtitle = 'Toggle loaded feats, invocations & fighting options';
+    const feats = DB.feats || [];
+    const opts = DB.options || [];
+    const chFeats = ch.feats || [];
+    const chOpts = ch.options || [];
+    bodyHtml = `
+      <div class="space-y-2">
+        <div class="text-[11px] font-extrabold uppercase tracking-wider text-amber-400">Feats (${chFeats.length} selected)</div>
+        <div class="flex flex-wrap gap-1.5">
+          ${feats.length === 0 ? '<span class="text-xs text-slate-400">No feats loaded.</span>' : feats.map(f => {
+            const active = chFeats.includes(f.key);
+            return `<button type="button" onclick="sheetModalToggleFeat('${safeId}', '${escJsAttr(f.key)}')" class="ui-opt-chip ${active ? 'is-selected' : ''}">${active ? '&check; ' : '+ '}${escHtml(formatCleanName(f.name))}</button>`;
+          }).join('')}
+        </div>
+      </div>
+      ${opts.length > 0 ? `
+        <div class="space-y-2">
+          <div class="text-[11px] font-extrabold uppercase tracking-wider text-amber-400">Class Options (${chOpts.length} selected)</div>
+          <div class="flex flex-wrap gap-1.5">
+            ${opts.map(o => {
+              const active = chOpts.includes(o.key);
+              return `<button type="button" onclick="sheetModalToggleOption('${safeId}', '${escJsAttr(o.key)}')" class="ui-opt-chip ${active ? 'is-selected' : ''}">${active ? '&check; ' : '+ '}${escHtml(formatCleanName(o.name))}</button>`;
+            }).join('')}
+          </div>
+        </div>
+      ` : ''}
+    `;
+  }
+
+  root.innerHTML = `
+    <div class="ui-sheet-modal-backdrop" role="dialog" aria-modal="true" aria-label="${escHtml(title)}" onclick="if(event.target===this) closeSheetEditModal()">
+      <div class="ui-sheet-modal-card">
+        <div class="ui-sheet-modal-head">
+          <div class="min-w-0">
+            <h2 class="text-sm font-extrabold text-white truncate">${escHtml(title)}</h2>
+            <p class="text-[11px] text-slate-400 truncate">${escHtml(subtitle)}</p>
+          </div>
+          <button type="button" onclick="closeSheetEditModal()" class="w-8 h-8 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-slate-300 hover:text-white inline-flex items-center justify-center shrink-0" aria-label="Close modal">&times;</button>
+        </div>
+        <div class="ui-sheet-modal-body">${bodyHtml}</div>
+        <div class="ui-sheet-modal-foot">
+          <button type="button" onclick="closeSheetEditModal()" class="px-3.5 py-1.5 rounded-lg ddb-btn-primary text-xs font-extrabold">Done</button>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
 function isContainerCollapsed(key) {
   return Boolean(state.collapsedContainers && state.collapsedContainers[key]);
 }
@@ -10001,6 +10675,10 @@ function renderSearchSidePanel() {
 }
 
 document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && state && state.sheetEditModal) {
+    closeSheetEditModal();
+    return;
+  }
   if (e.key === 'Escape' && state && state.searchDrawerOpen) {
     closeSearchSidePanel();
     return;
@@ -12410,7 +13088,7 @@ function renderInlineCompendiumDetails(r) {
                       <span class="font-bold text-white">${escHtml(sc.name)}</span>
                       <span class="text-[10px] text-slate-400 ml-1.5">(${escHtml(sc.source)})</span>
                     </div>
-                    <span class="chevron-badge">${isScOpen ? '&#x25B4;' : '&#x25BE;'}</span>
+                    ${uiChevronSvg(!(isScOpen))}
                   </button>
                   ${isScOpen ? `
                     <div class="p-2.5 pt-2 space-y-2 border-t border-[#262b36]">
@@ -16899,6 +17577,10 @@ function renderCharacterSheetView(ch) {
 
     sectionHtml = `
       <div class="space-y-3.5">
+        <div class="flex items-center justify-between px-0.5">
+          <span class="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">Ability Scores</span>
+          ${uiSheetEditBtn(ch.id, 'abilities', 'Ability Scores')}
+        </div>
         <div class="grid grid-cols-3 sm:grid-cols-6 gap-2">
           ${ABILITIES.map(ab => {
             const scVal = totals[ab.key];
@@ -16926,17 +17608,18 @@ function renderCharacterSheetView(ch) {
         </div>
 
         <div class="ddb-card p-3 sm:p-4 space-y-2.5">
-          <div onclick="toggleContainerCollapse('sec_saves')" class="flex items-center justify-between border-b border-[#2a303c] pb-2 collapsible-header">
-            <div class="flex items-center gap-2">
-              <span class="chevron-badge">${isContainerCollapsed('sec_saves') ? '&#x25B8;' : '&#x25BE;'}</span>
-              <span class="text-xs font-extrabold uppercase tracking-wider text-white">Saving Throws</span>
+          <div onclick="toggleContainerCollapse('sec_saves')" class="flex items-center justify-between gap-2 border-b border-[#2a303c] pb-2 collapsible-header">
+            <span class="text-xs font-extrabold uppercase tracking-wider text-white">Saving Throws</span>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <button type="button" onclick="event.stopPropagation(); openAdvDisInspectorModal('${ch.id}')" class="text-[11px] font-bold text-amber-400 hover:underline mr-1"><span class="sm:hidden">Adv/Dis</span><span class="hidden sm:inline">Logic Breakdown</span></button>
+              ${uiSheetEditBtn(ch.id, 'saves', 'Saving Throws')}
+              ${uiChevronSvg(!isContainerCollapsed('sec_saves'))}
             </div>
-            <button type="button" onclick="event.stopPropagation(); openAdvDisInspectorModal('${ch.id}')" class="text-[11px] font-bold text-amber-400 hover:underline"><span class="sm:hidden">Adv/Dis &#x25BE;</span><span class="hidden sm:inline">Logic Breakdown &#x25BE;</span></button>
           </div>
           ${isContainerCollapsed('sec_saves') ? '' : `<div class="space-y-2.5">
           <div class="grid grid-cols-2 sm:grid-cols-3 gap-1.5 sm:gap-2">
             ${ABILITIES.map(ab => {
-              const isSaveProf = (cls.saves || []).includes(ab.key) || (ch.classKey === 'monk' && ch.level >= 14) || (ch.classKey === 'rogue' && ch.level >= 15 && ab.key === 'WIS') || (ch.subclassKey === 'gloom-stalker' && ch.level >= 7 && ab.key === 'WIS') || (ch.subclassKey === 'samurai' && ch.level >= 7 && ab.key === 'WIS');
+              const isSaveProf = (cls.saves || []).includes(ab.key) || (ch.customSaveProfs || []).includes(ab.key) || (ch.classKey === 'monk' && ch.level >= 14) || (ch.classKey === 'rogue' && ch.level >= 15 && ab.key === 'WIS') || (ch.subclassKey === 'gloom-stalker' && ch.level >= 7 && ab.key === 'WIS') || (ch.subclassKey === 'samurai' && ch.level >= 7 && ab.key === 'WIS');
               const artSoulBonus = (ch.classKey === 'artificer' && ch.level >= 20) ? (ch.inventory || []).filter(i => i.attuned).length : 0;
               const palAuraBonus = (ch.classKey === 'paladin' && ch.level >= 6) ? Math.max(1, chaMod) : 0;
               const saveMod = getMod(totals[ab.key]) + (isSaveProf ? prof : 0) + artSoulBonus + palAuraBonus + (magicBenefits.saveBonus || 0);
@@ -16970,12 +17653,12 @@ function renderCharacterSheetView(ch) {
         </div>
 
         <div class="ddb-card p-3 sm:p-4 space-y-2.5">
-          <div onclick="toggleContainerCollapse('sec_senses')" class="flex items-center justify-between border-b border-[#2a303c] pb-2 collapsible-header">
-            <div class="flex items-center gap-2 min-w-0">
-              <span class="chevron-badge">${isContainerCollapsed('sec_senses') ? '&#x25B8;' : '&#x25BE;'}</span>
-              <div class="text-xs font-extrabold uppercase tracking-wider text-white truncate">Senses <span class="text-[10px] font-normal text-slate-400 hidden sm:inline">(Includes +5/-5 Passive Adv/Dis &amp; Observant)</span></div>
+          <div onclick="toggleContainerCollapse('sec_senses')" class="flex items-center justify-between gap-2 border-b border-[#2a303c] pb-2 collapsible-header">
+            <div class="text-xs font-extrabold uppercase tracking-wider text-white truncate">Senses <span class="text-[10px] font-normal text-slate-400 hidden sm:inline">(Includes +5/-5 Passive Adv/Dis &amp; Observant)</span></div>
+            <div class="flex items-center gap-1.5 shrink-0">
+              ${uiSheetEditBtn(ch.id, 'senses', 'Senses')}
+              ${uiChevronSvg(!isContainerCollapsed('sec_senses'))}
             </div>
-            <span class="text-[11px] text-slate-400 shrink-0">${isContainerCollapsed('sec_senses') ? 'Expand' : 'Collapse'}</span>
           </div>
           ${isContainerCollapsed('sec_senses') ? '' : `<div class="space-y-2.5">
           <div class="grid grid-cols-3 gap-1.5 sm:gap-2.5">
@@ -17014,55 +17697,68 @@ function renderCharacterSheetView(ch) {
           </div>
           <div class="text-xs text-slate-400 flex flex-wrap items-center gap-3">
             ${(() => {
-              const baseDv = Math.max(Number(race.darkvision || 0), Number((sr && sr.darkvision) || 0), Number(magicBenefits.darkvisionSet || 0));
+              const cs = ch.customSenses || {};
+              const baseDv = Math.max(Number(race.darkvision || 0), Number((sr && sr.darkvision) || 0), Number(magicBenefits.darkvisionSet || 0), Number(cs.darkvision || 0));
               const totalDv = (baseDv > 0 ? baseDv : 0) + Number(magicBenefits.darkvisionBonus || 0);
-              return `<span>Darkvision: <strong class="text-white">${totalDv > 0 ? totalDv + ' ft.' : 'None'}</strong>${magicBenefits.darkvisionSet || magicBenefits.darkvisionBonus ? ' <span class="text-amber-400 text-[11px]">(Magic Item)</span>' : ''}</span>`;
+              const totalBs = Number(cs.blindsight || 0);
+              const totalTs = Number(cs.tremorsense || 0);
+              const totalTru = Math.max(Number(magicBenefits.truesight || 0), Number(cs.truesight || 0));
+              return `
+                <span>Darkvision: <strong class="text-white">${totalDv > 0 ? totalDv + ' ft.' : 'None'}</strong>${magicBenefits.darkvisionSet || magicBenefits.darkvisionBonus ? ' <span class="text-amber-400 text-[11px]">(Magic Item)</span>' : ''}</span>
+                ${totalBs > 0 ? `<span>Blindsight: <strong class="text-white">${totalBs} ft.</strong></span>` : ''}
+                ${totalTs > 0 ? `<span>Tremorsense: <strong class="text-white">${totalTs} ft.</strong></span>` : ''}
+                ${totalTru > 0 ? `<span>Truesight: <strong class="text-amber-400">${totalTru} ft.</strong></span>` : ''}
+              `;
             })()}
-            ${magicBenefits.truesight ? `<span>Truesight: <strong class="text-amber-400">${magicBenefits.truesight} ft.</strong></span>` : ''}
           </div>
           </div>`}
         </div>
 
         <div class="ddb-card p-3 sm:p-4 space-y-2.5">
-          <div onclick="toggleContainerCollapse('sec_proficiencies')" class="flex items-center justify-between border-b border-[#2a303c] pb-2 collapsible-header">
-            <div class="flex items-center gap-2 min-w-0">
-              <span class="chevron-badge">${isContainerCollapsed('sec_proficiencies') ? '&#x25B8;' : '&#x25BE;'}</span>
-              <span class="text-xs font-extrabold uppercase tracking-wider text-white truncate">Proficiency &amp; Training</span>
-            </div>
-            <div class="flex items-center gap-2 shrink-0">
-              <span class="px-2 py-0.5 rounded bg-[#14171f] border border-[#323949] text-[11px] font-extrabold text-amber-400">Prof Bonus: +${prof}</span>
-              <span class="text-[11px] text-slate-400">${isContainerCollapsed('sec_proficiencies') ? 'Expand' : 'Collapse'}</span>
+          <div onclick="toggleContainerCollapse('sec_proficiencies')" class="flex items-center justify-between gap-2 border-b border-[#2a303c] pb-2 collapsible-header">
+            <span class="text-xs font-extrabold uppercase tracking-wider text-white truncate">Proficiency &amp; Training</span>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <span class="px-2 py-0.5 rounded bg-[#14171f] border border-[#323949] text-[11px] font-extrabold text-amber-400">Prof +${prof}</span>
+              ${uiSheetEditBtn(ch.id, 'proficiencies', 'Proficiency & Training')}
+              ${uiChevronSvg(!isContainerCollapsed('sec_proficiencies'))}
             </div>
           </div>
-          ${isContainerCollapsed('sec_proficiencies') ? '' : `
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs pt-0.5">
-              <div class="ddb-card-alt p-2.5">
-                <div class="font-bold uppercase text-amber-400 text-[10px] tracking-wider mb-1">Armor</div>
-                <div class="text-slate-200">${escHtml((cls.armorProfs || []).map(p => `${p} (${cls.name})`).join(', ') || 'None')}</div>
+          ${isContainerCollapsed('sec_proficiencies') ? '' : (() => {
+            const cp = ch.customProfs || { armor: [], weapons: [], tools: [], languages: [] };
+            const armorList = [...(cls.armorProfs || []).map(p => `${p} (${cls.name})`), ...(cp.armor || []).map(p => `${p} (Trained)`)];
+            const weaponList = [...(cls.weaponProfs || []).map(p => `${p} (${cls.name})`), ...(magicBenefits.bonusWeaponProfs || []).map(p => `${p} (Magic Item)`), ...(cp.weapons || []).map(p => `${p} (Trained)`)];
+            const toolList = [...(cls.toolProfs || []), ...(cp.tools || []).map(p => `${p} (Trained)`)];
+            const langList = [...(race.languages || ['Common']).map(l => `${l} (${race.name})`), ...(magicBenefits.bonusLanguages || []).map(l => `${l} (Magic Item)`), ...(cp.languages || []).map(l => `${l} (Trained)`)];
+            return `
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs pt-0.5">
+                <div class="ddb-card-alt p-2.5">
+                  <div class="font-bold uppercase text-amber-400 text-[10px] tracking-wider mb-1">Armor</div>
+                  <div class="text-slate-200">${escHtml(armorList.join(', ') || 'None')}</div>
+                </div>
+                <div class="ddb-card-alt p-2.5">
+                  <div class="font-bold uppercase text-amber-400 text-[10px] tracking-wider mb-1">Weapons</div>
+                  <div class="text-slate-200">${escHtml(weaponList.join(', ') || 'None')}</div>
+                </div>
+                <div class="ddb-card-alt p-2.5">
+                  <div class="font-bold uppercase text-amber-400 text-[10px] tracking-wider mb-1">Tools</div>
+                  <div class="text-slate-200">${escHtml(toolList.join(', ') || 'None')}</div>
+                </div>
+                <div class="ddb-card-alt p-2.5">
+                  <div class="font-bold uppercase text-amber-400 text-[10px] tracking-wider mb-1">Languages</div>
+                  <div class="text-slate-200">${escHtml(langList.join(', '))}</div>
+                </div>
               </div>
-              <div class="ddb-card-alt p-2.5">
-                <div class="font-bold uppercase text-amber-400 text-[10px] tracking-wider mb-1">Weapons</div>
-                <div class="text-slate-200">${escHtml([...(cls.weaponProfs || []).map(p => `${p} (${cls.name})`), ...(magicBenefits.bonusWeaponProfs || []).map(p => `${p} (Magic Item)`)].join(', ') || 'None')}</div>
-              </div>
-              <div class="ddb-card-alt p-2.5">
-                <div class="font-bold uppercase text-amber-400 text-[10px] tracking-wider mb-1">Tools</div>
-                <div class="text-slate-200">${escHtml((cls.toolProfs || []).join(', ') || 'Standard Adventurer Tools')}</div>
-              </div>
-              <div class="ddb-card-alt p-2.5">
-                <div class="font-bold uppercase text-amber-400 text-[10px] tracking-wider mb-1">Languages</div>
-                <div class="text-slate-200">${escHtml([...(race.languages || ['Common']).map(l => `${l} (${race.name})`), ...(magicBenefits.bonusLanguages || []).map(l => `${l} (Magic Item)`)].join(', '))}</div>
-              </div>
-            </div>
-          `}
+            `;
+          })()}
         </div>
 
         <div class="ddb-card p-3 sm:p-4 space-y-2">
-          <div onclick="toggleContainerCollapse('sec_background')" class="flex items-center justify-between border-b border-[#2a303c] pb-2 collapsible-header">
-            <div class="flex items-center gap-2 min-w-0">
-              <span class="chevron-badge">${isContainerCollapsed('sec_background') ? '&#x25B8;' : '&#x25BE;'}</span>
-              <span class="text-xs font-extrabold uppercase tracking-wider text-white truncate">Background: ${escHtml(formatCleanName(bg.name))}</span>
+          <div onclick="toggleContainerCollapse('sec_background')" class="flex items-center justify-between gap-2 border-b border-[#2a303c] pb-2 collapsible-header">
+            <span class="text-xs font-extrabold uppercase tracking-wider text-white truncate">Background: ${escHtml(formatCleanName(bg.name))}</span>
+            <div class="flex items-center gap-1.5 shrink-0">
+              ${uiSheetEditBtn(ch.id, 'background', 'Background')}
+              ${uiChevronSvg(!isContainerCollapsed('sec_background'))}
             </div>
-            <span class="text-[11px] text-slate-400 shrink-0">${isContainerCollapsed('sec_background') ? 'Expand' : 'Collapse'}</span>
           </div>
           ${isContainerCollapsed('sec_background') ? '' : `
             <div class="text-xs text-slate-200 leading-relaxed whitespace-pre-line pt-0.5">${escHtml(bg.description)}</div>
@@ -17085,7 +17781,10 @@ function renderCharacterSheetView(ch) {
               <button type="button" onclick="state.skillFilterMode='prof'; renderApp();" class="ui-seg-btn ${skillFilter === 'prof' ? 'active' : ''}">Proficient</button>
             </div>
           </div>
-          <span class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Bonus</span>
+          <div class="flex items-center gap-1.5 shrink-0">
+            ${uiSheetEditBtn(ch.id, 'skills', 'Skills')}
+            <span class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Bonus</span>
+          </div>
         </div>
         <div class="divide-y divide-[#262b36]">
           ${displayedSkills.length === 0 ? `<div class="p-4 text-center text-xs text-slate-400">No proficient skills selected yet. Switch to All (18) and tap any dot to toggle Proficiency/Expertise.</div>` : displayedSkills.map(sk => {
@@ -17121,7 +17820,7 @@ function renderCharacterSheetView(ch) {
   } else if (secId === 'actions') {
     const baseAttacksPerAction = (cls.attacksPerAction && (Number(ch.level) >= 20 && cls.attacksPerAction['20'] ? 4 : (Number(ch.level) >= 11 && cls.attacksPerAction['11'] ? 3 : (Number(ch.level) >= 5 && cls.attacksPerAction['5'] ? 2 : 1)))) || (ch.subclassKey === 'college-of-valor' && ch.level >= 6 ? 2 : (ch.subclassKey === 'college-of-swords' && ch.level >= 6 ? 2 : (ch.subclassKey === 'bladesinging' && ch.level >= 6 ? 2 : 1)));
     const hasteExtraAttacks = getActiveSpellCombatEffects(ch).reduce((acc, e) => acc + (Number(e.extraAttack) || 0), 0);
-    const attacksPerAction = baseAttacksPerAction + hasteExtraAttacks;
+    const attacksPerAction = (ch.customExtraAttacks !== null && ch.customExtraAttacks !== undefined) ? (Number(ch.customExtraAttacks) + hasteExtraAttacks) : (baseAttacksPerAction + hasteExtraAttacks);
     const equippedWeapons = (ch.inventory || []).filter(i => {
       if (!i.equipped) return false;
       const comp = DB.items.find(x => x.name.toLowerCase() === (i.name || '').toLowerCase());
@@ -17247,17 +17946,18 @@ function renderCharacterSheetView(ch) {
         </div>
 
         <div class="ddb-card p-2.5 sm:p-3 space-y-2">
-          <div onclick="toggleContainerCollapse('sec_saves_compact')" class="flex items-center justify-between border-b border-[#2a303c] pb-1.5 collapsible-header">
-            <div class="flex items-center gap-1.5 min-w-0">
-              <span class="chevron-badge">${isContainerCollapsed('sec_saves_compact') ? '&#x25B8;' : '&#x25BE;'}</span>
-              <span class="text-[11px] font-extrabold uppercase tracking-wider text-white truncate">Saving Throws</span>
+          <div onclick="toggleContainerCollapse('sec_saves_compact')" class="flex items-center justify-between gap-2 border-b border-[#2a303c] pb-1.5 collapsible-header">
+            <span class="text-[11px] font-extrabold uppercase tracking-wider text-white truncate">Saving Throws</span>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <button type="button" onclick="event.stopPropagation(); openAdvDisInspectorModal('${ch.id}')" class="text-[10px] font-bold text-amber-400 hover:underline shrink-0 mr-0.5">Adv/Dis</button>
+              ${uiSheetEditBtn(ch.id, 'saves', 'Saving Throws')}
+              ${uiChevronSvg(!isContainerCollapsed('sec_saves_compact'))}
             </div>
-            <button type="button" onclick="event.stopPropagation(); openAdvDisInspectorModal('${ch.id}')" class="text-[10px] font-bold text-amber-400 hover:underline shrink-0">Adv/Dis &#x25BE;</button>
           </div>
           ${isContainerCollapsed('sec_saves_compact') ? '' : `
             <div class="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
               ${ABILITIES.map(ab => {
-                const isSaveProf = (cls.saves || []).includes(ab.key) || (ch.classKey === 'monk' && ch.level >= 14) || (ch.classKey === 'rogue' && ch.level >= 15 && ab.key === 'WIS') || (ch.subclassKey === 'gloom-stalker' && ch.level >= 7 && ab.key === 'WIS') || (ch.subclassKey === 'samurai' && ch.level >= 7 && ab.key === 'WIS');
+                const isSaveProf = (cls.saves || []).includes(ab.key) || (ch.customSaveProfs || []).includes(ab.key) || (ch.classKey === 'monk' && ch.level >= 14) || (ch.classKey === 'rogue' && ch.level >= 15 && ab.key === 'WIS') || (ch.subclassKey === 'gloom-stalker' && ch.level >= 7 && ab.key === 'WIS') || (ch.subclassKey === 'samurai' && ch.level >= 7 && ab.key === 'WIS');
                 const artSoulBonus = (ch.classKey === 'artificer' && ch.level >= 20) ? (ch.inventory || []).filter(i => i.attuned).length : 0;
                 const palAuraBonus = (ch.classKey === 'paladin' && ch.level >= 6) ? Math.max(1, chaMod) : 0;
                 const saveMod = getMod(totals[ab.key]) + (isSaveProf ? prof : 0) + artSoulBonus + palAuraBonus + (magicBenefits.saveBonus || 0);
@@ -17281,13 +17981,14 @@ function renderCharacterSheetView(ch) {
         <div class="ddb-card p-3 sm:p-4 space-y-2.5">
           <div onclick="toggleContainerCollapse('sec_weapon_attacks')" class="flex items-center justify-between gap-2 border-b border-[#2a303c] pb-2 collapsible-header">
             <div class="flex items-center gap-1.5 sm:gap-2 min-w-0">
-              <span class="chevron-badge">${isContainerCollapsed('sec_weapon_attacks') ? '&#x25B8;' : '&#x25BE;'}</span>
               <span class="text-xs font-extrabold uppercase tracking-wider text-white truncate">${activeFilter === 'Bonus Action' ? 'Off-Hand &amp; Martial Arts' : 'Weapon Attacks'}</span>
               ${renderActionTypeBadge(activeFilter === 'Bonus Action' ? 'Bonus Action' : 'Action')}
             </div>
-            <div class="flex items-center gap-2 shrink-0">
+            <div class="flex items-center gap-1.5 shrink-0">
               <span id="crit-damage-status-badge" onclick="toggleCritDamageActive(event)" title="Auto-activates on Natural 20 in rollDiceExpr (click to toggle manually)" class="${state.critDamageActive ? 'px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-500/60 text-[10px] font-extrabold text-emerald-300 uppercase tracking-wider cursor-pointer transition-colors' : 'px-2 py-0.5 rounded bg-[#14171f] hover:bg-[#232833] border border-[#323949] text-[10px] font-bold text-slate-400 uppercase tracking-wider cursor-pointer transition-colors'}">${state.critDamageActive ? 'Crit Damage: ON (Nat 20)' : 'Crit Damage: Auto'}</span>
-              <span class="text-[11px] sm:text-xs font-bold text-amber-400 shrink-0"><span class="sm:hidden">${attacksPerAction} Atk/Act</span><span class="hidden sm:inline">Attacks per Action: ${attacksPerAction}</span></span>
+              <span class="text-[11px] sm:text-xs font-bold text-amber-400 shrink-0"><span class="sm:hidden">${attacksPerAction} Atk</span><span class="hidden sm:inline">${attacksPerAction} Atk/Act</span></span>
+              ${uiSheetEditBtn(ch.id, 'combat', 'Combat Options')}
+              ${uiChevronSvg(!isContainerCollapsed('sec_weapon_attacks'))}
             </div>
           </div>
           ${isContainerCollapsed('sec_weapon_attacks') ? '' : `
@@ -17503,21 +18204,18 @@ function renderCharacterSheetView(ch) {
         ${renderFeatureTrackersCard(ch, true, activeFilter)}
 
         <div class="ddb-card p-4 space-y-2.5">
-          <div onclick="toggleContainerCollapse('sec_combat_actions')" class="flex flex-wrap items-center justify-between gap-2 collapsible-header">
-            <div class="flex items-center gap-2">
-              <span class="chevron-badge">${isContainerCollapsed('sec_combat_actions') ? '&#x25B8;' : '&#x25BE;'}</span>
-              <div>
-                <div class="text-xs font-extrabold uppercase tracking-wider text-white">Actions in Combat &amp; Combat Features (${filteredCombatItems.length})</div>
-                <div class="text-[10px] text-slate-400">Only Action, Bonus Action, Reaction &amp; Active Combat Abilities (Passive traits stored in Features &amp; Traits)</div>
-              </div>
+          <div onclick="toggleContainerCollapse('sec_combat_actions')" class="flex items-center justify-between gap-2 collapsible-header">
+            <div class="min-w-0">
+              <div class="text-xs font-extrabold uppercase tracking-wider text-white">Actions in Combat &amp; Combat Features (${filteredCombatItems.length})</div>
+              <div class="text-[10px] text-slate-400">Only Action, Bonus Action, Reaction &amp; Active Combat Abilities</div>
             </div>
-            <div class="flex items-center gap-2" onclick="event.stopPropagation()">
+            <div class="flex items-center gap-1.5 shrink-0" onclick="event.stopPropagation()">
               ${!isContainerCollapsed('sec_combat_actions') && actItemKeys.length > 0 ? `
                 <button type="button" onclick="setGroupFeaturesExpanded('${actKeysCsv}', ${!allActExpanded})" class="px-2 py-0.5 rounded bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-[10px] font-bold text-amber-300">
-                  ${allActExpanded ? 'Collapse All Items' : 'Expand All Items'}
+                  ${allActExpanded ? 'Collapse All' : 'Expand All'}
                 </button>
               ` : ''}
-              <span onclick="toggleContainerCollapse('sec_combat_actions')" class="text-[11px] text-slate-400 cursor-pointer">${isContainerCollapsed('sec_combat_actions') ? 'Expand' : 'Collapse'}</span>
+              <button type="button" onclick="toggleContainerCollapse('sec_combat_actions')" aria-label="Toggle Combat Actions" class="p-0.5">${uiChevronSvg(!isContainerCollapsed('sec_combat_actions'))}</button>
             </div>
           </div>
           ${isContainerCollapsed('sec_combat_actions') ? '' : `
@@ -17581,11 +18279,11 @@ function renderCharacterSheetView(ch) {
 
         <div class="ddb-card overflow-hidden">
           <div onclick="toggleContainerCollapse('sec_equipment')" class="px-3 sm:px-4 py-2.5 bg-[#151820] border-b border-[#2a303c] flex items-center justify-between gap-2 text-xs font-extrabold uppercase tracking-wider text-white collapsible-header">
-            <div class="flex items-center gap-2 min-w-0">
-              <span class="chevron-badge">${isContainerCollapsed('sec_equipment') ? '&#x25B8;' : '&#x25BE;'}</span>
-              <span class="truncate">Equipment (${(ch.inventory || []).length}) <span class="hidden sm:inline">— Tap item for details</span></span>
+            <span class="truncate">Equipment (${(ch.inventory || []).length}) <span class="hidden sm:inline">— Tap item for details</span></span>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <span class="text-[10px] sm:text-xs text-slate-400"><span class="sm:hidden">Eq / Qty</span><span class="hidden sm:inline">Equip / Attune / Qty</span></span>
+              ${uiChevronSvg(!isContainerCollapsed('sec_equipment'))}
             </div>
-            <span class="text-[10px] sm:text-xs text-slate-400 shrink-0"><span class="sm:hidden">Eq / Qty</span><span class="hidden sm:inline">Equip / Attune / Qty</span></span>
           </div>
           ${isContainerCollapsed('sec_equipment') ? '' : `
           <div class="divide-y divide-[#262b36]">
@@ -17774,13 +18472,16 @@ function renderCharacterSheetView(ch) {
     const itemResStrings = (magicBenefits.resistances || []).map(r => `${r.label} (${r.source})`);
     const itemImmStrings = [
       ...(magicBenefits.immunities || []).map(im => `${im.label} (${im.source})`),
-      ...(magicBenefits.conditionImmunities || []).map(ci => `${ci.label} (${ci.source})`)
+      ...(magicBenefits.conditionImmunities || []).map(ci => `${ci.label} (${ci.source})`),
+      ...(ch.customImmunities || []).map(ci => `${ci} (Custom)`)
     ];
-    const allRes = [...(race.resistances || []), ...rageRes, ...itemResStrings];
-    const baseWalk = Math.max(race.speed + (ch.classKey === 'barbarian' && ch.level >= 5 ? 10 : (ch.classKey === 'monk' && ch.level >= 2 ? 10 : 0)), magicBenefits.speeds.walkMin || 0);
-    const effFly = Math.max(magicBenefits.speeds.fly || 0, magicBenefits.speeds.walkEqualFly ? baseWalk : 0);
-    const effSwim = Math.max(magicBenefits.speeds.swim || 0, magicBenefits.speeds.walkEqualSwim ? baseWalk : 0);
-    const effClimb = Math.max(magicBenefits.speeds.climb || 0, magicBenefits.speeds.walkEqualClimb ? baseWalk : 0);
+    const allRes = [...(race.resistances || []), ...rageRes, ...itemResStrings, ...(ch.customResistances || []).map(r => `${r} (Custom)`)];
+    const csSpd = ch.customSpeeds || {};
+    const autoWalk = Math.max(race.speed + (ch.classKey === 'barbarian' && ch.level >= 5 ? 10 : (ch.classKey === 'monk' && ch.level >= 2 ? 10 : 0)), magicBenefits.speeds.walkMin || 0);
+    const baseWalk = (csSpd.walk !== null && csSpd.walk !== undefined) ? Number(csSpd.walk) : autoWalk;
+    const effFly = Math.max(magicBenefits.speeds.fly || 0, magicBenefits.speeds.walkEqualFly ? baseWalk : 0, Number(csSpd.fly || 0));
+    const effSwim = Math.max(magicBenefits.speeds.swim || 0, magicBenefits.speeds.walkEqualSwim ? baseWalk : 0, Number(csSpd.swim || 0));
+    const effClimb = Math.max(magicBenefits.speeds.climb || 0, magicBenefits.speeds.walkEqualClimb ? baseWalk : 0, Number(csSpd.climb || 0));
     const extraSpeeds = [
       effFly ? `Fly ${effFly} ft.` : '',
       effSwim ? `Swim ${effSwim} ft.` : '',
@@ -17842,12 +18543,12 @@ function renderCharacterSheetView(ch) {
     sectionHtml = `
       <div class="space-y-4">
         <div class="ddb-card p-4 space-y-3">
-          <div onclick="toggleContainerCollapse('sec_speed_defenses')" class="flex flex-wrap items-center justify-between gap-2 border-b border-[#2a303c] pb-2 collapsible-header">
-            <div class="flex items-center gap-2">
-              <span class="chevron-badge">${isContainerCollapsed('sec_speed_defenses') ? '&#x25B8;' : '&#x25BE;'}</span>
-              <span class="text-xs font-extrabold uppercase tracking-wider text-white">Speed, Defenses &amp; Active Conditions</span>
+          <div onclick="toggleContainerCollapse('sec_speed_defenses')" class="flex items-center justify-between gap-2 border-b border-[#2a303c] pb-2 collapsible-header">
+            <span class="text-xs font-extrabold uppercase tracking-wider text-white truncate">Speed, Defenses &amp; Conditions</span>
+            <div class="flex items-center gap-1.5 shrink-0">
+              ${uiSheetEditBtn(ch.id, 'defenses', 'Speed & Defenses')}
+              ${uiChevronSvg(!isContainerCollapsed('sec_speed_defenses'))}
             </div>
-            <span class="text-[11px] text-slate-400">${isContainerCollapsed('sec_speed_defenses') ? 'Expand' : 'Collapse'}</span>
           </div>
 
           <div class="space-y-3 ${isContainerCollapsed('sec_speed_defenses') ? 'hidden' : ''}">
@@ -17896,16 +18597,13 @@ function renderCharacterSheetView(ch) {
         ${renderFeatureTrackersCard(ch, false)}
         <div class="ddb-card p-4 space-y-3">
           <div onclick="toggleContainerCollapse('sec_class_features')" class="flex flex-wrap items-center justify-between gap-2 border-b border-[#2a303c] pb-2.5 collapsible-header">
-            <div class="flex items-center gap-2">
-              <span class="chevron-badge">${isContainerCollapsed('sec_class_features') ? '&#x25B8;' : '&#x25BE;'}</span>
-              <div>
-                <div class="text-xs font-extrabold uppercase tracking-wider text-white">Class &amp; Subclass Features &bull; ${escHtml(formatCharacterClassSummary(ch))} (${clsItemKeys.length})</div>
-                <div class="text-[11px] text-slate-400 mt-0.5">
-                  Non-Action &amp; Passive Features &bull; Active Combat Actions are in the <button type="button" onclick="event.stopPropagation(); state.sheetSection='actions'; renderApp();" class="text-amber-400 hover:underline font-bold">Actions Panel &rarr;</button>
-                </div>
+            <div class="min-w-0">
+              <div class="text-xs font-extrabold uppercase tracking-wider text-white truncate">Class &amp; Subclass Features &bull; ${escHtml(formatCharacterClassSummary(ch))} (${clsItemKeys.length})</div>
+              <div class="text-[11px] text-slate-400 mt-0.5">
+                Non-Action &amp; Passive Features &bull; <button type="button" onclick="event.stopPropagation(); state.sheetSection='actions'; renderApp();" class="text-amber-400 hover:underline font-bold">Actions Panel &rarr;</button>
               </div>
             </div>
-            <div class="flex items-center gap-1.5 flex-wrap" onclick="event.stopPropagation()">
+            <div class="flex items-center gap-1.5 flex-wrap shrink-0" onclick="event.stopPropagation()">
               <button type="button" onclick="openSubclassPickerModal('${ch.id}')" class="px-2 py-0.5 rounded bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-[10px] font-bold text-emerald-300" title="Choose ${escHtml(cls.subclassTitle)}">
                 ${sc ? escHtml(formatCleanName(sc.name)) : 'Choose ' + escHtml(cls.subclassTitle)}
               </button>
@@ -17919,7 +18617,8 @@ function renderCharacterSheetView(ch) {
                   ${allClsItemsExpanded ? 'Collapse All' : 'Expand All'}
                 </button>
               ` : ''}
-              <span onclick="toggleContainerCollapse('sec_class_features')" class="text-[11px] text-slate-400 cursor-pointer">${isContainerCollapsed('sec_class_features') ? 'Expand' : 'Collapse'}</span>
+              ${uiSheetEditBtn(ch.id, 'class_subclass', 'Level & Subclass')}
+              <button type="button" onclick="toggleContainerCollapse('sec_class_features')" aria-label="Toggle Class Features" class="p-0.5">${uiChevronSvg(!isContainerCollapsed('sec_class_features'))}</button>
             </div>
           </div>
 
@@ -17956,18 +18655,16 @@ function renderCharacterSheetView(ch) {
         </div>
 
         <div class="ddb-card p-4 space-y-3">
-          <div onclick="toggleContainerCollapse('sec_racial_traits')" class="flex flex-wrap items-center justify-between gap-2 border-b border-[#2a303c] pb-2 collapsible-header">
-            <div class="flex items-center gap-2">
-              <span class="chevron-badge">${isContainerCollapsed('sec_racial_traits') ? '&#x25B8;' : '&#x25BE;'}</span>
-              <div class="text-xs font-extrabold uppercase tracking-wider text-white">${escHtml(sr ? sr.name : race.name)} Racial Traits (${nonCombatRaceTraits.length})</div>
-            </div>
-            <div class="flex items-center gap-2" onclick="event.stopPropagation()">
+          <div onclick="toggleContainerCollapse('sec_racial_traits')" class="flex items-center justify-between gap-2 border-b border-[#2a303c] pb-2 collapsible-header">
+            <div class="text-xs font-extrabold uppercase tracking-wider text-white truncate">${escHtml(sr ? sr.name : race.name)} Racial Traits (${nonCombatRaceTraits.length})</div>
+            <div class="flex items-center gap-1.5 shrink-0" onclick="event.stopPropagation()">
               ${!isContainerCollapsed('sec_racial_traits') && raceItemKeys.length > 0 ? `
                 <button type="button" onclick="setGroupFeaturesExpanded('${raceKeysCsv}', ${!allRaceItemsExpanded})" class="px-2 py-0.5 rounded bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-[10px] font-bold text-amber-300">
                   ${allRaceItemsExpanded ? 'Collapse All' : 'Expand All'}
                 </button>
               ` : ''}
-              <span onclick="toggleContainerCollapse('sec_racial_traits')" class="text-[11px] text-slate-400 cursor-pointer">${isContainerCollapsed('sec_racial_traits') ? 'Expand' : 'Collapse'}</span>
+              ${uiSheetEditBtn(ch.id, 'race', 'Species / Race')}
+              <button type="button" onclick="toggleContainerCollapse('sec_racial_traits')" aria-label="Toggle Racial Traits" class="p-0.5">${uiChevronSvg(!isContainerCollapsed('sec_racial_traits'))}</button>
             </div>
           </div>
           ${isContainerCollapsed('sec_racial_traits') ? '' : `
@@ -17986,18 +18683,16 @@ function renderCharacterSheetView(ch) {
         </div>
 
         <div class="ddb-card p-4 space-y-3">
-          <div onclick="toggleContainerCollapse('sec_feats_options')" class="flex flex-wrap items-center justify-between gap-2 border-b border-[#2a303c] pb-2 collapsible-header">
-            <div class="flex items-center gap-2">
-              <span class="chevron-badge">${isContainerCollapsed('sec_feats_options') ? '&#x25B8;' : '&#x25BE;'}</span>
-              <span class="text-xs font-extrabold uppercase tracking-wider text-white">Feats &amp; Class Options (${passiveFeats.length + passiveOptions.length})</span>
-            </div>
-            <div class="flex items-center gap-2" onclick="event.stopPropagation()">
+          <div onclick="toggleContainerCollapse('sec_feats_options')" class="flex items-center justify-between gap-2 border-b border-[#2a303c] pb-2 collapsible-header">
+            <span class="text-xs font-extrabold uppercase tracking-wider text-white truncate">Feats &amp; Class Options (${passiveFeats.length + passiveOptions.length})</span>
+            <div class="flex items-center gap-1.5 shrink-0" onclick="event.stopPropagation()">
               ${!isContainerCollapsed('sec_feats_options') && featOptItemKeys.length > 0 ? `
                 <button type="button" onclick="setGroupFeaturesExpanded('${featOptKeysCsv}', ${!allFeatOptExpanded})" class="px-2 py-0.5 rounded bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-[10px] font-bold text-amber-300">
                   ${allFeatOptExpanded ? 'Collapse All' : 'Expand All'}
                 </button>
               ` : ''}
-              <span onclick="toggleContainerCollapse('sec_feats_options')" class="text-[11px] text-slate-400 cursor-pointer">${isContainerCollapsed('sec_feats_options') ? 'Expand' : 'Collapse'}</span>
+              ${uiSheetEditBtn(ch.id, 'feats_options', 'Feats & Class Options')}
+              <button type="button" onclick="toggleContainerCollapse('sec_feats_options')" aria-label="Toggle Feats and Options" class="p-0.5">${uiChevronSvg(!isContainerCollapsed('sec_feats_options'))}</button>
             </div>
           </div>
           ${isContainerCollapsed('sec_feats_options') ? '' : `
@@ -18072,7 +18767,7 @@ function renderCharacterSheetView(ch) {
                       <div class="ddb-card-alt rounded-lg border ${isEditing ? 'border-amber-500/60' : 'border-[#2d3446]'} overflow-hidden">
                         <div onclick="toggleJournalEntryExpand('${escJsAttr(entry.id)}')" class="flex items-center justify-between gap-2 px-3 py-2 bg-[#1a1f2b] hover:bg-[#202636] cursor-pointer select-none transition">
                           <div class="flex items-center gap-2 min-w-0">
-                            <span class="chevron-badge text-amber-400 shrink-0">${isExpanded ? '&#x25BE;' : '&#x25B8;'}</span>
+                            ${uiChevronSvg(isExpanded, 'shrink-0')}
                             <span class="px-2 py-0.5 rounded bg-amber-500/15 border border-amber-500/30 text-amber-300 text-[10px] font-extrabold tracking-wide shrink-0">${escHtml(formatJournalDateDisplay(entry.date))}</span>
                             <span class="text-xs font-bold text-white truncate">${escHtml(previewLine)}</span>
                           </div>
@@ -18117,15 +18812,15 @@ function renderCharacterSheetView(ch) {
         </div>
 
         <div class="ddb-card p-3 sm:p-4 space-y-3">
-          <div onclick="toggleContainerCollapse('sec_creatures')" class="flex flex-wrap items-center justify-between gap-2 border-b border-[#2a303c] pb-2.5 collapsible-header">
-            <div class="flex items-center gap-2 min-w-0">
-              <span class="chevron-badge">${isContainerCollapsed('sec_creatures') ? '&#x25B8;' : '&#x25BE;'}</span>
-              <div>
-                <div class="text-xs sm:text-sm font-extrabold uppercase tracking-wider text-white">Creatures</div>
-                <div class="text-[11px] text-slate-400">Attach any stat block from the Bestiary</div>
-              </div>
+          <div onclick="toggleContainerCollapse('sec_creatures')" class="flex items-center justify-between gap-2 border-b border-[#2a303c] pb-2.5 collapsible-header">
+            <div class="min-w-0">
+              <div class="text-xs sm:text-sm font-extrabold uppercase tracking-wider text-white">Creatures</div>
+              <div class="text-[11px] text-slate-400">Attach any stat block from the Bestiary</div>
             </div>
-            <button type="button" onclick="event.stopPropagation(); openListingsCategory('monsters')" class="px-3 py-1.5 rounded-lg ddb-btn-primary text-xs font-bold shrink-0">+ Browse Bestiary</button>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <button type="button" onclick="event.stopPropagation(); openListingsCategory('monsters')" class="px-3 py-1.5 rounded-lg ddb-btn-primary text-xs font-bold shrink-0">+ Browse Bestiary</button>
+              ${uiChevronSvg(!isContainerCollapsed('sec_creatures'))}
+            </div>
           </div>
           ${isContainerCollapsed('sec_creatures') ? '' : `
             <div class="space-y-2.5">
@@ -18148,7 +18843,7 @@ function renderCharacterSheetView(ch) {
                   <div class="ddb-card-alt rounded-lg border ${isExp ? 'border-[#c53131]' : 'border-[#2e3543]'} overflow-hidden transition-all">
                     <div onclick="toggleCharCreatureExpand(${idx})" class="p-3 flex items-center justify-between gap-2 cursor-pointer select-none hover:bg-white/[0.02]">
                       <div class="flex items-center gap-2 min-w-0">
-                        <span class="chevron-badge text-amber-400 shrink-0">${isExp ? '&#x25BE;' : '&#x25B8;'}</span>
+                        ${uiChevronSvg(isExp, 'shrink-0')}
                         <div class="min-w-0">
                           <div class="text-sm font-bold text-white truncate">${escHtml(m.name)} <span class="text-xs text-amber-400 font-bold">(CR ${escHtml(m.cr)})</span></div>
                           <div class="text-xs text-slate-400 truncate">${escHtml(m.size)} ${escHtml(m.type)} &bull; AC ${m.ac} &bull; HP ${escHtml(m.hp)} &bull; ${escHtml(m.speed)}</div>
@@ -18258,7 +18953,7 @@ function renderCharacterSheetView(ch) {
               <button type="button" onclick="openHpModal('${safeChId}')" class="ui-num font-extrabold text-emerald-400">HP ${curHpVal}/${maxHpVal}${ch.tempHp ? `+${ch.tempHp}` : ''}</button>
               <span class="ui-num font-bold text-white">AC <strong class="text-amber-400">${ac}</strong></span>
               <button type="button" onclick="rollDiceExpr('Initiative', 'Initiative', 20, 1, ${initBonus}, '${advEngine.initiative.state}', '${escJsAttr(advEngine.initiative.state === 'adv' ? advEngine.initiative.adv.join(', ') : advEngine.initiative.dis.join(', '))}')" class="ui-num font-bold text-amber-400">Init ${fmtMod(initBonus)}</button>
-              <span class="ui-num text-slate-300">${race.speed} ft</span>
+              <span class="ui-num text-slate-300">${(ch.customSpeeds && ch.customSpeeds.walk !== null && ch.customSpeeds.walk !== undefined) ? ch.customSpeeds.walk : race.speed} ft</span>
             </div>
             <button type="button" onclick="toggleCharInspiration('${safeChId}')" class="px-2 py-0.5 rounded border text-[10px] font-bold ${ch.inspiration ? 'bg-amber-500/20 border-amber-400 text-amber-300' : 'bg-[#14171f] border-[#323949] text-slate-400'}">INSP: ${ch.inspiration ? 'ON' : 'OFF'}</button>
           </div>
@@ -18285,7 +18980,7 @@ function renderCharacterSheetView(ch) {
             </button>
             <div class="ddb-card-alt p-1.5 sm:p-2 min-h-[3.6rem] flex flex-col items-center justify-between">
               <span class="text-[9px] text-slate-400 font-extrabold uppercase tracking-wider">SPD</span>
-              <span class="ui-num text-sm sm:text-base font-extrabold text-white leading-tight">${race.speed}ft</span>
+              <span class="ui-num text-sm sm:text-base font-extrabold text-white leading-tight">${(ch.customSpeeds && ch.customSpeeds.walk !== null && ch.customSpeeds.walk !== undefined) ? ch.customSpeeds.walk : race.speed}ft</span>
               <span class="text-[9px] text-slate-500 leading-none">Walk</span>
             </div>
             <button type="button" onclick="toggleCharInspiration('${safeChId}')" class="ddb-card-alt p-1.5 sm:p-2 min-h-[3.6rem] hover:border-amber-400 flex flex-col items-center justify-between ${ch.inspiration ? 'border-amber-400 bg-amber-950/20' : ''}">
@@ -19108,7 +19803,7 @@ function renderActiveMagicItemBenefitsSummaryCard(ch, magicBenefits) {
     <div class="ddb-card overflow-hidden border-l-2 border-l-purple-400">
       <div onclick="toggleContainerCollapse('${cKey}')" class="px-4 py-2.5 bg-[#151820] border-b border-[#2a303c] flex flex-wrap items-center justify-between gap-2 collapsible-header">
         <div class="flex items-center gap-2">
-          <span class="chevron-badge">${collapsed ? '&#x25B8;' : '&#x25BE;'}</span>
+          ${uiChevronSvg(!(collapsed))}
           <div>
             <span class="text-xs font-extrabold uppercase tracking-wider text-white">Active Magic Item Benefits (${magicBenefits.activeItems.filter(x => x.mech.hasMechanicalBenefit).length} Active${hasUnattuned ? ` • ${magicBenefits.unattunedEquippedItems.length} Unattuned` : ''})</span>
           </div>
@@ -19606,7 +20301,7 @@ function renderSheetSpellsResultsListHtml(ch) {
         <div class="ddb-card overflow-hidden">
           <div onclick="toggleContainerCollapse('${spGroupKey}')" class="px-4 py-2.5 bg-[#151820] border-b border-[#2a303c] flex flex-wrap items-center justify-between gap-2 collapsible-header">
             <div class="flex items-center gap-2 flex-wrap">
-              <span class="chevron-badge">${spGroupCollapsed ? '&#x25B8;' : '&#x25BE;'}</span>
+              ${uiChevronSvg(!(spGroupCollapsed))}
               <span class="text-xs font-extrabold uppercase tracking-wider text-white">${lvl === 0 ? 'Cantrips (At Will)' : `Level ${lvl} Spells`} (${spList.length})</span>
               ${upcastCount > 0 ? `<span class="px-1.5 py-0.2 rounded bg-sky-500/15 border border-sky-500/40 text-sky-300 text-[9px] font-bold uppercase">${baseCount > 0 ? `${baseCount} Base • ${upcastCount} Upcast` : `${upcastCount} Upcast`}</span>` : ''}
             </div>
@@ -19666,7 +20361,7 @@ function renderMagicItemSpellsSectionHtml(ch, filteredItemSpells, magicBenefits,
     <div class="ddb-card overflow-hidden border-l-2 border-l-purple-400">
       <div onclick="toggleContainerCollapse('${cKey}')" class="px-4 py-2.5 bg-[#151820] border-b border-[#2a303c] flex flex-wrap items-center justify-between gap-2 collapsible-header">
         <div class="flex items-center gap-2">
-          <span class="chevron-badge">${collapsed ? '&#x25B8;' : '&#x25BE;'}</span>
+          ${uiChevronSvg(!(collapsed))}
           <div>
             <span class="text-xs font-extrabold uppercase tracking-wider text-purple-300">Magic Item Spells &amp; Charges (${filteredItemSpells.length})</span>
             <div class="text-[10px] text-slate-400">Granted by your equipped (&amp; attuned) magic items &bull; Expends item charges instead of spell slots</div>
@@ -21317,6 +22012,7 @@ function renderApp() {
     main.innerHTML = renderCharactersTab();
   }
   renderSearchSidePanel();
+  if (typeof renderSheetEditModal === 'function') renderSheetEditModal();
   restoreActiveInputFocus(focusSnap);
 }
 
