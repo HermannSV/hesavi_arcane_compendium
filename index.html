@@ -1589,9 +1589,65 @@ function normalizeSourcebookName(s) {
 
 
 function initSourcebookSnapshot() {
-  if (!INITIAL_DB_SNAPSHOT) {
-    INITIAL_DB_SNAPSHOT = {"classes":[],"races":[],"backgrounds":[],"feats":[],"spells":[],"items":[],"options":[],"monsters":[]};
+  if (INITIAL_DB_SNAPSHOT && INITIAL_DB_SNAPSHOT._built) return;
+  const BASIC_SRC = 'Basic Rules';
+  const clone = (v) => JSON.parse(JSON.stringify(v));
+  const phbSupp = (typeof ORCBREW_SRD_SUPPLEMENTS !== 'undefined' && ORCBREW_SRD_SUPPLEMENTS["Player's Handbook"])
+    ? ORCBREW_SRD_SUPPLEMENTS["Player's Handbook"]
+    : {};
+  const mmSupp = (typeof ORCBREW_SRD_SUPPLEMENTS !== 'undefined' && ORCBREW_SRD_SUPPLEMENTS['Monster Manual'])
+    ? ORCBREW_SRD_SUPPLEMENTS['Monster Manual']
+    : {};
+
+  const coreClassKeys = ['barbarian', 'bard', 'cleric', 'druid', 'fighter', 'monk', 'paladin', 'ranger', 'rogue', 'sorcerer', 'warlock', 'wizard'];
+  const coreSubclasses = (phbSupp.subclasses || []).filter(sc => sc && sc.key !== 'divine-soul');
+  const classes = coreClassKeys
+    .filter(ck => typeof BASE_CLASS_TEMPLATES !== 'undefined' && BASE_CLASS_TEMPLATES[ck])
+    .map(ck => {
+      const c = clone(BASE_CLASS_TEMPLATES[ck]);
+      c.source = BASIC_SRC;
+      c.subclasses = coreSubclasses
+        .filter(sc => sc.classKey === ck)
+        .map(sc => Object.assign(clone(sc), { source: BASIC_SRC }));
+      return c;
+    });
+
+  const coreSubraces = phbSupp.subraces || [];
+  const races = (phbSupp.races || []).map(r => {
+    const out = clone(r);
+    out.source = BASIC_SRC;
+    out.subraces = coreSubraces
+      .filter(sr => sr && sr.raceKey === r.key)
+      .map(sr => Object.assign(clone(sr), { source: BASIC_SRC }));
+    return out;
+  });
+
+  const backgrounds = (phbSupp.backgrounds || []).map(b => Object.assign(clone(b), { source: BASIC_SRC }));
+  const feats = (phbSupp.feats || []).map(f => Object.assign(clone(f), { source: BASIC_SRC }));
+
+  const spells = (phbSupp.spells || []).map(sp => Object.assign(clone(sp), { source: BASIC_SRC }));
+  if (typeof SUPPLEMENTAL_DOMAIN_SPELLS !== 'undefined' && Array.isArray(SUPPLEMENTAL_DOMAIN_SPELLS)) {
+    SUPPLEMENTAL_DOMAIN_SPELLS.forEach(sp => {
+      if (!spells.some(x => x.key === sp.key || (x.name && sp.name && x.name.toLowerCase() === sp.name.toLowerCase()))) {
+        spells.push(Object.assign(clone(sp), { source: BASIC_SRC }));
+      }
+    });
   }
+
+  const items = (phbSupp.items || []).map(it => Object.assign(clone(it), { source: BASIC_SRC }));
+  const monsters = (mmSupp.monsters || []).map(m => Object.assign(clone(m), { source: BASIC_SRC }));
+
+  INITIAL_DB_SNAPSHOT = {
+    _built: true,
+    classes,
+    races,
+    backgrounds,
+    feats,
+    spells,
+    items,
+    options: [],
+    monsters
+  };
 }
 
 async function loadSourcebookState() {
@@ -1760,31 +1816,45 @@ function rebuildActiveDB() {
       const activeInSubclasses = (incoming.subclasses || []).filter(sc => sc && sc.key && isSourceActive(sc.source || cSrc));
       if (!cParentActive && activeInSubclasses.length === 0) return;
       incoming.subclasses = activeInSubclasses;
+      const tmpl = (typeof BASE_CLASS_TEMPLATES !== 'undefined' && BASE_CLASS_TEMPLATES[ck]) ? BASE_CLASS_TEMPLATES[ck] : null;
+      const pickArr = (a, b, fb) => (Array.isArray(a) && a.length > 0) ? a : ((Array.isArray(b) && b.length > 0) ? JSON.parse(JSON.stringify(b)) : fb);
       if (!classesByKey[ck]) {
         const base = {
           key: ck,
-          name: incoming.name || ck,
+          name: incoming.name || (tmpl ? tmpl.name : ck),
           source: incoming.source,
-          hitDie: incoming.hitDie || 8,
-          primaryAbility: incoming.primaryAbility || 'STR',
-          saves: incoming.saves || ['STR', 'CON'],
-          armorProfs: incoming.armorProfs || [],
-          weaponProfs: incoming.weaponProfs || [],
-          toolProfs: incoming.toolProfs || [],
-          skillChoices: incoming.skillChoices || { choose: 2, options: ['Athletics', 'Perception'] },
-          subclassLevel: incoming.subclassLevel || 3,
-          subclassTitle: incoming.subclassTitle || 'Archetype',
-          spellcasting: incoming.spellcasting || null,
-          startingEquipment: incoming.startingEquipment || [],
-          startingGold: incoming.startingGold || 50,
-          attacksPerAction: incoming.attacksPerAction || { '1': 1 },
-          features: incoming.features || [],
+          hitDie: incoming.hitDie || (tmpl ? tmpl.hitDie : 8),
+          primaryAbility: incoming.primaryAbility || (tmpl ? tmpl.primaryAbility : 'STR'),
+          saves: pickArr(incoming.saves, tmpl && tmpl.saves, ['STR', 'CON']),
+          armorProfs: pickArr(incoming.armorProfs, tmpl && tmpl.armorProfs, []),
+          weaponProfs: pickArr(incoming.weaponProfs, tmpl && tmpl.weaponProfs, []),
+          toolProfs: pickArr(incoming.toolProfs, tmpl && tmpl.toolProfs, []),
+          skillChoices: (incoming.skillChoices && Array.isArray(incoming.skillChoices.options) && incoming.skillChoices.options.length > 0)
+            ? incoming.skillChoices
+            : (tmpl && tmpl.skillChoices ? JSON.parse(JSON.stringify(tmpl.skillChoices)) : { choose: 2, options: ['Athletics', 'Perception'] }),
+          subclassLevel: incoming.subclassLevel || (tmpl ? tmpl.subclassLevel : 3),
+          subclassTitle: incoming.subclassTitle || (tmpl ? tmpl.subclassTitle : 'Archetype'),
+          spellcasting: incoming.spellcasting || (tmpl && tmpl.spellcasting ? JSON.parse(JSON.stringify(tmpl.spellcasting)) : null),
+          startingEquipment: pickArr(incoming.startingEquipment, tmpl && tmpl.startingEquipment, []),
+          startingGold: incoming.startingGold || (tmpl ? tmpl.startingGold : 50),
+          attacksPerAction: incoming.attacksPerAction || (tmpl && tmpl.attacksPerAction ? JSON.parse(JSON.stringify(tmpl.attacksPerAction)) : { '1': 1 }),
+          features: pickArr(incoming.features, tmpl && tmpl.features, []),
           subclasses: []
         };
-        if (incoming.features && incoming.features.length > 0) base.features = incoming.features;
         base.source = incoming.source;
         base.subclasses = [];
         classesByKey[ck] = base;
+      } else {
+        const curCls = classesByKey[ck];
+        curCls.armorProfs = pickArr(curCls.armorProfs, incoming.armorProfs, tmpl && tmpl.armorProfs ? JSON.parse(JSON.stringify(tmpl.armorProfs)) : []);
+        curCls.weaponProfs = pickArr(curCls.weaponProfs, incoming.weaponProfs, tmpl && tmpl.weaponProfs ? JSON.parse(JSON.stringify(tmpl.weaponProfs)) : []);
+        curCls.toolProfs = pickArr(curCls.toolProfs, incoming.toolProfs, tmpl && tmpl.toolProfs ? JSON.parse(JSON.stringify(tmpl.toolProfs)) : []);
+        curCls.saves = pickArr(curCls.saves, incoming.saves, tmpl && tmpl.saves ? JSON.parse(JSON.stringify(tmpl.saves)) : ['STR', 'CON']);
+        (incoming.features || []).forEach(f => {
+          if (!f || !f.name) return;
+          const dup = (curCls.features || []).some(ef => Number(ef.level || 1) === Number(f.level || 1) && String(ef.name || '').toLowerCase() === String(f.name).toLowerCase());
+          if (!dup) curCls.features.push(JSON.parse(JSON.stringify(f)));
+        });
       }
       (incoming.subclasses || []).forEach(sc => {
         if (!sc || !sc.key) return;
@@ -1802,7 +1872,10 @@ function rebuildActiveDB() {
       if (!isSourceActive(scSrc)) return;
       const ck = sc.classKey || 'wizard';
       if (!classesByKey[ck]) {
-        const base = Object.assign({}, FALLBACK_EMPTY_CLASS, { key: ck, name: ck.charAt(0).toUpperCase() + ck.slice(1), subclasses: [] });
+        const tmpl = (typeof BASE_CLASS_TEMPLATES !== 'undefined' && BASE_CLASS_TEMPLATES[ck]) ? BASE_CLASS_TEMPLATES[ck] : null;
+        const base = tmpl
+          ? JSON.parse(JSON.stringify(tmpl))
+          : Object.assign({}, FALLBACK_EMPTY_CLASS, { key: ck, name: ck.charAt(0).toUpperCase() + ck.slice(1) });
         base.source = scSrc;
         base.subclasses = [];
         classesByKey[ck] = base;
@@ -10032,7 +10105,7 @@ function getAllSourcebooks() {
 
   return Object.entries(counts)
     .sort((a, b) => b[1] - a[1])
-    .map(([bookName, count]) => [bookName, count, metaMap[bookName] || { formatLabel: 'Compendium Data', isUploaded: false }]);
+    .map(([bookName, count]) => [bookName, count, metaMap[bookName] || { formatLabel: bookName === 'Basic Rules' ? 'Built-in Rules' : 'Compendium Data', isUploaded: false }]);
 }
 
 function getCategorySourceSummary(items, subKey) {
@@ -10064,6 +10137,18 @@ function confirmRemoveSourcebook(bookName) {
   state.confirmDeleteBookName = state.confirmDeleteBookName === cleanName ? null : cleanName;
   state.confirmBulkDeleteBooks = false;
   renderApp();
+}
+
+async function restoreBasicRulesNow() {
+  state.removedSourcebooks = (state.removedSourcebooks || []).filter(
+    b => normalizeSourcebookName(b).toLowerCase() !== 'basic rules'
+  );
+  await saveSourcebookState();
+  rebuildActiveDB();
+  renderApp();
+  if (typeof showStatusToast === 'function') {
+    showStatusToast('Basic Rules restored.');
+  }
 }
 
 async function purgeSingleSourcebookFromState(bookName) {
@@ -10326,6 +10411,11 @@ function renderLibraryTab() {
             <span class="ui-chip-muted ui-num">${books.length}</span>
           </div>
           <div class="flex items-center gap-2 shrink-0" onclick="event.stopPropagation()">
+            ${(state.removedSourcebooks || []).some(b => normalizeSourcebookName(b).toLowerCase() === 'basic rules') ? `
+              <button type="button" onclick="restoreBasicRulesNow()" class="px-2.5 py-1 rounded-lg border border-amber-500/50 bg-amber-500/15 hover:bg-amber-500/20 text-[11px] font-bold text-amber-300 transition-colors">
+                Restore Basic Rules
+              </button>
+            ` : ''}
             ${books.length > 0 ? `
               <button type="button" onclick="state.libraryManageBooks=!state.libraryManageBooks; state.confirmDeleteBookName=null; state.confirmBulkDeleteBooks=false; if(isContainerCollapsed('lib_sourcebooks')) state.collapsedContainers.lib_sourcebooks=false; renderApp();" class="px-2.5 py-1 rounded-lg border text-[11px] font-bold transition-colors ${state.libraryManageBooks ? 'bg-[#c53131] border-[#c53131] text-white' : 'bg-[#232833] border-[#384152] text-slate-200 hover:text-white'}">
                 ${state.libraryManageBooks ? 'Done' : 'Manage'}
@@ -22052,6 +22142,25 @@ function countNormalizedPackEntries(data) {
   return total;
 }
 
+function extractEdnProfList(raw, kind) {
+  const entries = Array.isArray(raw)
+    ? raw
+    : (raw && typeof raw === 'object' ? Object.entries(raw).filter(([, v]) => Boolean(v)).map(([k]) => k) : []);
+  const armorLabels = { light: 'Light Armor', medium: 'Medium Armor', heavy: 'Heavy Armor', shields: 'Shields', shield: 'Shields' };
+  const weaponLabels = { simple: 'Simple Weapons', martial: 'Martial Weapons', firearms: 'Firearms (Optional)' };
+  const out = [];
+  entries.forEach(item => {
+    const k = cleanEdnKey(item);
+    if (!k) return;
+    let label = null;
+    if (kind === 'armor' && armorLabels[k]) label = armorLabels[k];
+    else if (kind === 'weapon' && weaponLabels[k]) label = weaponLabels[k];
+    else label = String(item).startsWith(':') ? titleFromEdnKey(k) : String(item).trim();
+    if (label && !out.includes(label)) out.push(label);
+  });
+  return out;
+}
+
 function convertEdnBookCategoriesToPacks(bookTitle, catsObj, fileName) {
   const packsByBook = {};
   const ensureBookPack = (bName) => {
@@ -22090,7 +22199,7 @@ function convertEdnBookCategoriesToPacks(bookTitle, catsObj, fileName) {
         }
       });
       traits.sort((a, b) => a.level - b.level);
-      const baseTmpl = null;
+      const baseTmpl = (typeof BASE_CLASS_TEMPLATES !== 'undefined' && BASE_CLASS_TEMPLATES[ck]) ? BASE_CLASS_TEMPLATES[ck] : null;
       const hitDie = parseInt(cv[':hit-die'] || (baseTmpl ? baseTmpl.hitDie : 8), 10) || 8;
       let spellcasting = baseTmpl ? baseTmpl.spellcasting : null;
       if (!spellcasting && cv[':spellcasting'] && typeof cv[':spellcasting'] === 'object') {
@@ -22104,16 +22213,23 @@ function convertEdnBookCategoriesToPacks(bookTitle, catsObj, fileName) {
           prepared: true
         };
       }
+      const parsedArmor = extractEdnProfList(cv[':armor-proficiencies'] || cv[':armor-profs'], 'armor');
+      const parsedWeapons = extractEdnProfList(cv[':weapon-proficiencies'] || cv[':weapon-profs'], 'weapon');
+      const parsedTools = extractEdnProfList(cv[':tool-proficiencies'] || cv[':tool-profs'], 'tool');
+      const rawSaves = cv[':saving-throws'] || cv[':saves'];
+      const parsedSaves = Array.isArray(rawSaves)
+        ? rawSaves.map(s => EDN_ABILITY_MAP[s] || EDN_ABILITY_MAP[cleanEdnKey(s)]).filter(Boolean)
+        : [];
       target.classes.push({
         key: ck,
         name: String(cv[':name'] || (baseTmpl ? baseTmpl.name : titleFromEdnKey(ck))).trim(),
         source: src,
         hitDie,
-        primaryAbility: baseTmpl ? baseTmpl.primaryAbility : 'INT',
-        saves: baseTmpl ? baseTmpl.saves : ['CON', 'INT'],
-        armorProfs: baseTmpl ? baseTmpl.armorProfs : ['Light Armor', 'Medium Armor', 'Shields'],
-        weaponProfs: baseTmpl ? baseTmpl.weaponProfs : ['Simple Weapons'],
-        toolProfs: baseTmpl ? baseTmpl.toolProfs : [],
+        primaryAbility: baseTmpl ? baseTmpl.primaryAbility : (parsedSaves[0] || 'STR'),
+        saves: parsedSaves.length > 0 ? parsedSaves : (baseTmpl ? baseTmpl.saves : ['CON', 'INT']),
+        armorProfs: parsedArmor.length > 0 ? parsedArmor : (baseTmpl ? baseTmpl.armorProfs : []),
+        weaponProfs: parsedWeapons.length > 0 ? parsedWeapons : (baseTmpl ? baseTmpl.weaponProfs : ['Simple Weapons']),
+        toolProfs: parsedTools.length > 0 ? parsedTools : (baseTmpl ? baseTmpl.toolProfs : []),
         skillChoices: baseTmpl ? baseTmpl.skillChoices : { choose: 2, options: ['Arcana', 'History', 'Investigation', 'Perception'] },
         subclassLevel: parseInt(cv[':subclass-level'] || (baseTmpl ? baseTmpl.subclassLevel : 3), 10) || 3,
         subclassTitle: String(cv[':subclass-title'] || (baseTmpl ? baseTmpl.subclassTitle : 'Specialist')),
@@ -22459,28 +22575,77 @@ function convertEdnBookCategoriesToPacks(bookTitle, catsObj, fileName) {
     });
   }
 
-  // 10. Magic Items / Equipment if present in EDN
-  const ednItems = catsObj[':orcpub.dnd.e5/magic-items'] || catsObj[':orcpub.dnd.e5/items'] || catsObj[':orcpub.dnd.e5/weapons'] || catsObj[':orcpub.dnd.e5/armor'];
-  if (ednItems && typeof ednItems === 'object' && !Array.isArray(ednItems)) {
-    Object.entries(ednItems).forEach(([ikRaw, iv]) => {
+  // 10. Weapons, Armor, Gear & Magic Items (parse all categories independently)
+  const addEdnEquipmentBucket = (bucket, kind) => {
+    if (!bucket || typeof bucket !== 'object' || Array.isArray(bucket)) return;
+    Object.entries(bucket).forEach(([ikRaw, iv]) => {
       if (!iv || typeof iv !== 'object') return;
       const iName = String(iv[':name'] || titleFromEdnKey(ikRaw)).trim();
       const src = normalizeSourcebookName(iv[':option-pack'] || bookTitle);
       const target = ensureBookPack(src);
-      target.items.push({
-        key: cleanEdnKey(iv[':key'] || ikRaw),
-        name: iName,
-        category: String(iv[':category'] || 'Magic Item'),
-        subType: String(iv[':type'] || iv[':sub-type'] || 'Wondrous Item'),
-        rarity: String(iv[':rarity'] || 'Uncommon'),
-        attunement: Boolean(iv[':attunement'] || iv[':requires-attunement?']),
-        cost: String(iv[':cost'] || 'Uncommon'),
-        weight: parseFloat(iv[':weight'] || 1.0) || 1.0,
-        source: src,
-        description: String(iv[':description'] || '')
-      });
+      const key = cleanEdnKey(iv[':key'] || ikRaw);
+      const weight = parseFloat(iv[':weight'] || 1.0) || 1.0;
+      const desc = String(iv[':description'] || '');
+
+      if (kind === 'weapon') {
+        const wType = cleanEdnKey(iv[':type'] || '');
+        const isMartial = wType === 'martial' || Boolean(iv[':martial?']);
+        const isRanged = Boolean(iv[':ranged?']) && !Boolean(iv[':melee?']);
+        const subType = `${isMartial ? 'Martial' : 'Simple'} ${isRanged ? 'Ranged' : 'Melee'}`;
+        const dieCnt = parseInt(iv[':damage-die-count'] || 1, 10) || 1;
+        const dieSz = parseInt(iv[':damage-die'] || 0, 10);
+        const damage = iv[':damage'] ? String(iv[':damage']) : (dieSz > 0 ? `${dieCnt}d${dieSz}` : '1d6');
+        const damageType = iv[':damage-type'] ? titleFromEdnKey(cleanEdnKey(iv[':damage-type'])) : 'Slashing';
+        const propFlags = [
+          [':finesse?', 'Finesse'], [':light?', 'Light'], [':heavy?', 'Heavy'],
+          [':two-handed?', 'Two-Handed'], [':versatile?', 'Versatile'], [':reach?', 'Reach'],
+          [':thrown?', 'Thrown'], [':ammunition?', 'Ammunition'], [':loading?', 'Loading']
+        ];
+        const props = Array.isArray(iv[':properties'])
+          ? iv[':properties'].map(p => titleFromEdnKey(cleanEdnKey(p)))
+          : propFlags.filter(([flag]) => Boolean(iv[flag])).map(([, label]) => label);
+        const rngObj = iv[':range'];
+        const range = (rngObj && typeof rngObj === 'object' && rngObj[':min'])
+          ? `${rngObj[':min']}/${rngObj[':max'] || rngObj[':min']} ft.`
+          : String(iv[':range'] || (isRanged ? '80/320 ft.' : '5 ft.'));
+        target.items.push({
+          key, name: iName, category: 'Weapon', subType, rarity: String(iv[':rarity'] || 'Mundane'),
+          attunement: false, cost: String(iv[':cost'] || '1 gp'), weight, damage, damageType,
+          properties: props, range, source: src,
+          description: desc || `${subType} Weapon. Damage: ${damage} ${damageType}.${props.length ? ' Properties: ' + props.join(', ') + '.' : ''}`
+        });
+      } else if (kind === 'armor') {
+        const aType = cleanEdnKey(iv[':type'] || '');
+        const subTypeMap = { light: 'Light Armor', medium: 'Medium Armor', heavy: 'Heavy Armor', shield: 'Shield' };
+        const subType = subTypeMap[aType] || String(iv[':sub-type'] || 'Armor');
+        const baseAc = parseInt(iv[':base-ac'] || iv[':ac'] || 11, 10) || 11;
+        const dexCap = iv[':max-dex-mod'] !== undefined ? Number(iv[':max-dex-mod']) : (aType === 'medium' ? 2 : (aType === 'heavy' ? 0 : null));
+        const strReq = parseInt(iv[':min-str'] || iv[':str-req'] || 0, 10) || 0;
+        const stealthDisadv = Boolean(iv[':stealth-disadvantage?'] || iv[':stealth-disadvantage']);
+        target.items.push({
+          key, name: iName, category: 'Armor', subType, rarity: String(iv[':rarity'] || 'Mundane'),
+          attunement: false, cost: String(iv[':cost'] || '10 gp'), weight, baseAc, dexCap, strReq,
+          stealthDisadv, source: src,
+          description: desc || `${subType}. Base AC: ${baseAc}${stealthDisadv ? '. Stealth Disadvantage.' : ''}`
+        });
+      } else {
+        const isMagic = kind === 'magic';
+        target.items.push({
+          key, name: iName,
+          category: String(iv[':category'] || (isMagic ? 'Magic Item' : 'Gear & Tools')),
+          subType: String(iv[':type'] || iv[':sub-type'] || (isMagic ? 'Wondrous Item' : 'Adventuring Gear')),
+          rarity: String(iv[':rarity'] || (isMagic ? 'Uncommon' : 'Mundane')),
+          attunement: Boolean(iv[':attunement'] || iv[':requires-attunement?']),
+          cost: String(iv[':cost'] || (isMagic ? 'Uncommon' : '1 gp')),
+          weight, source: src, description: desc
+        });
+      }
     });
-  }
+  };
+  addEdnEquipmentBucket(catsObj[':orcpub.dnd.e5/weapons'] || catsObj['weapons'], 'weapon');
+  addEdnEquipmentBucket(catsObj[':orcpub.dnd.e5/armor'] || catsObj['armor'], 'armor');
+  addEdnEquipmentBucket(catsObj[':orcpub.dnd.e5/items'] || catsObj['items'], 'gear');
+  addEdnEquipmentBucket(catsObj[':orcpub.dnd.e5/magic-items'] || catsObj['magic-items'], 'magic');
 
   // Enrich standard core books with their SRD base entries that .orcbrew packs omit by default
   Object.values(packsByBook).forEach(pack => {

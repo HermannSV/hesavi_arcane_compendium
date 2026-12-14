@@ -242,7 +242,7 @@ test('11. Pull-to-refresh, status bar viewport, and unified FAB dock audit', () 
   assert.ok(!badgeFn.includes('.className ='), 'updateGameLogBadge must not clobber .ui-fab-btn className');
 
   const swSrc = fs.readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
-  assert.ok(swSrc.includes('hesavi-arcane-compendium-v18'), 'sw.js cache version should be bumped to v18');
+  assert.ok(swSrc.includes('hesavi-arcane-compendium-v19'), 'sw.js cache version should be bumped to v19');
 });
 
 test('12. Live DOMContentLoaded boot smoke test renders Characters immediately without clicking', async () => {
@@ -350,4 +350,120 @@ test('13. PWA installability: public manifest/icons bypass gatekeeper while app 
   );
   const manifest = JSON.parse(fs.readFileSync(new URL('../manifest.json', import.meta.url), 'utf8'));
   assert.equal(manifest.id, './', 'manifest.json should include explicit id');
+});
+
+test('14. Built-in Basic Rules source and .orcbrew class/weapon/armor parsing', async () => {
+  const vm = await import('node:vm');
+  const scripts = [...indexHtml.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
+  const listeners = {};
+  const elements = {};
+  const makeEl = (id) => {
+    if (!elements[id]) {
+      elements[id] = {
+        id, innerHTML: '', textContent: '', style: { setProperty() {} }, className: '',
+        classList: { toggle() {}, add() {}, remove() {}, contains() { return false; } },
+        setAttribute() {}, removeAttribute() {}, getAttribute() { return null; },
+        querySelector() { return null; }, querySelectorAll() { return []; },
+        addEventListener() {}, focus() {}, closest() { return null; }
+      };
+    }
+    return elements[id];
+  };
+  [
+    'app-main', 'global-inline-drawers', 'search-side-panel-root',
+    'game-log-count-badge', 'btn-game-log', 'btn-quick-dice',
+    'nav-characters', 'nav-search', 'nav-vault', 'header-title', 'header-subtitle'
+  ].forEach(makeEl);
+
+  const storage = new Map();
+  const sandbox = {
+    console, setTimeout, clearTimeout, setInterval, clearInterval,
+    Promise, Map, Set, URL, Blob, TextEncoder, TextDecoder, crypto: globalThis.crypto,
+    localStorage: {
+      getItem: (k) => (storage.has(k) ? storage.get(k) : null),
+      setItem: (k, v) => storage.set(k, String(v)),
+      removeItem: (k) => storage.delete(k)
+    },
+    navigator: { storage: { estimate: async () => ({ usage: 1000, quota: 1000000 }) } },
+    document: {
+      documentElement: makeEl('html'), body: makeEl('body'), activeElement: null,
+      getElementById: (id) => elements[id] || null, querySelector: () => null, querySelectorAll: () => [],
+      addEventListener: (ev, fn) => { (listeners['doc:' + ev] ||= []).push(fn); }
+    },
+    window: null
+  };
+  sandbox.window = sandbox;
+  sandbox.window.location = { protocol: 'https:', hostname: 'example.workers.dev' };
+  sandbox.window.addEventListener = (ev, fn) => { (listeners['win:' + ev] ||= []).push(fn); };
+  sandbox.window.matchMedia = () => ({ matches: false });
+
+  vm.createContext(sandbox);
+  for (const s of scripts) vm.runInContext(s, sandbox);
+  await Promise.all((listeners['win:DOMContentLoaded'] || []).map((fn) => fn()));
+
+  const db = vm.runInContext('DB', sandbox);
+  assert.equal(db.classes.length, 12, 'Basic Rules should preload all 12 core classes');
+  const paladin = db.classes.find((c) => c.key === 'paladin');
+  const wizard = db.classes.find((c) => c.key === 'wizard');
+  assert.ok(paladin && paladin.armorProfs.includes('Heavy Armor') && paladin.armorProfs.includes('Shields'));
+  assert.ok(paladin.weaponProfs.includes('Martial Weapons'));
+  assert.deepEqual(Array.from(wizard.armorProfs), []);
+
+  assert.equal(db.races.length, 9, 'Basic Rules should preload 9 core races');
+  assert.ok(db.spells.length >= 171, 'Basic Rules should preload 171+ SRD spells');
+  assert.equal(db.monsters.length, 18, 'Basic Rules should preload 18 SRD monsters');
+  assert.ok(db.backgrounds.some((b) => b.name === 'Acolyte'));
+  assert.ok(db.feats.some((f) => f.name === 'Grappler'));
+
+  const chainMail = db.items.find((i) => i.name === 'Chain Mail');
+  const shield = db.items.find((i) => i.name === 'Shield');
+  const longsword = db.items.find((i) => i.name === 'Longsword');
+  assert.ok(chainMail && chainMail.category === 'Armor' && chainMail.baseAc === 16 && chainMail.source === 'Basic Rules');
+  assert.ok(shield && shield.category === 'Armor' && shield.source === 'Basic Rules');
+  assert.ok(longsword && longsword.category === 'Weapon' && longsword.source === 'Basic Rules');
+
+  const sources = sandbox.getAllSourcebooks();
+  assert.ok(sources.some(([name, , meta]) => name === 'Basic Rules' && meta.formatLabel === 'Built-in Rules'));
+
+  // Removing and restoring Basic Rules
+  vm.runInContext("state.removedSourcebooks = ['Basic Rules']; rebuildActiveDB();", sandbox);
+  assert.equal(vm.runInContext('DB.classes.length', sandbox), 0);
+  await sandbox.restoreBasicRulesNow();
+  assert.equal(vm.runInContext('DB.classes.length', sandbox), 12);
+
+  // .orcbrew parser preserves class proficiencies and parses weapons + armor + magic-items together
+  const packs = sandbox.convertEdnBookCategoriesToPacks('Homebrew Pack', {
+    ':orcpub.dnd.e5/classes': {
+      ':blood-hunter': {
+        ':key': ':blood-hunter',
+        ':name': 'Blood Hunter',
+        ':hit-die': 10,
+        ':armor-proficiencies': [':light', ':medium', ':shields'],
+        ':weapon-proficiencies': [':simple', ':martial'],
+        ':saving-throws': [':dex', ':int']
+      }
+    },
+    ':orcpub.dnd.e5/weapons': {
+      ':scimitar-test': { ':name': 'Scimitar Test', ':type': ':martial', ':melee?': true, ':damage-die-count': 1, ':damage-die': 6, ':damage-type': ':slashing', ':finesse?': true, ':light?': true }
+    },
+    ':orcpub.dnd.e5/armor': {
+      ':plate-test': { ':name': 'Plate Test', ':type': ':heavy', ':base-ac': 18, ':min-str': 15, ':stealth-disadvantage?': true }
+    },
+    ':orcpub.dnd.e5/magic-items': {
+      ':ring-test': { ':name': 'Ring of Testing', ':rarity': 'Rare' }
+    }
+  }, 'test.orcbrew');
+  assert.equal(packs.length, 1);
+  const pData = packs[0].data;
+  assert.equal(pData.classes.length, 1);
+  assert.deepEqual(Array.from(pData.classes[0].armorProfs), ['Light Armor', 'Medium Armor', 'Shields']);
+  assert.deepEqual(Array.from(pData.classes[0].weaponProfs), ['Simple Weapons', 'Martial Weapons']);
+  assert.deepEqual(Array.from(pData.classes[0].saves), ['DEX', 'INT']);
+  assert.equal(pData.items.length, 3, 'Should parse weapons, armor, and magic-items without short-circuiting');
+  const w = pData.items.find((i) => i.name === 'Scimitar Test');
+  const a = pData.items.find((i) => i.name === 'Plate Test');
+  const m = pData.items.find((i) => i.name === 'Ring of Testing');
+  assert.ok(w && w.category === 'Weapon' && w.damage === '1d6' && w.properties.includes('Finesse'));
+  assert.ok(a && a.category === 'Armor' && a.baseAc === 18 && a.stealthDisadv === true && a.strReq === 15);
+  assert.ok(m && m.category === 'Magic Item');
 });
