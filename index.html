@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#121215" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black" />
   <meta name="apple-mobile-web-app-title" content="Arcane Compendium" />
   <link rel="manifest" href="./manifest.json" />
   <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png" />
@@ -572,6 +572,9 @@
     /* ========================================================================
        Modal Search Side Panel Layer (In-Sheet Overlay)
        ======================================================================== */
+    #status-toast {
+      top: calc(4.25rem + env(safe-area-inset-top, 0px));
+    }
     body.search-panel-open {
       overflow: hidden;
     }
@@ -8445,7 +8448,6 @@ function renderInlineSheetTopDrawer(ch, cls, sc, advEngine) {
   }
 
   if (drawer === 'sheetMenu') {
-    const isFsActive = Boolean(document.fullscreenElement || document.webkitFullscreenElement);
     const safeChId = escJsAttr(ch.id);
     return `
       <div class="inline-drawer-panel p-3.5 space-y-3 text-xs">
@@ -8453,7 +8455,7 @@ function renderInlineSheetTopDrawer(ch, cls, sc, advEngine) {
           <span class="font-extrabold uppercase tracking-wider text-amber-400">Sheet Controls &amp; Options</span>
           <button type="button" onclick="state.openSheetDrawer=null; renderApp();" class="px-2.5 py-1 rounded-lg bg-[#232833] text-slate-300 hover:text-white font-bold">Close</button>
         </div>
-        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
           <button type="button" onclick="state.openSheetDrawer=null; openCharacterBuilder('${safeChId}')" class="h-9 px-3 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] font-bold text-white text-left flex items-center justify-between">
             <span>Edit / Level Up</span>
             <span class="text-slate-400">&rsaquo;</span>
@@ -8465,9 +8467,6 @@ function renderInlineSheetTopDrawer(ch, cls, sc, advEngine) {
           <button type="button" onclick="openAdvDisInspectorModal('${safeChId}')" class="h-9 px-3 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] font-bold text-amber-300 text-left flex items-center justify-between">
             <span>Adv / Dis Rules</span>
             <span class="text-slate-400">&rsaquo;</span>
-          </button>
-          <button type="button" onclick="toggleAppFullscreen()" class="h-9 px-3 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] font-bold text-slate-200 text-left flex items-center justify-between">
-            <span>${isFsActive ? 'Exit Fullscreen' : 'Fullscreen'}</span>
           </button>
         </div>
         <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#2a303c]">
@@ -21057,32 +21056,7 @@ function restoreActiveInputFocus(snap) {
   }
 }
 
-function toggleAppFullscreen() {
-  const doc = window.document;
-  const docEl = doc.documentElement;
-  const isFs = doc.fullscreenElement || doc.webkitFullscreenElement;
-  if (!isFs) {
-    if (docEl.requestFullscreen) {
-      docEl.requestFullscreen({ navigationUI: 'hide' }).then(() => renderApp()).catch(() => {});
-    } else if (docEl.webkitRequestFullscreen) {
-      docEl.webkitRequestFullscreen();
-      setTimeout(() => renderApp(), 150);
-    } else {
-      showStatusToast('Tip: Use "Add to Home Screen" in Safari/Chrome for full edge-to-edge screen mode.');
-    }
-  } else {
-    if (doc.exitFullscreen) {
-      doc.exitFullscreen().then(() => renderApp()).catch(() => {});
-    } else if (doc.webkitExitFullscreen) {
-      doc.webkitExitFullscreen();
-      setTimeout(() => renderApp(), 150);
-    }
-  }
-}
 
-document.addEventListener('fullscreenchange', () => {
-  if (state && state.activeTab === 'characters' && state.activeCharacterId) renderApp();
-});
 
 function renderApp() {
   const focusSnap = captureActiveInputFocus();

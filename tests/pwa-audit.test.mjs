@@ -218,3 +218,15 @@ test('9. 3-tab Vault restructure and in-sheet Search side panel', () => {
   assert.ok(indexHtml.includes('function openSearchSidePanel('), 'openSearchSidePanel should exist');
   assert.ok(indexHtml.includes('function closeSearchSidePanel('), 'closeSearchSidePanel should exist');
 });
+
+test('10. PWA notification bar fix: standalone manifest, black status bar, network-first manifest, no fullscreen button', () => {
+  const manifest = JSON.parse(fs.readFileSync(new URL('../manifest.json', import.meta.url), 'utf8'));
+  assert.equal(manifest.display, 'standalone', 'manifest.json display should be standalone');
+  assert.ok(!(manifest.display_override || []).includes('fullscreen'), 'manifest.json display_override should not include fullscreen');
+
+  assert.ok(indexHtml.includes('name="apple-mobile-web-app-status-bar-style" content="black"'), 'iOS status bar style should be black (not black-translucent)');
+  assert.ok(!indexHtml.includes('toggleAppFullscreen()'), 'Fullscreen toggle button should be removed from UI');
+
+  const swSrc = fs.readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
+  assert.ok(swSrc.includes("url.pathname.endsWith('/manifest.json')"), 'sw.js should fetch manifest.json network-first');
+});

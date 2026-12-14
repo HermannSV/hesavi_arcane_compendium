@@ -2,7 +2,7 @@
  * Hesavi's Arcane Compendium - Offline-First PWA Service Worker
  * Compatible with Cloudflare Workers & GitHub Pages hosting (relative './' scope).
  */
-const CACHE_NAME = 'hesavi-arcane-compendium-v14';
+const CACHE_NAME = 'hesavi-arcane-compendium-v15';
 
 // Core files to pre-cache on install. We cache each individually via Promise.allSettled
 // so whether your HTML file is named 'index.html' or
@@ -86,8 +86,8 @@ self.addEventListener('fetch', (event) => {
 
   if (!isSameOrigin && !isGoogleFonts) return;
 
-  // Navigation requests (HTML page load): Network-first with 2.5s lie-fi timeout + offline fallback
-  if (req.mode === 'navigate') {
+  // Navigation requests & manifest.json: Network-first with 2.5s lie-fi timeout + offline fallback
+  if (req.mode === 'navigate' || url.pathname.endsWith('/manifest.json')) {
     event.respondWith((async () => {
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 2500);
