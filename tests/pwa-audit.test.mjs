@@ -4,18 +4,37 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import worker, { parseCookies, deriveSessionToken, timingSafeEqualStr } from '../_worker.js';
 
-const indexHtml = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+const entryHtml = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+const appCss = fs.readFileSync(new URL('../src/styles/app.css', import.meta.url), 'utf8');
+const ednSrc = fs.readFileSync(new URL('../src/engine/edn-parser.js', import.meta.url), 'utf8');
+const cryptoSrc = fs.readFileSync(new URL('../src/engine/vault-crypto.js', import.meta.url), 'utf8');
+const appSrc = fs.readFileSync(new URL('../src/legacy/compendium-app.js', import.meta.url), 'utf8');
+const baseClassesJson = fs.readFileSync(new URL('../public/data/base-classes.json', import.meta.url), 'utf8');
+const baseRacesJson = fs.readFileSync(new URL('../public/data/base-races.json', import.meta.url), 'utf8');
+const srdSupplementsJson = fs.readFileSync(new URL('../public/data/srd-supplements.json', import.meta.url), 'utf8');
+
+function stripEsmSyntax(src) {
+  return src
+    .replace(/^\s*import\s+[\s\S]*?from\s+['"][^'"]+['"];\s*$/gm, '')
+    .replace(/^\s*export\s*\{[\s\S]*?\};\s*$/gm, '')
+    .replace(/^\s*export\s+(?=(?:async\s+)?function\b|const\b|let\b|var\b)/gm, '');
+}
+
+const combinedRuntimeScript = [
+  `globalThis.BASE_CLASS_TEMPLATES = ${baseClassesJson};`,
+  `globalThis.BASE_RACE_TEMPLATES = ${baseRacesJson};`,
+  `globalThis.ORCBREW_SRD_SUPPLEMENTS = ${srdSupplementsJson};`,
+  `async function loadBaseSrdData() { return { baseClasses: globalThis.BASE_CLASS_TEMPLATES, baseRaces: globalThis.BASE_RACE_TEMPLATES, srdSupplements: globalThis.ORCBREW_SRD_SUPPLEMENTS }; }`,
+  `async function parseCompendiumInWorker(rawText, fileName) { return parseStructuredCompendiumFile(rawText, fileName); }`,
+  stripEsmSyntax(ednSrc),
+  stripEsmSyntax(cryptoSrc),
+  stripEsmSyntax(appSrc)
+].join('\n');
+
+const indexHtml = [entryHtml, `<style>\n${appCss}\n</style>`, `<script>\n${combinedRuntimeScript}\n</script>`].join('\n');
 
 function extractScriptFromIndex() {
-  const anchor = indexHtml.indexOf('function escJsAttr(');
-  assert.ok(anchor !== -1, 'escJsAttr should exist in index.html');
-  const tagStart = indexHtml.lastIndexOf('<script', anchor);
-  const startIdx = indexHtml.indexOf('>', tagStart) + 1;
-  const tail = indexHtml.slice(startIdx);
-  const relEnd = tail.search(/<\/script\s*>/i);
-  const endIdx = relEnd !== -1 ? startIdx + relEnd : indexHtml.indexOf('</body>', startIdx);
-  assert.ok(tagStart !== -1 && endIdx > startIdx, 'Main inline <script> block should exist in index.html');
-  return indexHtml.slice(startIdx, endIdx);
+  return combinedRuntimeScript;
 }
 
 function createSandbox() {
@@ -56,6 +75,7 @@ function createSandbox() {
     localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} }
   };
   sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
   vm.createContext(sandbox);
   vm.runInContext(
     scriptSrc + '\n;Object.assign(this, { escJsAttr, validateCharacterSchema, encryptVaultObject, decryptVaultRecord, getHitDiceInfo, getUnlockedAsiSlots, parseEdnStructure });',
@@ -151,11 +171,18 @@ test('7. Cloudflare Worker (_worker.js) auth, cookies, size cap, and clearBooks'
   assert.equal(await timingSafeEqualStr('arcane-beta-2026', 'arcane-beta-2026'), true);
   assert.equal(await timingSafeEqualStr('arcane-beta-2026', 'wrong-key'), false);
 
-  // Valid POST /__hesavi_auth sets hashed cookie (not raw passkey)
+  // Default open-source config (no GATE_SECRET) serves app publicly
+  const openRes = await worker.fetch(new Request('https://example.com/'), {
+    ASSETS: { fetch: async () => new Response('public-ok', { status: 200 }) }
+  });
+  assert.equal(openRes.status, 200);
+
+  // Explicit opt-in gatekeeper config locks access with hashed session cookie
+  const lockedEnv = { GATE_ENABLED: 'true', GATE_SECRET: 'arcane-beta-2026' };
   const form = new FormData();
   form.set('passkey', 'arcane-beta-2026');
   const authReq = new Request('https://example.com/__hesavi_auth', { method: 'POST', body: form });
-  const authRes = await worker.fetch(authReq, {});
+  const authRes = await worker.fetch(authReq, lockedEnv);
   assert.equal(authRes.status, 302);
   const setCookie = authRes.headers.get('Set-Cookie') || '';
   assert.ok(!setCookie.includes('arcane-beta-2026'), 'Cookie should store hashed token, not raw passkey');
@@ -171,7 +198,7 @@ test('7. Cloudflare Worker (_worker.js) auth, cookies, size cap, and clearBooks'
     body: '{}'
   });
   const mockKv = { get: async () => null, put: async () => {}, delete: async () => {} };
-  const bigRes = await worker.fetch(bigReq, { HESAVI_COMPENDIUM_KV: mockKv });
+  const bigRes = await worker.fetch(bigReq, { ...lockedEnv, HESAVI_COMPENDIUM_KV: mockKv });
   assert.equal(bigRes.status, 413);
 
   // Authenticated POST /api/vault with clearBooks: true deletes KV books key
@@ -190,7 +217,7 @@ test('7. Cloudflare Worker (_worker.js) auth, cookies, size cap, and clearBooks'
     },
     body: JSON.stringify({ hash: validHash, clearBooks: true })
   });
-  const clearRes = await worker.fetch(clearReq, { HESAVI_COMPENDIUM_KV: kvWithDelete });
+  const clearRes = await worker.fetch(clearReq, { ...lockedEnv, HESAVI_COMPENDIUM_KV: kvWithDelete });
   assert.equal(clearRes.status, 200);
   assert.equal(deletedKey, `vault:${validHash}:books`);
 });
@@ -220,14 +247,14 @@ test('9. 3-tab Vault restructure and in-sheet Search side panel', () => {
 });
 
 test('10. PWA notification bar fix: standalone manifest, black status bar, network-first manifest, no fullscreen button', () => {
-  const manifest = JSON.parse(fs.readFileSync(new URL('../manifest.json', import.meta.url), 'utf8'));
+  const manifest = JSON.parse(fs.readFileSync(new URL('../public/manifest.json', import.meta.url), 'utf8'));
   assert.equal(manifest.display, 'standalone', 'manifest.json display should be standalone');
   assert.ok(!(manifest.display_override || []).includes('fullscreen'), 'manifest.json display_override should not include fullscreen');
 
   assert.ok(indexHtml.includes('name="apple-mobile-web-app-status-bar-style" content="black"'), 'iOS status bar style should be black (not black-translucent)');
   assert.ok(!indexHtml.includes('toggleAppFullscreen()'), 'Fullscreen toggle button should be removed from UI');
 
-  const swSrc = fs.readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
+  const swSrc = fs.readFileSync(new URL('../public/sw.js', import.meta.url), 'utf8');
   assert.ok(swSrc.includes("url.pathname.endsWith('/manifest.json')"), 'sw.js should fetch manifest.json network-first');
 });
 
@@ -241,14 +268,14 @@ test('11. Pull-to-refresh, status bar viewport, and unified FAB dock audit', () 
   assert.ok(badgeFn.includes("classList.toggle('is-active'"), 'updateGameLogBadge should toggle is-active class');
   assert.ok(!badgeFn.includes('.className ='), 'updateGameLogBadge must not clobber .ui-fab-btn className');
 
-  const swSrc = fs.readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
-  assert.ok(swSrc.includes('hesavi-arcane-compendium-v24'), 'sw.js cache version should be bumped to v24');
+  const swSrc = fs.readFileSync(new URL('../public/sw.js', import.meta.url), 'utf8');
+  assert.ok(swSrc.includes('hesavi-arcane-compendium-v25'), 'sw.js cache version should be bumped to v25');
 });
 
 test('12. Live DOMContentLoaded boot smoke test renders Characters immediately without clicking', async () => {
   const vm = await import('node:vm');
   const scripts = [...indexHtml.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
-  assert.ok(scripts.length >= 2, 'Expected inline scripts in index.html');
+  assert.ok(scripts.length >= 1, 'Expected combined runtime script');
 
   const listeners = {};
   const elements = {};
@@ -304,6 +331,7 @@ test('12. Live DOMContentLoaded boot smoke test renders Characters immediately w
     window: null
   };
   sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
   sandbox.window.location = { protocol: 'https:', hostname: 'example.workers.dev' };
   sandbox.window.addEventListener = (ev, fn) => { (listeners['win:' + ev] ||= []).push(fn); };
   sandbox.window.matchMedia = () => ({ matches: false });
@@ -328,6 +356,8 @@ test('12. Live DOMContentLoaded boot smoke test renders Characters immediately w
 test('13. PWA installability: public manifest/icons bypass gatekeeper while app & API remain locked', async () => {
   const { default: worker } = await import('../_worker.js');
   const mockEnv = {
+    GATE_ENABLED: 'true',
+    GATE_SECRET: 'arcane-beta-2026',
     ASSETS: {
       fetch: async (req) => new Response('ok:' + new URL(req.url).pathname, { status: 200 })
     }
@@ -348,7 +378,7 @@ test('13. PWA installability: public manifest/icons bypass gatekeeper while app 
     indexHtml.includes('<link rel="manifest" href="./manifest.json" crossorigin="use-credentials" />'),
     'index.html manifest link should include crossorigin="use-credentials"'
   );
-  const manifest = JSON.parse(fs.readFileSync(new URL('../manifest.json', import.meta.url), 'utf8'));
+  const manifest = JSON.parse(fs.readFileSync(new URL('../public/manifest.json', import.meta.url), 'utf8'));
   assert.equal(manifest.id, './', 'manifest.json should include explicit id');
 });
 
@@ -393,6 +423,7 @@ test('14. Built-in Basic Rules source and .orcbrew class/weapon/armor parsing', 
     window: null
   };
   sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
   sandbox.window.location = { protocol: 'https:', hostname: 'example.workers.dev' };
   sandbox.window.addEventListener = (ev, fn) => { (listeners['win:' + ev] ||= []).push(fn); };
   sandbox.window.matchMedia = () => ({ matches: false });
@@ -513,6 +544,7 @@ test('15. Character sheet pop-up edit modals and SVG collapse/expand chevrons au
     window: null
   };
   sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
   sandbox.window.location = { protocol: 'https:', hostname: 'example.workers.dev' };
   sandbox.window.addEventListener = (ev, fn) => { (listeners['win:' + ev] ||= []).push(fn); };
   sandbox.window.matchMedia = () => ({ matches: false });
@@ -595,6 +627,7 @@ test('16. Mobile compact vitals default, clickable pills, and abbreviated intera
       window: null
     };
     sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
     sandbox.window.innerWidth = innerWidth;
     sandbox.window.location = { protocol: 'https:', hostname: 'example.workers.dev' };
     sandbox.window.addEventListener = (ev, fn) => { (listeners['win:' + ev] ||= []).push(fn); };
@@ -689,6 +722,7 @@ test('17. Multi-dice Custom Pool Roller, Crit toggle, Game Log & Reroll', async 
     window: null
   };
   sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
   sandbox.window.innerWidth = 390;
   sandbox.window.location = { protocol: 'https:', hostname: 'example.workers.dev' };
   sandbox.window.addEventListener = (ev, fn) => { (listeners['win:' + ev] ||= []).push(fn); };
@@ -832,6 +866,7 @@ test('18. Responsive Dice/Log drawers (mobile exclusive, desktop side-by-side) a
       window: null
     };
     sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
     sandbox.window.innerWidth = innerWidth;
     sandbox.window.location = { protocol: 'https:', hostname: 'example.workers.dev' };
     sandbox.window.addEventListener = (ev, fn) => { (listeners['win:' + ev] ||= []).push(fn); };
@@ -960,6 +995,7 @@ test('19. Compendium tab rename, category summary grid, refresh & last-section p
       window: null
     };
     sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
     sandbox.window.innerWidth = innerWidth;
     sandbox.window.scrollY = 0;
     sandbox.window.scrollTo = (x, y) => { scrollCalls.push([x, y]); sandbox.window.scrollY = y; };

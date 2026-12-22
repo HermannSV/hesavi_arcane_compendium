@@ -13,11 +13,11 @@
 // CONFIGURATION (Adjust anytime in this file or via Cloudflare Dashboard)
 // ============================================================================
 const CONFIG = {
-  // Set to true to lock the site; change to false to make the site completely public
-  ENABLED: true,
+  // Default open for public/forkable deployments; set GATE_SECRET in Cloudflare Dashboard to lock access
+  ENABLED: false,
 
-  // Your secret passkey. Change this word anytime to INSTANTLY revoke access for all testers!
-  SECRET_PASSKEY: "arcane-beta-2026",
+  // Never hardcode secrets in public repos — configure GATE_SECRET in Cloudflare Dashboard Secrets
+  SECRET_PASSKEY: "",
 
   // How many days a tester stays authorized on their device before having to unlock again
   SESSION_DAYS: 30,
@@ -78,18 +78,25 @@ export function parseCookies(cookieHeader) {
 
 export default {
   async fetch(request, env) {
-    const isEnabled = env && env.GATE_ENABLED !== undefined
+    const secretKey = (env && typeof env.GATE_SECRET === 'string' && env.GATE_SECRET.trim())
+      ? env.GATE_SECRET.trim()
+      : CONFIG.SECRET_PASSKEY;
+    const gateFlag = env && env.GATE_ENABLED !== undefined
       ? String(env.GATE_ENABLED).toLowerCase() === 'true'
-      : CONFIG.ENABLED;
-
-    const secretKey = (env && env.GATE_SECRET) ? env.GATE_SECRET : CONFIG.SECRET_PASSKEY;
+      : (CONFIG.ENABLED || Boolean(secretKey));
+    const isEnabled = gateFlag && Boolean(secretKey);
     const cookieName = CONFIG.COOKIE_NAME;
     const sessionSeconds = CONFIG.SESSION_DAYS * 86400;
 
     const url = new URL(request.url);
 
+    // Allow CORS preflight for cross-origin BYO Sync Server calls (payloads are E2E encrypted in browser)
+    if (request.method === 'OPTIONS' && url.pathname === '/api/vault') {
+      return new Response(null, { status: 204, headers: corsHeaders(request) });
+    }
+
     // Allow public PWA manifest and launcher icons so browsers & Android WebAPK
-    // can verify installability without credentials (app HTML, SW, and /api/* remain locked)
+    // can verify installability without credentials (app HTML, SW, and /api/* remain locked when gate is enabled)
     if ((request.method === 'GET' || request.method === 'HEAD') && PUBLIC_PWA_ASSET_PATHS.has(url.pathname)) {
       return serveAssets(request, env);
     }
@@ -143,7 +150,7 @@ export default {
 
       if (!await timingSafeEqualStr(cookies[cookieName] || '', sessionToken)) {
         if (url.pathname.startsWith('/api/')) {
-          return jsonResponse({ ok: false, error: 'Unauthorized: Arcane Seal passkey required.' }, 401);
+          return jsonResponse({ ok: false, error: 'Unauthorized: Arcane Seal passkey required.' }, 401, request);
         }
         return new Response(renderLockScreenHtml(false), {
           status: 401,
@@ -173,9 +180,10 @@ export default {
  *   - vault:<hash>:books (Compressed & encrypted uploaded sourcebooks, fetched/written only when changed)
  */
 async function handleVaultApi(request, env, url) {
-  const kv = env && (env.HESAVI_COMPENDIUM_KV || env.HESAVI_COMPENDIUM_KV || env.ARCANE_VAULT_KV || env.KV);
+  const reply = (obj, status = 200) => jsonResponse(obj, status, request);
+  const kv = env && (env.HESAVI_COMPENDIUM_KV || env.ARCANE_VAULT_KV || env.KV);
   if (!kv || typeof kv.get !== 'function' || typeof kv.put !== 'function') {
-    return jsonResponse({
+    return reply({
       ok: false,
       needsKvBinding: true,
       error: 'Cloudflare KV namespace (HESAVI_COMPENDIUM_KV) is not bound yet. In Cloudflare Dashboard -> Workers & Pages -> hesavi-arcane-compendium -> Settings -> Bindings, add a KV Namespace binding named HESAVI_COMPENDIUM_KV.'
@@ -187,7 +195,7 @@ async function handleVaultApi(request, env, url) {
   if (request.method === 'GET') {
     const hash = (url.searchParams.get('hash') || '').trim();
     if (!isValidHash(hash)) {
-      return jsonResponse({ ok: false, error: 'Invalid vault hash.' }, 400);
+      return reply({ ok: false, error: 'Invalid vault hash.' }, 400);
     }
     const includeBooks = url.searchParams.get('includeBooks') === '1';
     const clientBooksFp = (url.searchParams.get('booksFp') || '').trim();
@@ -198,7 +206,7 @@ async function handleVaultApi(request, env, url) {
 
       const stateRecord = await kv.get(stateKey, 'json');
       if (!stateRecord) {
-        return jsonResponse({ ok: true, exists: false, state: null, books: null });
+        return reply({ ok: true, exists: false, state: null, books: null });
       }
 
       let booksRecord = null;
@@ -207,14 +215,14 @@ async function handleVaultApi(request, env, url) {
         booksRecord = await kv.get(booksKey, 'json');
       }
 
-      return jsonResponse({
+      return reply({
         ok: true,
         exists: true,
         state: stateRecord,
         books: booksRecord
       });
     } catch (err) {
-      return jsonResponse({ ok: false, error: 'KV read error: ' + (err && err.message ? err.message : String(err)) }, 500);
+      return reply({ ok: false, error: 'KV read error: ' + (err && err.message ? err.message : String(err)) }, 500);
     }
   }
 
@@ -222,16 +230,16 @@ async function handleVaultApi(request, env, url) {
     try {
       const contentLen = Number(request.headers.get('Content-Length') || 0);
       if (contentLen > MAX_VAULT_POST_BYTES) {
-        return jsonResponse({ ok: false, error: 'Payload Too Large (max 10 MB).' }, 413);
+        return reply({ ok: false, error: 'Payload Too Large (max 10 MB).' }, 413);
       }
       const rawText = await request.text();
       if (new TextEncoder().encode(rawText).byteLength > MAX_VAULT_POST_BYTES) {
-        return jsonResponse({ ok: false, error: 'Payload Too Large (max 10 MB).' }, 413);
+        return reply({ ok: false, error: 'Payload Too Large (max 10 MB).' }, 413);
       }
       const body = JSON.parse(rawText);
       const hash = body && typeof body.hash === 'string' ? body.hash.trim() : '';
       if (!isValidHash(hash)) {
-        return jsonResponse({ ok: false, error: 'Invalid vault hash.' }, 400);
+        return reply({ ok: false, error: 'Invalid vault hash.' }, 400);
       }
 
       const stateKey = `vault:${hash}:state`;
@@ -267,21 +275,33 @@ async function handleVaultApi(request, env, url) {
         await kv.put(booksKey, JSON.stringify(booksRecord));
       }
 
-      return jsonResponse({ ok: true, updatedAt: Date.now(), updatedAtIso: nowIso });
+      return reply({ ok: true, updatedAt: Date.now(), updatedAtIso: nowIso });
     } catch (err) {
-      return jsonResponse({ ok: false, error: 'KV write error: ' + (err && err.message ? err.message : String(err)) }, 500);
+      return reply({ ok: false, error: 'KV write error: ' + (err && err.message ? err.message : String(err)) }, 500);
     }
   }
 
-  return jsonResponse({ ok: false, error: 'Method not allowed.' }, 405);
+  return reply({ ok: false, error: 'Method not allowed.' }, 405);
 }
 
-function jsonResponse(obj, status = 200) {
+function corsHeaders(request) {
+  const origin = request && request.headers ? (request.headers.get('Origin') || '*') : '*';
+  return {
+    'Access-Control-Allow-Origin': origin,
+    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type, Accept',
+    'Access-Control-Allow-Credentials': origin === '*' ? 'false' : 'true',
+    'Vary': 'Origin'
+  };
+}
+
+function jsonResponse(obj, status = 200, request = null) {
   return new Response(JSON.stringify(obj), {
     status,
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
-      'Cache-Control': 'no-store, must-revalidate'
+      'Cache-Control': 'no-store, must-revalidate',
+      ...corsHeaders(request)
     }
   });
 }

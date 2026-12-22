@@ -1,20 +1,25 @@
 /**
  * Hesavi's Arcane Compendium - Offline-First PWA Service Worker
- * Compatible with Cloudflare Workers & GitHub Pages hosting (relative './' scope).
+ * Compatible with GitHub Pages, Cloudflare Workers, and self-hosted Docker (relative './' scope).
  */
-const CACHE_NAME = 'hesavi-arcane-compendium-v24';
+const RAW_CACHE_VERSION = '__CACHE_VERSION__';
+const CACHE_NAME = RAW_CACHE_VERSION.includes('__')
+  ? 'hesavi-arcane-compendium-v25'
+  : RAW_CACHE_VERSION;
 
-// Core files to pre-cache on install. We cache each individually via Promise.allSettled
-// so whether your HTML file is named 'index.html' or
-// 'hesavi_arcane_compendium_prod.html', installation succeeds cleanly.
-const PRECACHE_URLS = [
+const INJECTED_PRECACHE = /*__PRECACHE_MANIFEST__*/ [];
+const BASE_PRECACHE_URLS = [
   './',
   './index.html',
   './manifest.json',
   './icon-192.png',
   './icon-512.png',
-  './apple-touch-icon.png'
+  './apple-touch-icon.png',
+  './data/base-classes.json',
+  './data/base-races.json',
+  './data/srd-supplements.json'
 ];
+const PRECACHE_URLS = Array.from(new Set([...BASE_PRECACHE_URLS, ...INJECTED_PRECACHE]));
 
 const GOOGLE_FONTS_CSS_URL = 'https://fonts.googleapis.com/css2?family=Cinzel+Decorative:wght@700;900&family=Cinzel:wght@600;700;800;900&family=Crimson+Pro:ital,wght@0,400;0,600;1,400&family=Inter:wght@400;500;600;700;800&display=swap';
 
@@ -29,7 +34,7 @@ self.addEventListener('install', (event) => {
               await cache.put(url, response);
             }
           } catch (_) {
-            // Ignore optional alias URLs that do not exist on this host
+            // Ignore optional URLs that are unavailable during install
           }
         })
       );
@@ -116,7 +121,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Static assets & Google Fonts: Cache-first with background network update (Stale-While-Revalidate)
+  // Static assets, SRD JSON packs & Google Fonts: Cache-first with background network update
   event.respondWith(
     caches.match(req).then((cachedResp) => {
       const fetchPromise = fetch(req)

@@ -207,7 +207,7 @@ An all-in-one, offline-first Progressive Web App (PWA) and digital compendium de
 - **Installable PWA**: Add to home screen on iOS (Safari Share &rarr; Add to Home Screen) or Android (Chrome Install App) for a fullscreen, native app experience with custom icons.
 
 ### Edge Gatekeeper & Security
-- **Cloudflare Worker Gatekeeper (`_worker.js`)**: Protects your hosted instance with an edge-level passkey cookie (`arcane-beta-2026`).
+- **Cloudflare Worker Gatekeeper (`_worker.js`)**: Public by default for forkable deploys; optionally protects a hosted instance with an edge-level passkey cookie when `GATE_SECRET` is configured in Cloudflare Dashboard Secrets.
 - **Asset Fallback**: Configured with `wrangler.jsonc` (`run_worker_first: true`) and `.assetsignore` to prevent unauthorized asset crawling or infinite redirect loops.
 
 ---
@@ -225,36 +225,34 @@ An all-in-one, offline-first Progressive Web App (PWA) and digital compendium de
 
 ## Deployment & Setup
 
-### Deploying to Cloudflare Workers
+### Option 1: Zero-Setup GitHub Pages PWA (Recommended Default)
 
-1. Clone or download your repository containing `hesavi_pwa_github_bundle.zip`.
-2. Extract the files to your repository root:
-   ```
-   ├── index.html
-   ├── hesavi_arcane_compendium_prod.html
-   ├── _worker.js
-   ├── wrangler.jsonc
-   ├── .assetsignore
-   ├── manifest.json
-   ├── sw.js
-   ├── icon-192.png
-   ├── icon-512.png
-   └── apple-touch-icon.png
-   ```
-3. In `wrangler.jsonc`, ensure your KV namespace binding is configured:
-   ```jsonc
-   "kv_namespaces": [
-     {
-       "binding": "HESAVI_COMPENDIUM_KV",
-       "id": "c05411355b51482cabb1f2a637e70dcf"
-     }
-   ]
-   ```
-4. Deploy using Wrangler:
-   ```bash
-   npx wrangler deploy
-   ```
-5. Navigate to your deployed URL, enter your edge passkey (`arcane-beta-2026`), and access your compendium!
+Hesavi runs 100% client-side with offline caching and zero-server **P2P / QR Sync** (`Yjs` + `WebRTC` via `@trystero-p2p/nostr`, plus offline local Wi-Fi QR handshakes and `.hesavi-sync` snapshot files).
+
+1. Fork this repository on GitHub.
+2. In your fork, go to **Settings → Pages → Build and deployment → Source** and choose **GitHub Actions**.
+3. Push to `main` (or manually trigger the **Deploy PWA to GitHub Pages** workflow in the **Actions** tab).
+4. Open your published GitHub Pages URL once, tap **Add to Home Screen / Install App**, and use Hesavi offline anywhere.
+
+### Local Development & Verification
+
+```bash
+npm install
+npm run dev      # Start Vite dev server
+npm run build    # Build modular dist/ bundle + inject Service Worker precache manifest
+npm test         # Run automated audit, engine, and P2P CRDT sync tests
+```
+
+### Option 2: Optional BYO Cloudflare Worker (Cloud Vault Sync)
+
+Cloudflare hosting and KV sync are completely optional and never hardcoded to the repository author's account:
+
+1. Build the site (`npm run build` outputs to `dist/`).
+2. Deploy with `npx wrangler deploy`.
+   - The gatekeeper is **disabled by default** so public/forked deployments work immediately.
+   - To lock a private instance, set `GATE_SECRET` in **Cloudflare Dashboard → Workers & Pages → Settings → Variables and Secrets** (never commit passkeys to git).
+3. To enable optional Arcane Vault Code cloud KV sync, create a KV namespace named `HESAVI_COMPENDIUM_KV` in your own Cloudflare account and bind it in **Settings → Bindings** (or uncomment the template block in `wrangler.jsonc`).
+4. In Hesavi **Vault → Settings → Cross-Platform Sync → Optional BYO Sync Server**, paste your Worker URL (or leave blank if loading the app from the Worker itself).
 
 ---
 

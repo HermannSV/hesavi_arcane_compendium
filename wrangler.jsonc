@@ -4,14 +4,17 @@
   "main": "_worker.js",
   "compatibility_date": "2024-11-01",
   "assets": {
-    "directory": "./",
+    "directory": "./dist",
     "binding": "ASSETS",
     "run_worker_first": true
-  },
-  "kv_namespaces": [
-    {
-      "binding": "HESAVI_COMPENDIUM_KV",
-      "id": "c05411355b51482cabb1f2a637e70dcf"
-    }
-  ]
+  }
+  // Optional KV binding for Arcane Vault Code cloud sync.
+  // Create a KV namespace in your own Cloudflare account and bind it in
+  // Workers & Pages -> Settings -> Bindings as HESAVI_COMPENDIUM_KV (or uncomment below):
+  // "kv_namespaces": [
+  //   {
+  //     "binding": "HESAVI_COMPENDIUM_KV",
+  //     "id": "<YOUR_KV_NAMESPACE_ID>"
+  //   }
+  // ]
 }
