@@ -158,7 +158,7 @@ function waitForIceComplete(pc, timeoutMs = 2500) {
   });
 }
 
-function bindDataChannelToDoc(channel, doc, onStatus) {
+export function bindDataChannelToDoc(channel, doc, onStatus = () => {}) {
   channel.binaryType = 'arraybuffer';
   const sendBytes = (bytes) => {
     if (channel.readyState === 'open') channel.send(bytes);
@@ -167,10 +167,11 @@ function bindDataChannelToDoc(channel, doc, onStatus) {
     if (origin === 'remote') return;
     sendBytes(frameYjsMessage(MSG_DOC_UPDATE, update));
   };
-  channel.onopen = () => {
+  const handleOpen = () => {
     onStatus({ state: 'live', text: 'Offline LAN Connected!' });
     sendBytes(frameYjsMessage(MSG_STATE_VECTOR, encodeDocStateVector(doc)));
   };
+  channel.onopen = handleOpen;
   channel.onmessage = (ev) => {
     const frame = unframeYjsMessage(ev.data);
     if (!frame) return;
@@ -183,12 +184,24 @@ function bindDataChannelToDoc(channel, doc, onStatus) {
     }
   };
   channel.onclose = () => onStatus({ state: 'idle', text: 'Offline channel closed.' });
+  channel.onerror = () => onStatus({ state: 'error', text: 'Offline channel error.' });
   doc.on('update', onUpdate);
+  if (channel.readyState === 'open') handleOpen();
   return () => doc.off('update', onUpdate);
+}
+
+function wirePeerStateStatus(pc, onStatus = () => {}) {
+  pc.onconnectionstatechange = () => {
+    const st = pc.connectionState;
+    if (st === 'disconnected' || st === 'failed' || st === 'closed') {
+      onStatus({ state: st === 'failed' ? 'error' : 'idle', text: 'Offline channel closed.' });
+    }
+  };
 }
 
 export async function createOfflineQrHost(doc, { iceServers = [], onStatus = () => {} } = {}) {
   const pc = new RTCPeerConnection({ iceServers });
+  wirePeerStateStatus(pc, onStatus);
   const channel = pc.createDataChannel('hesavi-sync');
   const unbind = bindDataChannelToDoc(channel, doc, onStatus);
   const offer = await pc.createOffer();
@@ -211,6 +224,7 @@ export async function createOfflineQrHost(doc, { iceServers = [], onStatus = () 
 
 export async function joinOfflineQrHost(offerCode, doc, { iceServers = [], onStatus = () => {} } = {}) {
   const pc = new RTCPeerConnection({ iceServers });
+  wirePeerStateStatus(pc, onStatus);
   let unbind = () => {};
   pc.ondatachannel = (ev) => {
     if (ev.channel && ev.channel.label === 'hesavi-sync') {

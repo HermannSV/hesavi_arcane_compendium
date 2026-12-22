@@ -4,6 +4,7 @@ import {
   addSharedListItem,
   advanceInitiativeTurn,
   clearInitiative,
+  computeMonsterInitBonus,
   decodeCampaignSnapshot,
   exportCampaignSnapshotData,
   getCampaignMeta,
@@ -14,6 +15,7 @@ import {
   getSharedDiceFeed,
   getSharedList,
   importCampaignSnapshotData,
+  nextInitiativeMonsterLabel,
   removeHiddenMonster,
   removeInitiativeEntry,
   removeSharedListItem,
@@ -49,6 +51,7 @@ const viewState = {
   offlineMode: 'host',
   scanning: false,
   dmMonsterQuery: '',
+  initMonsterQuery: '',
   createCode: '',
   createName: '',
   joinCode: '',
@@ -200,11 +203,23 @@ function renderLobbyHtml(app) {
   `;
 }
 
-function renderOverviewSubTab(sess, isDM) {
+function renderOverviewSubTab(sess, isDM, app) {
   const roster = getPartyRoster(sess.sharedDoc);
   const initState = getInitiativeState(sess.sharedDoc);
   const diceFeed = getSharedDiceFeed(sess.sharedDoc);
   const privRolls = Boolean(sess.record.dmPrivateRolls);
+  const localCharIds = new Set(((app && app.state && app.state.characters) || []).map((h) => h && h.id).filter(Boolean));
+  const dbMons = (app && app.DB && Array.isArray(app.DB.monsters)) ? app.DB.monsters : [];
+  const initMonQ = String(viewState.initMonsterQuery || '').trim().toLowerCase();
+  const initMonMatches = initMonQ
+    ? dbMons.filter((m) => m && m.name && (m.name.toLowerCase().includes(initMonQ) || String(m.type || '').toLowerCase().includes(initMonQ))).slice(0, 6)
+    : [];
+  const findBestiaryMonster = (entry) => {
+    if (!entry || entry.type !== 'npc') return null;
+    const key = String(entry.monsterName || entry.name || '').trim().toLowerCase();
+    if (!key) return null;
+    return dbMons.find((m) => m && m.name && m.name.toLowerCase() === key) || null;
+  };
 
   return `
     <div class="space-y-4">
@@ -222,16 +237,18 @@ function renderOverviewSubTab(sess, isDM) {
               const pct = Math.max(0, Math.min(100, Math.round((Number(c.hp || 0) / Math.max(1, Number(c.maxHp || 1))) * 100)));
               const barColor = pct > 50 ? '#10b981' : (pct > 25 ? '#f59e0b' : '#f43f5e');
               const av = safeAvatarUrl(c.avatarDataUrl);
+              const isLocalHero = localCharIds.has(c.id);
               return `
                 <div class="ddb-card-alt p-3 space-y-2">
-                  <div class="flex items-center gap-2.5">
+                  <div class="flex items-center gap-2.5 ${isLocalHero ? 'cursor-pointer hover:opacity-90' : ''}" ${isLocalHero ? `data-roster-open-char="${esc(c.id)}"` : ''}>
                     ${av
                       ? `<img src="${esc(av)}" alt="" class="w-10 h-10 rounded-full object-cover border border-[#384152] shrink-0" />`
                       : `<div class="w-10 h-10 rounded-full bg-[#14171f] border border-[#384152] flex items-center justify-center text-xs font-extrabold text-amber-300 shrink-0">${esc(String(c.name || '?').slice(0, 2).toUpperCase())}</div>`
                     }
-                    <div class="min-w-0">
+                    <div class="min-w-0 flex-1">
                       <div class="text-xs font-extrabold text-white truncate">${esc(c.name)}</div>
                       <div class="text-[10px] text-slate-400 truncate">Lvl ${c.level} ${esc(c.classSummary)}</div>
+                      ${!isLocalHero && c.playerName ? `<div class="text-[9px] text-sky-300/90 truncate">${esc(c.playerName)}</div>` : ''}
                     </div>
                   </div>
                   <div class="space-y-1">
@@ -246,6 +263,9 @@ function renderOverviewSubTab(sess, isDM) {
                     </div>
                     ${Array.isArray(c.conditions) && c.conditions.length > 0 ? `
                       <div class="flex flex-wrap gap-1 pt-0.5">${c.conditions.map((cond) => `<span class="px-1.5 py-0.5 rounded bg-rose-950/70 border border-rose-500/40 text-[9px] font-bold text-rose-200">${esc(cond)}</span>`).join('')}</div>
+                    ` : ''}
+                    ${isLocalHero ? `
+                      <button type="button" data-roster-open-char="${esc(c.id)}" class="w-full mt-1 py-1 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-[10px] font-bold text-amber-300">Open Sheet</button>
                     ` : ''}
                   </div>
                 </div>
@@ -272,6 +292,23 @@ function renderOverviewSubTab(sess, isDM) {
             ` : ''}
           </div>
 
+          <div class="space-y-1.5">
+            <input id="camp-init-mon-search" type="text" value="${esc(viewState.initMonsterQuery)}" placeholder="Search Bestiary monster to add (e.g. Goblin)..." class="w-full h-8 px-2.5 rounded-lg bg-[#0e0e11] border border-[#323949] focus:border-amber-400 focus:outline-none text-xs text-white" />
+            ${initMonMatches.length > 0 ? `
+              <div class="space-y-1">
+                ${initMonMatches.map((m) => `
+                  <div class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-[#14171f] border border-[#2a303c]">
+                    <div class="text-xs text-white truncate min-w-0">${esc(m.name)} <span class="text-[10px] text-slate-400">CR ${esc(m.cr)} &bull; AC ${esc(m.ac)} &bull; HP ${esc(m.hp)}</span></div>
+                    <div class="flex items-center gap-1 shrink-0">
+                      <button type="button" data-init-add-mon="${esc(m.name)}" class="px-2 py-0.5 rounded bg-amber-500/20 border border-amber-500/50 text-[10px] font-bold text-amber-300 whitespace-nowrap">+ Roll Init</button>
+                      <button type="button" data-init-mon-stat="${esc(m.name)}" class="px-2 py-0.5 rounded bg-[#232833] border border-[#384152] text-[10px] font-bold text-sky-300">Stat</button>
+                    </div>
+                  </div>
+                `).join('')}
+              </div>
+            ` : ''}
+          </div>
+
           <form id="camp-init-form" class="grid grid-cols-6 gap-1.5">
             <input id="camp-init-name" type="text" placeholder="Combatant name" class="col-span-3 h-8 px-2.5 rounded-lg bg-[#0e0e11] border border-[#323949] text-xs text-white" required />
             <input id="camp-init-val" type="number" placeholder="Init" class="col-span-1 h-8 px-1.5 rounded-lg bg-[#0e0e11] border border-[#323949] text-xs text-center text-amber-300" required />
@@ -285,6 +322,7 @@ function renderOverviewSubTab(sess, isDM) {
             <div class="space-y-1.5">
               ${initState.entries.map((e, idx) => {
                 const isTurn = idx === initState.activeIndex;
+                const matchedMon = findBestiaryMonster(e);
                 return `
                   <div class="ddb-card-alt p-2.5 flex flex-wrap items-center justify-between gap-2 ${isTurn ? 'hesavi-turn-active' : ''}">
                     <div class="flex items-center gap-2 min-w-0">
@@ -293,6 +331,7 @@ function renderOverviewSubTab(sess, isDM) {
                         <div class="flex items-center gap-1.5">
                           <span class="text-xs font-extrabold text-white truncate">${esc(e.name)}</span>
                           <span class="px-1 rounded text-[9px] font-bold uppercase ${e.type === 'npc' ? 'bg-rose-950 text-rose-300' : 'bg-sky-950 text-sky-300'}">${e.type === 'npc' ? 'NPC' : 'PC'}</span>
+                          ${matchedMon ? `<button type="button" data-init-mon-stat="${esc(matchedMon.name)}" class="px-1.5 py-0.5 rounded bg-[#232833] border border-[#384152] text-[9px] font-bold text-sky-300">Stat</button>` : ''}
                         </div>
                         <div class="text-[10px] text-slate-400 ui-num">
                           ${e.hp !== null ? `HP ${e.hp}${e.maxHp ? `/${e.maxHp}` : ''}` : ''}${e.ac !== null ? ` &bull; AC ${e.ac}` : ''}
@@ -598,7 +637,7 @@ function renderActiveHubHtml(sess, app) {
 
       ${sess.subTab === 'notes'
         ? renderNotesLootSubTab(sess)
-        : (sess.subTab === 'dm' && isDM ? renderDmScreenSubTab(sess, app) : renderOverviewSubTab(sess, isDM))
+        : (sess.subTab === 'dm' && isDM ? renderDmScreenSubTab(sess, app) : renderOverviewSubTab(sess, isDM, app))
       }
     </div>
   `;
@@ -797,6 +836,59 @@ function bindActiveEvents(root, sess, app) {
   });
 
   // Overview events
+  root.querySelectorAll('[data-roster-open-char]').forEach((el) => {
+    el.addEventListener('click', () => {
+      const charId = el.getAttribute('data-roster-open-char');
+      if (charId && typeof app.openCharacterSheet === 'function') {
+        app.openCharacterSheet(charId);
+      }
+    });
+  });
+  const initMonSearch = root.querySelector('#camp-init-mon-search');
+  if (initMonSearch) {
+    initMonSearch.addEventListener('input', () => {
+      viewState.initMonsterQuery = initMonSearch.value;
+      const pos = initMonSearch.selectionStart;
+      renderCampaignRoot(root, app);
+      const ref = root.querySelector('#camp-init-mon-search');
+      if (ref) { ref.focus(); try { ref.setSelectionRange(pos, pos); } catch (_) {} }
+    });
+  }
+  root.querySelectorAll('[data-init-add-mon]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const name = btn.getAttribute('data-init-add-mon');
+      const m = (app.DB && Array.isArray(app.DB.monsters) ? app.DB.monsters : []).find((x) => x && x.name === name);
+      if (!m) return;
+      const hp = parseHpNumber(m.hp, 15);
+      const ac = parseHpNumber(m.ac, 12);
+      const mod = computeMonsterInitBonus(m);
+      const d20 = Math.floor(Math.random() * 20) + 1;
+      const init = d20 + mod;
+      const curEntries = getInitiativeState(sess.sharedDoc).entries;
+      const label = nextInitiativeMonsterLabel(curEntries, m.name);
+      upsertInitiativeEntry(sess.sharedDoc, {
+        name: label,
+        init,
+        hp,
+        maxHp: hp,
+        ac,
+        type: 'npc',
+        monsterName: m.name
+      });
+      viewState.initMonsterQuery = '';
+      if (typeof app.showStatusToast === 'function') {
+        app.showStatusToast(`Added ${label} (Init ${init})`);
+      }
+      renderCampaignRoot(root, app);
+    });
+  });
+  root.querySelectorAll('[data-init-mon-stat]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (typeof app.showMonsterModal === 'function') {
+        app.showMonsterModal(btn.getAttribute('data-init-mon-stat'));
+      }
+    });
+  });
   root.querySelector('#camp-dm-priv-rolls')?.addEventListener('change', (e) => {
     setDmPrivateRolls(e.target.checked);
     renderCampaignRoot(root, app);

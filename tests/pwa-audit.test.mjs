@@ -352,6 +352,11 @@ test('12. Live DOMContentLoaded boot smoke test renders Characters immediately w
   assert.ok(elements['app-main'].innerHTML.length > 500, 'Vault Sync & Settings tab should render cleanly');
   sandbox.switchMainTab('characters');
   assert.ok(elements['app-main'].innerHTML.includes('Characters'), 'Switching back to Characters should render cleanly');
+
+  sandbox.switchMainTab('campaign');
+  assert.equal(vm.runInContext('state.activeTab', sandbox), 'campaign');
+  sandbox.openCharacterSheet('test_hero_nav');
+  assert.equal(vm.runInContext('state.activeTab', sandbox), 'characters', 'openCharacterSheet should switch activeTab to characters');
 });
 
 test('13. PWA installability: public manifest/icons bypass gatekeeper while app & API remain locked', async () => {

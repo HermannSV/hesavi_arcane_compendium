@@ -217,3 +217,19 @@ test('6. Regression: __hesaviMountP2PPanel runs in renderApp vault branch and no
   assert.ok(vaultBranch.includes("state.vaultSubTab === 'settings'"), 'renderApp should check settings vaultSubTab');
   assert.ok(vaultBranch.includes('globalThis.__hesaviMountP2PPanel()'), 'renderApp vault branch must call __hesaviMountP2PPanel()');
 });
+
+test('7. Obsolete full-app JSON sync UI is removed and p2p-sync-panel stays out of entry bundle', () => {
+  const appSrc = fs.readFileSync(path.join(ROOT, 'src/legacy/compendium-app.js'), 'utf8');
+  assert.ok(!appSrc.includes('Offline JSON Backup &amp; File Transfer'), 'Old JSON backup section should be removed');
+  assert.ok(!appSrc.includes('settings_sync_manual_json'), 'settings_sync_manual_json should be removed');
+  assert.ok(!appSrc.includes('sync-json-textarea'), 'sync-json-textarea should be removed');
+  assert.ok(appSrc.includes('function onLocalDataChanged('), 'Local data-change pub/sub should exist');
+
+  const distDir = path.join(ROOT, 'dist');
+  const distHtml = fs.readFileSync(path.join(distDir, 'index.html'), 'utf8');
+  const entryJsMatch = distHtml.match(/src="\.\/(assets\/index-[^"]+\.js)"/);
+  assert.ok(entryJsMatch, 'Entry JS chunk must exist');
+  const entryJsRaw = fs.readFileSync(path.join(distDir, entryJsMatch[1]), 'utf8');
+  assert.ok(!entryJsRaw.includes('Device-to-Device Sync (No Account Needed)'), 'p2p-sync-panel must stay lazy-loaded');
+  assert.ok(!entryJsRaw.includes('Offline Local Wi-Fi / QR Handshake'), 'p2p-sync-panel UI must not bloat entry JS');
+});

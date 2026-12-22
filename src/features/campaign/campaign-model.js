@@ -162,6 +162,20 @@ export function getInitiativeState(sharedDoc) {
   return { round, activeIndex, entries };
 }
 
+export function computeMonsterInitBonus(monster) {
+  return Math.floor(((Number(monster && monster.dex) || 10) - 10) / 2);
+}
+
+export function nextInitiativeMonsterLabel(entries, baseName) {
+  const clean = String(baseName || '').trim();
+  if (!clean) return 'Monster';
+  const taken = new Set((entries || []).map((e) => String((e && e.name) || '').trim().toLowerCase()));
+  if (!taken.has(clean.toLowerCase())) return clean;
+  let n = 2;
+  while (taken.has(`${clean.toLowerCase()} ${n}`)) n++;
+  return `${clean} ${n}`;
+}
+
 export function upsertInitiativeEntry(sharedDoc, raw) {
   if (!raw || !raw.name) return null;
   const initMap = sharedDoc.getMap('initiative');
@@ -176,7 +190,8 @@ export function upsertInitiativeEntry(sharedDoc, raw) {
     maxHp: raw.maxHp !== undefined && raw.maxHp !== null ? Math.max(1, Number(raw.maxHp) || 1) : null,
     ac: raw.ac !== undefined && raw.ac !== null ? Math.max(0, Number(raw.ac) || 0) : null,
     type: raw.type === 'npc' ? 'npc' : 'pc',
-    charId: raw.charId ? String(raw.charId) : ''
+    charId: raw.charId ? String(raw.charId) : '',
+    monsterName: raw.monsterName ? String(raw.monsterName).trim().slice(0, 80) : ''
   };
   const nextList = sortInitiativeEntries([
     ...cur.entries.filter((e) => e.id !== id && (!entry.charId || e.charId !== entry.charId)),
@@ -384,7 +399,8 @@ export function revealHiddenMonster(dmOnlyDoc, sharedDoc, monsterId) {
     hp: mon.hp,
     maxHp: mon.maxHp,
     ac: mon.ac,
-    type: 'npc'
+    type: 'npc',
+    monsterName: mon.name
   });
   map.delete(monsterId);
   return publicEntry;

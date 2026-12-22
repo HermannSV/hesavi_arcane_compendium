@@ -14,6 +14,7 @@ export const ACTIVE_CAMPAIGN_KEY = 'dnd5e_companion_active_campaign_v1';
 
 let _session = null;
 let _notifyTimer = null;
+let _unsubLocalChars = null;
 const _listeners = new Set();
 
 function notifyListeners() {
@@ -149,6 +150,11 @@ function handleLocalRollHook(rollItem, app) {
 export async function closeCampaignSession({ clearActiveKey = true } = {}) {
   globalThis.__hesaviOnLocalRoll = null;
   globalThis.__hesaviOnCharactersSaved = null;
+  globalThis.__hesaviOnRemoteCharactersMerged = null;
+  if (typeof _unsubLocalChars === 'function') {
+    try { _unsubLocalChars(); } catch (_) {}
+    _unsubLocalChars = null;
+  }
   if (_notifyTimer) {
     clearTimeout(_notifyTimer);
     _notifyTimer = null;
@@ -202,7 +208,14 @@ export async function openCampaignSession(record, app, { autoConnect = true, per
   if (docs.dmOnlyDoc) docs.dmOnlyDoc.on('update', onDocUpdate);
 
   globalThis.__hesaviOnLocalRoll = (rollItem) => handleLocalRollHook(rollItem, app);
-  globalThis.__hesaviOnCharactersSaved = () => syncLinkedCharacterToRoster(app, _session);
+  if (app && typeof app.onLocalDataChanged === 'function') {
+    _unsubLocalChars = app.onLocalDataChanged((kind) => {
+      if (kind === 'characters' || kind === 'import') syncLinkedCharacterToRoster(app, _session);
+    });
+  } else {
+    globalThis.__hesaviOnCharactersSaved = () => syncLinkedCharacterToRoster(app, _session);
+  }
+  globalThis.__hesaviOnRemoteCharactersMerged = () => syncLinkedCharacterToRoster(app, _session);
 
   await docs.ready;
   syncLinkedCharacterToRoster(app, session);

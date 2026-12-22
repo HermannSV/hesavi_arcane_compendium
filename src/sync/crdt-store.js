@@ -51,8 +51,35 @@ function maxTimestamp(a, b) {
 }
 
 /**
+ * Opens a persistent personal Y.Doc backed by IndexedDB so P2P room state survives reloads.
+ */
+export function openPersonalSyncDoc(roomCode, { persist = true } = {}) {
+  const cleanId = String(roomCode || 'default').trim().toLowerCase().replace(/[^a-z0-9_-]+/g, '-');
+  const doc = new Y.Doc();
+  let persistence = null;
+  if (persist && typeof indexedDB !== 'undefined') {
+    persistence = new IndexeddbPersistence(`hesavi-personal-${cleanId}`, doc);
+  }
+  const ready = persistence ? persistence.whenSynced.then(() => undefined) : Promise.resolve();
+  const destroy = async () => {
+    if (persistence) await persistence.destroy().catch(() => {});
+    doc.destroy();
+  };
+  return { roomId: cleanId, doc, ready, destroy };
+}
+
+function sameJson(a, b) {
+  try {
+    return JSON.stringify(a) === JSON.stringify(b);
+  } catch (_) {
+    return false;
+  }
+}
+
+/**
  * Populates a Y.Doc with local personal data (characters, homebrew, theme, tombstones, optional books)
- * using updatedAt + tombstone semantics so concurrent edits across devices merge cleanly.
+ * using updatedAt + tombstone semantics so concurrent edits across devices merge cleanly
+ * without emitting redundant CRDT updates for unchanged entries.
  */
 export function seedPersonalSyncDoc(doc, localState = {}, { includeBooks = false } = {}) {
   const tombs = localState.tombstones || { chars: {}, homebrew: {}, books: {} };
@@ -68,18 +95,29 @@ export function seedPersonalSyncDoc(doc, localState = {}, { includeBooks = false
     });
 
     const yChars = doc.getMap('characters');
+    yChars.forEach((existing, id) => {
+      const delTs = Number(yTombs.get(`chars:${id}`) || 0);
+      if (existing && delTs > Number(existing.updatedAt || 0)) yChars.delete(id);
+    });
     (localState.characters || []).forEach((ch) => {
       if (!ch || !ch.id) return;
       const delTs = Number(yTombs.get(`chars:${ch.id}`) || 0);
       const chTs = Number(ch.updatedAt || 1);
       if (delTs > chTs) return;
       const existing = yChars.get(ch.id);
-      if (!existing || chTs >= Number(existing.updatedAt || 0)) {
+      const exTs = existing ? Number(existing.updatedAt || 0) : 0;
+      if (!existing || chTs > exTs || (chTs === exTs && !sameJson(existing, ch))) {
         yChars.set(ch.id, JSON.parse(JSON.stringify(ch)));
       }
     });
 
     const yHb = doc.getMap('homebrew');
+    yHb.forEach((existing, mapKey) => {
+      const idx = String(mapKey).indexOf(':');
+      const rawKey = idx >= 0 ? String(mapKey).slice(idx + 1) : String(mapKey);
+      const delTs = Number(yTombs.get(`homebrew:${rawKey}`) || 0);
+      if (existing && delTs > Number(existing.updatedAt || 0)) yHb.delete(mapKey);
+    });
     const hb = localState.homebrew || {};
     ['spells', 'items', 'feats', 'monsters'].forEach((cat) => {
       (hb[cat] || []).forEach((item) => {
@@ -90,22 +128,33 @@ export function seedPersonalSyncDoc(doc, localState = {}, { includeBooks = false
         if (delTs > rTs) return;
         const mapKey = `${cat}:${rawKey}`;
         const existing = yHb.get(mapKey);
-        if (!existing || rTs >= Number(existing.updatedAt || 0)) {
+        const exTs = existing ? Number(existing.updatedAt || 0) : 0;
+        if (!existing || rTs > exTs || (rTs === exTs && !sameJson(existing, item))) {
           yHb.set(mapKey, JSON.parse(JSON.stringify(item)));
         }
       });
     });
 
     const yRemoved = doc.getMap('removedSourcebooks');
+    const desiredRemoved = new Map();
     (localState.removedSourcebooks || []).forEach((name) => {
-      if (typeof name === 'string' && name.trim()) yRemoved.set(name.trim().toLowerCase(), name.trim());
+      if (typeof name === 'string' && name.trim()) {
+        desiredRemoved.set(name.trim().toLowerCase(), name.trim());
+      }
+    });
+    yRemoved.forEach((_val, k) => {
+      if (!desiredRemoved.has(k)) yRemoved.delete(k);
+    });
+    desiredRemoved.forEach((val, k) => {
+      if (yRemoved.get(k) !== val) yRemoved.set(k, val);
     });
 
     if (localState.theme && typeof localState.theme === 'object') {
       const yTheme = doc.getMap('theme');
       const incomingTs = Number(localState.themeUpdatedAt || 0);
       const curTs = Number(yTheme.get('_updatedAt') || 0);
-      if (!yTheme.has('data') || incomingTs >= curTs) {
+      const existingTheme = yTheme.get('data');
+      if (!yTheme.has('data') || incomingTs > curTs || (incomingTs >= curTs && !sameJson(existingTheme, localState.theme))) {
         yTheme.set('data', JSON.parse(JSON.stringify(localState.theme)));
         yTheme.set('_updatedAt', maxTimestamp(curTs, incomingTs || 1));
       }
@@ -113,6 +162,11 @@ export function seedPersonalSyncDoc(doc, localState = {}, { includeBooks = false
 
     if (includeBooks && Array.isArray(localState.uploadedSourcebooks)) {
       const yBooks = doc.getMap('sourcebooks');
+      yBooks.forEach((existing, bKey) => {
+        const delTs = Number(yTombs.get(`books:${bKey}`) || 0);
+        const exTs = existing ? (Date.parse(existing.uploadedAt || '') || 1) : 0;
+        if (delTs > exTs) yBooks.delete(bKey);
+      });
       localState.uploadedSourcebooks.forEach((pack) => {
         if (!pack || !pack.bookName) return;
         const bKey = String(pack.bookName).trim().toLowerCase();
@@ -121,7 +175,7 @@ export function seedPersonalSyncDoc(doc, localState = {}, { includeBooks = false
         if (delTs > pTs) return;
         const existing = yBooks.get(bKey);
         const exTs = existing ? (Date.parse(existing.uploadedAt || '') || 0) : 0;
-        if (!existing || pTs >= exTs) {
+        if (!existing || pTs > exTs || (pTs === exTs && !sameJson(existing, pack))) {
           yBooks.set(bKey, JSON.parse(JSON.stringify(pack)));
         }
       });

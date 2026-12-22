@@ -7,9 +7,16 @@ import {
   openCampaignDocs
 } from '../src/sync/crdt-store.js';
 import { connectP2PRoom } from '../src/sync/p2p-transport.js';
-import { compressSdp, decompressSdp, renderQrSvg } from '../src/sync/offline-qr-transport.js';
+import { bindDataChannelToDoc, compressSdp, decompressSdp, renderQrSvg } from '../src/sync/offline-qr-transport.js';
 import { decodeSnapshotBytes, encodeSnapshotBytes } from '../src/sync/snapshot-file.js';
 import { getBlob, hasBlob, putBlob, sha256Bytes } from '../src/sync/blob-cache.js';
+import {
+  P2P_SYNC_STORAGE_KEY,
+  loadP2PSyncConfig,
+  resumePersonalP2PInBackground,
+  startPersonalP2PSession,
+  stopPersonalP2PSession
+} from '../src/ui/p2p-sync-panel.js';
 
 function createMockP2PNetwork() {
   const peers = new Map(); // peerId -> { room, handlers }
@@ -196,4 +203,139 @@ test('5. SHA-256 content-addressed blob cache put/get/has round-trip', async () 
   assert.equal(record.mime, 'image/webp');
   assert.equal(new TextDecoder().decode(record.data), 'fake-battlemap-webp-bytes');
   assert.equal(await getBlob('not-a-hash'), null);
+});
+
+test('6. Live post-connect P2P push propagates HP edits, persists config, resumes on reload, and stops cleanly', async () => {
+  const prevStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  const map = new Map();
+  Object.defineProperty(globalThis, 'localStorage', {
+    value: {
+      getItem: (k) => (map.has(k) ? map.get(k) : null),
+      setItem: (k, v) => map.set(k, String(v)),
+      removeItem: (k) => map.delete(k)
+    },
+    configurable: true,
+    writable: true
+  });
+
+  try {
+    const net = createMockP2PNetwork();
+    const peerDoc = createPersonalSyncDoc({
+      characters: [{ id: 'c1', name: 'Emen', currentHp: 40, maxHp: 40, updatedAt: 100 }],
+      homebrew: { spells: [], items: [], feats: [], monsters: [] },
+      tombstones: { chars: {}, homebrew: {}, books: {} }
+    });
+    const peerRoom = connectP2PRoom({
+      roomId: 'arcane-live',
+      secret: 'arcane-live',
+      doc: peerDoc,
+      transportFactory: net.makeTransportFactory('pc')
+    });
+
+    const listeners = new Set();
+    let renders = 0;
+    const app = {
+      state: {
+        characters: [{ id: 'c1', name: 'Emen', currentHp: 40, maxHp: 40, updatedAt: 100 }],
+        homebrew: { spells: [], items: [], feats: [], monsters: [] },
+        removedSourcebooks: [],
+        uploadedSourcebooks: [],
+        theme: {},
+        vaultSync: { tombstones: { chars: {}, homebrew: {}, books: {} } }
+      },
+      DEFAULT_APP_THEME: {},
+      onLocalDataChanged: (fn) => { listeners.add(fn); return () => listeners.delete(fn); },
+      emitLocalDataChanged: (kind) => { listeners.forEach((fn) => fn(kind)); },
+      mergeRemoteVaultIntoLocal: async (remote) => {
+        app.state.characters = remote.characters;
+      },
+      renderApp: () => { renders++; },
+      showStatusToast: () => {}
+    };
+
+    await startPersonalP2PSession('arcane-live', app, { persist: true, transportFactory: net.makeTransportFactory('phone') });
+    net.connectAll();
+    await new Promise((r) => setTimeout(r, 30));
+
+    assert.equal(loadP2PSyncConfig().enabled, true);
+    assert.equal(loadP2PSyncConfig().pairCode, 'arcane-live');
+    assert.ok(map.has(P2P_SYNC_STORAGE_KEY));
+
+    // Edit HP AFTER initial connection -> should push live to PC peer
+    app.state.characters[0].currentHp = 19;
+    app.state.characters[0].updatedAt = 500;
+    app.emitLocalDataChanged('characters');
+    await new Promise((r) => setTimeout(r, 120));
+    assert.equal(peerDoc.getMap('characters').get('c1').currentHp, 19);
+
+    // Simulate reload: drop in-memory session while keeping localStorage config (enabled: true)
+    await stopPersonalP2PSession({ disableAutoReconnect: false, persist: false });
+    assert.equal(loadP2PSyncConfig().enabled, true);
+
+    await resumePersonalP2PInBackground(app, { persist: false, transportFactory: net.makeTransportFactory('phone-reloaded') });
+    net.connectAll();
+    await new Promise((r) => setTimeout(r, 30));
+
+    // Edit HP after reload resume -> still pushes live
+    app.state.characters[0].currentHp = 12;
+    app.state.characters[0].updatedAt = 700;
+    app.emitLocalDataChanged('characters');
+    await new Promise((r) => setTimeout(r, 120));
+    assert.equal(peerDoc.getMap('characters').get('c1').currentHp, 12);
+
+    // Explicit stop disables auto-reconnect
+    await stopPersonalP2PSession({ disableAutoReconnect: true, persist: true });
+    assert.equal(loadP2PSyncConfig().enabled, false);
+    const resumed = await resumePersonalP2PInBackground(app, { persist: false, transportFactory: net.makeTransportFactory('should-not-connect') });
+    assert.equal(resumed, null);
+    assert.ok(renders >= 0);
+
+    await peerRoom.destroy();
+    peerDoc.destroy();
+  } finally {
+    await stopPersonalP2PSession({ disableAutoReconnect: false, persist: false });
+    if (prevStorage) Object.defineProperty(globalThis, 'localStorage', prevStorage);
+    else delete globalThis.localStorage;
+  }
+});
+
+test('7. bindDataChannelToDoc handles already-open channels and syncs live post-connect updates', async () => {
+  const createChannelPair = () => {
+    const a = { readyState: 'open', binaryType: '', onopen: null, onmessage: null, onclose: null, onerror: null };
+    const b = { readyState: 'open', binaryType: '', onopen: null, onmessage: null, onclose: null, onerror: null };
+    a.send = (data) => { if (b.onmessage) b.onmessage({ data }); };
+    b.send = (data) => { if (a.onmessage) a.onmessage({ data }); };
+    return [a, b];
+  };
+
+  const docA = createPersonalSyncDoc({
+    characters: [{ id: 'h1', name: 'Aldric', currentHp: 30, updatedAt: 100 }],
+    homebrew: { spells: [], items: [], feats: [], monsters: [] },
+    tombstones: { chars: {}, homebrew: {}, books: {} }
+  });
+  const docB = createPersonalSyncDoc({
+    characters: [],
+    homebrew: { spells: [], items: [], feats: [], monsters: [] },
+    tombstones: { chars: {}, homebrew: {}, books: {} }
+  });
+
+  const [chA, chB] = createChannelPair();
+  let statusA = null;
+  const unbindA = bindDataChannelToDoc(chA, docA, (s) => { statusA = s; });
+  const unbindB = bindDataChannelToDoc(chB, docB, () => {});
+  assert.equal(statusA.state, 'live', 'Already-open channel should fire handleOpen immediately');
+  assert.equal(docB.getMap('characters').get('h1').currentHp, 30);
+
+  // Subsequent incremental edit on docA propagates live to docB
+  docA.getMap('characters').set('h1', { id: 'h1', name: 'Aldric', currentHp: 14, updatedAt: 200 });
+  assert.equal(docB.getMap('characters').get('h1').currentHp, 14);
+
+  // Close event updates status
+  chA.onclose();
+  assert.equal(statusA.state, 'idle');
+
+  unbindA();
+  unbindB();
+  docA.destroy();
+  docB.destroy();
 });

@@ -238,7 +238,6 @@ const state = {
     lib_legal_notice: true,
     settings_sync: false,
     settings_sync_byo_server: true,
-    settings_sync_manual_json: true,
     settings_theme: false,
     settings_theme_custom_colors: true,
     settings_storage: false,
@@ -799,6 +798,23 @@ async function loadCharacters() {
   }
 }
 
+const __hesaviDataListeners = new Set();
+
+function onLocalDataChanged(fn) {
+  if (typeof fn !== 'function') return () => {};
+  __hesaviDataListeners.add(fn);
+  return () => __hesaviDataListeners.delete(fn);
+}
+
+function emitLocalDataChanged(kind) {
+  for (const fn of __hesaviDataListeners) {
+    try { fn(kind); } catch (_) {}
+  }
+  if (kind === 'characters' && typeof globalThis.__hesaviOnCharactersSaved === 'function') {
+    try { globalThis.__hesaviOnCharactersSaved(state.characters); } catch (_) {}
+  }
+}
+
 async function saveCharacters(skipVaultAutoSync) {
   try {
     const lastVaultTs = (state.vaultSync && Number(state.vaultSync.lastSyncAt)) || 0;
@@ -835,12 +851,10 @@ async function saveCharacters(skipVaultAutoSync) {
       }
     }
     try { localStorage.removeItem(STORAGE_KEY); } catch (e) {}
-    if (!skipVaultAutoSync && typeof globalThis.__hesaviOnCharactersSaved === 'function') {
-      try { globalThis.__hesaviOnCharactersSaved(validated); } catch (_) {}
-    }
   } catch (e) {
     // Ignore storage errors in restricted environments
   }
+  if (!skipVaultAutoSync) emitLocalDataChanged('characters');
 }
 
 // ============================================================================
@@ -1004,6 +1018,7 @@ async function saveSourcebookState(skipVaultAutoSync) {
       if (typeof updateVaultStatusDomBadge === 'function') updateVaultStatusDomBadge();
     }
   } catch (e) {}
+  if (!skipVaultAutoSync) emitLocalDataChanged('sourcebooks');
 }
 
 function rebuildActiveDB() {
@@ -1302,6 +1317,7 @@ async function saveHomebrew(skipVaultAutoSync) {
     // Ignore storage errors
   }
   syncHomebrewIntoDB();
+  if (!skipVaultAutoSync) emitLocalDataChanged('homebrew');
 }
 
 function syncHomebrewIntoDB() {
@@ -14148,6 +14164,8 @@ function toggleCharSort() {
 }
 
 function openCharacterSheet(charId) {
+  state.activeTab = 'characters';
+  state.searchDrawerOpen = false;
   state.activeCharacterId = charId;
   state.builder = null;
   state.desktopDualView = true;
@@ -21214,6 +21232,7 @@ function saveAppTheme(skipVaultAutoSync) {
     if (typeof saveVaultSyncConfig === 'function') saveVaultSyncConfig();
     if (typeof updateVaultStatusDomBadge === 'function') updateVaultStatusDomBadge();
   }
+  if (!skipVaultAutoSync) emitLocalDataChanged('theme');
 }
 
 function applyAppThemeToDom() {
@@ -21300,8 +21319,6 @@ function renderSettingsTab() {
   const _hs = document.getElementById('header-subtitle'); if (_hs) _hs.textContent = 'Arcane Vault sync, themes & local browser storage';
 
   const t = Object.assign({}, DEFAULT_APP_THEME, state.theme || {});
-  const syncPayload = (!isContainerCollapsed('settings_sync') && !isContainerCollapsed('settings_sync_manual_json')) ? JSON.stringify(buildFullSyncPayloadObject(), null, 2) : '';
-  const uploadedBookCount = (state.uploadedSourcebooks || []).length;
 
   const colorControls = [
     { key: 'bgColor', label: 'App Background', desc: 'Main canvas backdrop' },
@@ -21319,7 +21336,6 @@ function renderSettingsTab() {
   }
 
   const syncCollapsed = isContainerCollapsed('settings_sync');
-  const jsonCollapsed = isContainerCollapsed('settings_sync_manual_json');
   const themeCollapsed = isContainerCollapsed('settings_theme');
   const customColorsCollapsed = isContainerCollapsed('settings_theme_custom_colors');
 
@@ -21337,46 +21353,6 @@ function renderSettingsTab() {
         ${syncCollapsed ? '' : `
           <div class="p-3.5 space-y-3">
             ${renderArcaneVaultSyncCardHtml()}
-
-            <!-- ON-DEMAND OFFLINE JSON BACKUP -->
-            <div class="ddb-card-alt overflow-hidden">
-              <button type="button" onclick="toggleContainerCollapse('settings_sync_manual_json')" class="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left" aria-expanded="${!jsonCollapsed}">
-                <div class="min-w-0">
-                  <div class="text-xs font-bold text-white">Offline JSON Backup &amp; File Transfer</div>
-                  <div class="text-[11px] text-slate-400">Export, import, or copy portable <code>.json</code> backup files</div>
-                </div>
-                ${uiChevronSvg(!jsonCollapsed)}
-              </button>
-              ${jsonCollapsed ? '' : `
-                <div class="p-3.5 border-t border-[#2a303c] space-y-3">
-                  <div class="ddb-card p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div class="space-y-1">
-                      <div class="text-xs font-bold text-white">Export Full Backup (.json)</div>
-                      <p class="ui-num text-[11px] text-slate-400">${state.characters.length} heroes &bull; ${getTotalHomebrewCount()} homebrew &bull; ${uploadedBookCount} packs</p>
-                      <label class="inline-flex items-center gap-2 text-[11px] text-slate-300 pt-0.5 cursor-pointer">
-                        <input type="checkbox" ${state.syncIncludeSourcebooks !== false ? 'checked' : ''} onchange="state.syncIncludeSourcebooks=this.checked; renderApp();" class="accent-[#c53131]" />
-                        <span>Include uploaded sourcebooks</span>
-                      </label>
-                    </div>
-                    <button type="button" onclick="downloadAllCharactersJson()" class="px-3.5 py-2 rounded-xl ddb-btn-primary text-xs font-extrabold shrink-0">Download .JSON</button>
-                  </div>
-
-                  <div class="ddb-card p-3 space-y-2">
-                    <div class="text-xs font-bold text-white">Import Backup (.json)</div>
-                    <p class="text-[11px] text-slate-400">Merges heroes, homebrew, packs, and theme without overwriting unrelated characters.</p>
-                    <input id="sync-file-input" type="file" accept=".json,application/json" onchange="handleSyncFileUpload(this)" class="text-xs text-slate-300 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-[#232833] file:text-white hover:file:bg-[#2e3543]" />
-                  </div>
-
-                  <div class="ddb-card p-3 space-y-2">
-                    <div class="flex items-center justify-between gap-2">
-                      <span class="text-xs font-bold text-white">Clipboard Sync JSON</span>
-                      <button type="button" onclick="copySyncTextNow()" class="px-3 py-1 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-xs font-bold text-amber-400">Copy JSON</button>
-                    </div>
-                    <textarea id="sync-json-textarea" rows="5" class="w-full p-2.5 rounded-xl bg-[#14171f] border border-[#323949] font-mono text-[11px] text-slate-200">${escHtml(syncPayload)}</textarea>
-                  </div>
-                </div>
-              `}
-            </div>
           </div>
         `}
       </div>
@@ -21511,11 +21487,6 @@ function renderSyncTab() {
   return renderSettingsTab();
 }
 
-function downloadAllCharactersJson() {
-  const payload = JSON.stringify(buildFullSyncPayloadObject(), null, 2);
-  triggerJsonDownload(payload, `hesavi_compendium_sync_${new Date().toISOString().slice(0,10)}.json`);
-}
-
 function exportSingleCharacterJson(charId) {
   const ch = state.characters.find(x => x.id === charId);
   if (!ch) return;
@@ -21539,126 +21510,6 @@ function triggerJsonDownload(content, filename) {
   document.body.removeChild(a);
   URL.revokeObjectURL(url);
   showStatusToast(`Exported ${filename}!`);
-}
-
-function copySyncTextNow() {
-  const ta = document.getElementById('sync-json-textarea');
-  if (ta) copyTextToClipboard(ta.value, 'Sync JSON copied to clipboard!');
-}
-
-function handleSyncFileUpload(inputEl) {
-  const file = inputEl.files && inputEl.files[0];
-  if (!file) return;
-  if (file.size > GUARDRAIL_CONFIG.MAX_SOURCEBOOK_FILE_BYTES) {
-    showStatusToast(`Sync file (${(file.size / (1024 * 1024)).toFixed(2)} MB) exceeds the 10 MB per-file guardrail limit.`);
-    inputEl.value = '';
-    return;
-  }
-  const reader = new FileReader();
-  reader.onload = (e) => {
-    const text = e.target.result;
-    const ta = document.getElementById('sync-json-textarea');
-    if (ta) ta.value = text;
-    importCharactersFromJsonString(text, 'merge');
-  };
-  reader.readAsText(file);
-}
-
-function importSyncFromTextarea(mode) {
-  const ta = document.getElementById('sync-json-textarea');
-  if (!ta) return;
-  importCharactersFromJsonString(ta.value, mode);
-}
-
-function importCharactersFromJsonString(rawStr, mode) {
-  try {
-    const parsed = safeJsonParse(rawStr, null);
-    if (!parsed || typeof parsed !== 'object') {
-      showStatusToast('Invalid or malformed JSON — import aborted.');
-      return;
-    }
-    const rawIncoming = Array.isArray(parsed)
-      ? parsed
-      : (Array.isArray(parsed.characters)
-        ? parsed.characters
-        : (isPlainObject(parsed) && parsed.id && parsed.name ? [parsed] : []));
-
-    const incoming = sanitizeCharactersArray(rawIncoming);
-
-    if (mode === 'replace') {
-      state.characters = incoming.slice(0, GUARDRAIL_CONFIG.MAX_CHARACTERS);
-    } else {
-      incoming.forEach(inc => {
-        if (!inc || !inc.id) return;
-        const idx = state.characters.findIndex(x => x.id === inc.id);
-        if (idx >= 0) state.characters[idx] = inc;
-        else if (state.characters.length < GUARDRAIL_CONFIG.MAX_CHARACTERS) {
-          state.characters.push(inc);
-        }
-      });
-    }
-
-    if (parsed && isPlainObject(parsed.homebrew)) {
-      const validatedHb = validateHomebrewSchema(parsed.homebrew);
-      if (mode === 'replace') {
-        state.homebrew = validatedHb;
-      } else {
-        ['spells', 'items', 'feats', 'monsters'].forEach(cat => {
-          validatedHb[cat].forEach(item => {
-            const k = item.key || item.name.toLowerCase();
-            const existingIdx = state.homebrew[cat].findIndex(x => (x.key || x.name.toLowerCase()) === k);
-            if (existingIdx >= 0) state.homebrew[cat][existingIdx] = item;
-            else if (getTotalHomebrewCount() < GUARDRAIL_CONFIG.MAX_HOMEBREW_ENTRIES) {
-              state.homebrew[cat].push(item);
-            }
-          });
-        });
-      }
-    }
-
-    if (parsed && Array.isArray(parsed.uploadedSourcebooks)) {
-      const validPacks = parsed.uploadedSourcebooks.map(validateSourcebookPackSchema).filter(Boolean);
-      if (mode === 'replace') {
-        state.uploadedSourcebooks = validPacks;
-      } else {
-        validPacks.forEach(pack => {
-          const bName = normalizeSourcebookName(pack.bookName);
-          const idx = (state.uploadedSourcebooks || []).findIndex(
-            p => normalizeSourcebookName(p.bookName).toLowerCase() === bName.toLowerCase()
-          );
-          if (idx >= 0) state.uploadedSourcebooks[idx] = pack;
-          else state.uploadedSourcebooks.push(pack);
-        });
-      }
-    }
-
-    if (parsed && Array.isArray(parsed.removedSourcebooks)) {
-      if (mode === 'replace') {
-        state.removedSourcebooks = parsed.removedSourcebooks;
-      } else {
-        parsed.removedSourcebooks.forEach(rem => {
-          const cleanRem = normalizeSourcebookName(rem);
-          if (!state.removedSourcebooks.some(r => normalizeSourcebookName(r).toLowerCase() === cleanRem.toLowerCase())) {
-            state.removedSourcebooks.push(cleanRem);
-          }
-        });
-      }
-    }
-
-    if (parsed && parsed.theme && typeof parsed.theme === 'object') {
-      state.theme = Object.assign({}, DEFAULT_APP_THEME, parsed.theme);
-      saveAppTheme();
-    }
-
-    saveSourcebookState();
-    saveHomebrew();
-    saveCharacters();
-    const syncedBooksCount = (parsed && Array.isArray(parsed.uploadedSourcebooks)) ? parsed.uploadedSourcebooks.length : 0;
-    showStatusToast(`Synced ${incoming.length} character(s)${syncedBooksCount ? `, ${syncedBooksCount} sourcebook(s)` : ''} & settings!`);
-    renderApp();
-  } catch (err) {
-    showStatusToast('Could not parse JSON — please check the sync text.');
-  }
 }
 
 function captureActiveInputFocus() {
@@ -22695,6 +22546,7 @@ function recordVaultTombstone(category, idOrKey) {
   state.vaultSync.lastLocalEditAt = nowTs;
   saveVaultSyncConfig();
   if (typeof updateVaultStatusDomBadge === 'function') updateVaultStatusDomBadge();
+  emitLocalDataChanged('tombstones');
 }
 
 function formatVaultRelativeTime(ts) {
@@ -22879,6 +22731,9 @@ async function mergeRemoteVaultIntoLocal(remoteState, remoteBooksArr, opts = {})
   await saveSourcebookState(true);
   rebuildActiveDB();
   await refreshStorageEstimate();
+  if (typeof globalThis.__hesaviOnRemoteCharactersMerged === 'function') {
+    try { globalThis.__hesaviOnRemoteCharactersMerged(); } catch (_) {}
+  }
 
   return {
     mergedChars: state.characters.length,
@@ -23729,14 +23584,27 @@ async function bootHesaviApp() {
       const params = new URLSearchParams(window.location.search);
       const pairParam = params.get('pair');
       const campaignParam = params.get('campaign');
+      let consumedDeepLink = false;
       if (pairParam && pairParam.trim().length >= 4) {
         globalThis.__hesaviPendingPairCode = pairParam.trim().toLowerCase();
         state.activeTab = 'vault';
         state.vaultSubTab = 'settings';
         if (state.collapsedContainers) state.collapsedContainers.settings_sync = false;
+        consumedDeepLink = true;
       } else if (campaignParam && campaignParam.trim().length >= 4) {
         globalThis.__hesaviPendingCampaignCode = campaignParam.trim().toLowerCase();
         state.activeTab = 'campaign';
+        consumedDeepLink = true;
+      }
+      if (consumedDeepLink) {
+        try {
+          if (window.history && typeof window.history.replaceState === 'function' && window.location.href) {
+            const cleanUrl = new URL(window.location.href);
+            cleanUrl.searchParams.delete('pair');
+            cleanUrl.searchParams.delete('campaign');
+            window.history.replaceState({}, '', cleanUrl.toString());
+          }
+        } catch (_) {}
       }
     }
   } catch (_) {}
@@ -23771,6 +23639,21 @@ async function bootHesaviApp() {
       syncWithArcaneVaultNow({ pullOnly: true, forceBooks: false, silent: true });
     }, 400);
   }
+  try {
+    const rawP2p = (typeof localStorage !== 'undefined' && localStorage)
+      ? localStorage.getItem('dnd5e_companion_p2p_sync_v1')
+      : '';
+    const p2pCfg = rawP2p ? JSON.parse(rawP2p) : null;
+    const shouldResumeP2p = Boolean(
+      globalThis.__hesaviPendingPairCode ||
+      (p2pCfg && p2pCfg.enabled && p2pCfg.pairCode && String(p2pCfg.pairCode).trim().length >= 4)
+    );
+    if (shouldResumeP2p && typeof globalThis.__hesaviResumeP2PBackground === 'function') {
+      setTimeout(() => {
+        globalThis.__hesaviResumeP2PBackground();
+      }, 350);
+    }
+  } catch (_) {}
   try {
     const activeCampId = (typeof localStorage !== 'undefined' && localStorage)
       ? localStorage.getItem('dnd5e_companion_active_campaign_v1')
@@ -23890,7 +23773,6 @@ const __HESAVI_GLOBALS = {
   copyCharInvItemToRoll20,
   copyItemByNameToRoll20,
   copySpellByKeyToRoll20,
-  copySyncTextNow,
   copyTextToClipboard,
   copyToRoll20,
   countNormalizedPackEntries,
@@ -23907,7 +23789,6 @@ const __HESAVI_GLOBALS = {
   deriveVaultAesKey,
   disconnectArcaneVault,
   doesItemRequireAttunement,
-  downloadAllCharactersJson,
   encryptVaultObject,
   ensureDomainSpellsInDB,
   escHtml,
@@ -23999,12 +23880,9 @@ const __HESAVI_GLOBALS = {
   handleBuilderAvatarUpload,
   handleSheetAvatarUpload,
   handleSourcebookFilesUpload,
-  handleSyncFileUpload,
   hideAbbrTagPopover,
   hideRollToast,
   idbStorage,
-  importCharactersFromJsonString,
-  importSyncFromTextarea,
   inferSpellEffectSummaryFromDesc,
   inferSpellSaveOrAttackFromDesc,
   initMobileSwipeNavigation,
@@ -24336,6 +24214,16 @@ globalThis.__hesaviMountP2PPanel = () => {
     });
 };
 
+globalThis.__hesaviResumeP2PBackground = () => {
+  import('../ui/p2p-sync-panel.js')
+    .then((mod) => {
+      if (mod && typeof mod.resumePersonalP2PInBackground === 'function') {
+        mod.resumePersonalP2PInBackground(globalThis.HesaviApp);
+      }
+    })
+    .catch(() => {});
+};
+
 globalThis.__hesaviMountCampaignHub = () => {
   const root = document.getElementById('hesavi-campaign-root');
   if (!root) return;
@@ -24368,6 +24256,8 @@ globalThis.HesaviApp = {
   showStatusToast,
   buildFullSyncPayloadObject,
   mergeRemoteVaultIntoLocal,
+  onLocalDataChanged,
+  emitLocalDataChanged,
   saveCharacters,
   saveHomebrew,
   saveSourcebookState,

@@ -1,4 +1,9 @@
-import { createPersonalSyncDoc, extractPersonalSyncState } from '../sync/crdt-store.js';
+import {
+  createPersonalSyncDoc,
+  extractPersonalSyncState,
+  openPersonalSyncDoc,
+  seedPersonalSyncDoc
+} from '../sync/crdt-store.js';
 import { connectP2PRoom, loadRtcConfig, saveRtcConfig } from '../sync/p2p-transport.js';
 import {
   createOfflineQrHost,
@@ -7,6 +12,8 @@ import {
   scanQrFromVideo
 } from '../sync/offline-qr-transport.js';
 import { downloadSnapshotFile, readSnapshotFile } from '../sync/snapshot-file.js';
+
+export const P2P_SYNC_STORAGE_KEY = 'dnd5e_companion_p2p_sync_v1';
 
 const uiState = {
   pairCode: '',
@@ -25,10 +32,47 @@ const uiState = {
 };
 
 let _activeRoom = null;
+let _activeDocHandle = null;
 let _activeDoc = null;
 let _activeOffline = null;
 let _activeScanner = null;
 let _mergeTimer = null;
+let _pushTimer = null;
+let _unsubLocal = null;
+let _activeRoomKey = '';
+let _connectingKey = '';
+let _sessionSeq = 0;
+let _hasMergedOnce = false;
+let _lastMergedCharCount = -1;
+
+export function loadP2PSyncConfig() {
+  try {
+    const raw = globalThis.localStorage && globalThis.localStorage.getItem(P2P_SYNC_STORAGE_KEY);
+    const parsed = raw ? JSON.parse(raw) : null;
+    if (parsed && typeof parsed === 'object') {
+      return {
+        pairCode: String(parsed.pairCode || '').trim().toLowerCase(),
+        includeBooks: Boolean(parsed.includeBooks),
+        enabled: Boolean(parsed.enabled)
+      };
+    }
+  } catch (_) {}
+  return { pairCode: '', includeBooks: false, enabled: false };
+}
+
+export function saveP2PSyncConfig(cfg = {}) {
+  const clean = {
+    pairCode: String(cfg.pairCode || '').trim().toLowerCase(),
+    includeBooks: Boolean(cfg.includeBooks),
+    enabled: Boolean(cfg.enabled)
+  };
+  try {
+    if (globalThis.localStorage) {
+      globalThis.localStorage.setItem(P2P_SYNC_STORAGE_KEY, JSON.stringify(clean));
+    }
+  } catch (_) {}
+  return clean;
+}
 
 function esc(str) {
   return String(str || '')
@@ -69,15 +113,98 @@ function buildLocalSyncSnapshot(app, includeBooks) {
   };
 }
 
+function computeLocalStateFingerprint(app) {
+  const s = app && app.state ? app.state : {};
+  try {
+    return JSON.stringify({
+      characters: s.characters || [],
+      homebrew: s.homebrew || {},
+      removedSourcebooks: s.removedSourcebooks || [],
+      tombstones: (s.vaultSync && s.vaultSync.tombstones) || {}
+    });
+  } catch (_) {
+    return String(Date.now());
+  }
+}
+
+function hasNewerLocalThanDoc(app, doc) {
+  const s = app && app.state ? app.state : {};
+  const yChars = doc.getMap('characters');
+  for (const ch of s.characters || []) {
+    if (!ch || !ch.id) continue;
+    const docCh = yChars.get(ch.id);
+    if (!docCh || Number(ch.updatedAt || 0) > Number(docCh.updatedAt || 0)) return true;
+  }
+  const yHb = doc.getMap('homebrew');
+  const hb = s.homebrew || {};
+  for (const cat of ['spells', 'items', 'feats', 'monsters']) {
+    for (const item of hb[cat] || []) {
+      const rawKey = String((item && (item.key || item.name)) || '').toLowerCase();
+      if (!rawKey) continue;
+      const docItem = yHb.get(`${cat}:${rawKey}`);
+      if (!docItem || Number(item.updatedAt || 0) > Number(docItem.updatedAt || 0)) return true;
+    }
+  }
+  return false;
+}
+
+function detachLocalPushListener() {
+  if (_pushTimer) {
+    clearTimeout(_pushTimer);
+    _pushTimer = null;
+  }
+  if (typeof _unsubLocal === 'function') {
+    try { _unsubLocal(); } catch (_) {}
+    _unsubLocal = null;
+  }
+}
+
+function attachLocalPushListener(app, doc) {
+  detachLocalPushListener();
+  if (!app || typeof app.onLocalDataChanged !== 'function' || !doc) return;
+  _unsubLocal = app.onLocalDataChanged(() => {
+    if (_activeDoc !== doc) return;
+    if (_pushTimer) clearTimeout(_pushTimer);
+    _pushTimer = setTimeout(() => {
+      _pushTimer = null;
+      if (_activeDoc !== doc) return;
+      try {
+        seedPersonalSyncDoc(doc, buildLocalSyncSnapshot(app, uiState.includeBooks), {
+          includeBooks: uiState.includeBooks
+        });
+      } catch (_) {}
+    }, 60);
+  });
+}
+
 function scheduleMergeIntoApp(app, doc) {
   if (_mergeTimer) clearTimeout(_mergeTimer);
   _mergeTimer = setTimeout(async () => {
     _mergeTimer = null;
+    if (_activeDoc !== doc) return;
     try {
+      const beforeFp = computeLocalStateFingerprint(app);
       const merged = extractPersonalSyncState(doc);
       await app.mergeRemoteVaultIntoLocal(merged, merged.uploadedSourcebooks, { preferRemote: false });
-      app.showStatusToast(`P2P synced ${merged.characters.length} character(s)!`);
-      app.renderApp();
+
+      if (_activeDoc === doc && hasNewerLocalThanDoc(app, doc)) {
+        seedPersonalSyncDoc(doc, buildLocalSyncSnapshot(app, uiState.includeBooks), {
+          includeBooks: uiState.includeBooks
+        });
+      }
+
+      const afterFp = computeLocalStateFingerprint(app);
+      const count = (app.state && Array.isArray(app.state.characters)) ? app.state.characters.length : merged.characters.length;
+      if (!_hasMergedOnce || count !== _lastMergedCharCount) {
+        if (typeof app.showStatusToast === 'function') {
+          app.showStatusToast(`P2P synced ${count} character(s)!`);
+        }
+      }
+      _hasMergedOnce = true;
+      _lastMergedCharCount = count;
+      if (afterFp !== beforeFp && typeof app.renderApp === 'function') {
+        app.renderApp();
+      }
     } catch (err) {
       uiState.statusState = 'error';
       uiState.statusText = err && err.message ? err.message : 'Merge failed';
@@ -87,36 +214,144 @@ function scheduleMergeIntoApp(app, doc) {
 }
 
 async function stopActiveSessions() {
+  _sessionSeq++;
+  _activeRoomKey = '';
+  _connectingKey = '';
+  _hasMergedOnce = false;
+  _lastMergedCharCount = -1;
+  detachLocalPushListener();
+  if (_mergeTimer) {
+    clearTimeout(_mergeTimer);
+    _mergeTimer = null;
+  }
   if (_activeScanner) {
     _activeScanner.stop();
     _activeScanner = null;
     uiState.scanning = false;
   }
   if (_activeRoom) {
-    await _activeRoom.destroy().catch(() => {});
+    const r = _activeRoom;
     _activeRoom = null;
+    await r.destroy().catch(() => {});
   }
   if (_activeOffline) {
-    _activeOffline.destroy();
+    const o = _activeOffline;
     _activeOffline = null;
+    o.destroy();
   }
-  if (_activeDoc) {
-    _activeDoc.destroy();
+  if (_activeDocHandle) {
+    const h = _activeDocHandle;
+    _activeDocHandle = null;
     _activeDoc = null;
+    await h.destroy().catch(() => {});
+  } else if (_activeDoc) {
+    const d = _activeDoc;
+    _activeDoc = null;
+    d.destroy();
   }
 }
 
+export async function startPersonalP2PSession(
+  code,
+  app,
+  { includeBooks = uiState.includeBooks, persist = true, transportFactory = null } = {}
+) {
+  const cleanCode = String(code || '').trim().toLowerCase();
+  if (cleanCode.length < 4) throw new Error('Enter a room code with at least 4 characters.');
+  const incBooks = Boolean(includeBooks);
+  const key = `${cleanCode}:${incBooks ? '1' : '0'}`;
+
+  if ((_activeRoom && _activeRoomKey === key) || _connectingKey === key) {
+    return _activeRoom;
+  }
+
+  await stopActiveSessions();
+  const mySeq = ++_sessionSeq;
+  _connectingKey = key;
+  uiState.pairCode = cleanCode;
+  uiState.includeBooks = incBooks;
+  if (persist) {
+    saveP2PSyncConfig({ pairCode: cleanCode, includeBooks: incBooks, enabled: true });
+  }
+
+  const docHandle = openPersonalSyncDoc(cleanCode, { persist });
+  await docHandle.ready;
+  if (mySeq !== _sessionSeq) {
+    await docHandle.destroy().catch(() => {});
+    return null;
+  }
+
+  const doc = docHandle.doc;
+  seedPersonalSyncDoc(doc, buildLocalSyncSnapshot(app, incBooks), { includeBooks: incBooks });
+  doc.on('update', (_u, origin) => {
+    if (origin === 'remote') scheduleMergeIntoApp(app, doc);
+  });
+
+  _activeDocHandle = docHandle;
+  _activeDoc = doc;
+  _activeRoomKey = key;
+  attachLocalPushListener(app, doc);
+
+  _activeRoom = connectP2PRoom({
+    roomId: cleanCode,
+    secret: cleanCode,
+    doc,
+    transportFactory,
+    onStatus: ({ state, text }) => {
+      if (mySeq !== _sessionSeq) return;
+      uiState.statusState = state;
+      uiState.statusText = text;
+      renderIntoCurrentRoot(app);
+    }
+  });
+  _connectingKey = '';
+
+  if (typeof window !== 'undefined' && window.location) {
+    uiState.pairUrl = buildPairLink(cleanCode);
+    uiState.qrSvg = renderQrSvg(uiState.pairUrl);
+  }
+  renderIntoCurrentRoot(app);
+  return _activeRoom;
+}
+
+export async function stopPersonalP2PSession({ disableAutoReconnect = true, persist = true } = {}) {
+  await stopActiveSessions();
+  uiState.qrSvg = '';
+  uiState.pairUrl = '';
+  uiState.statusState = 'idle';
+  uiState.statusText = 'Disconnected';
+  if (disableAutoReconnect && persist) {
+    saveP2PSyncConfig({ pairCode: uiState.pairCode, includeBooks: uiState.includeBooks, enabled: false });
+  }
+}
+
+export async function resumePersonalP2PInBackground(app, opts = {}) {
+  if (!app) return null;
+  const cfg = loadP2PSyncConfig();
+  if (globalThis.__hesaviPendingPairCode) {
+    const code = String(globalThis.__hesaviPendingPairCode).trim().toLowerCase();
+    globalThis.__hesaviPendingPairCode = '';
+    if (code.length >= 4) {
+      return startPersonalP2PSession(code, app, Object.assign({ includeBooks: cfg.includeBooks }, opts));
+    }
+  }
+  if (cfg.enabled && cfg.pairCode && cfg.pairCode.length >= 4) {
+    uiState.pairCode = uiState.pairCode || cfg.pairCode;
+    uiState.includeBooks = cfg.includeBooks;
+    if (!_activeRoom && !_activeOffline && !_connectingKey) {
+      return startPersonalP2PSession(cfg.pairCode, app, Object.assign({ includeBooks: cfg.includeBooks }, opts));
+    }
+  }
+  return _activeRoom;
+}
+
 function renderIntoCurrentRoot(app) {
+  if (typeof document === 'undefined') return;
   const root = document.getElementById('hesavi-p2p-sync-root');
   if (root) renderPanel(root, app);
 }
 
 function renderPanel(root, app) {
-  if (globalThis.__hesaviPendingPairCode && !uiState.pairCode) {
-    uiState.pairCode = String(globalThis.__hesaviPendingPairCode).trim().toLowerCase();
-    globalThis.__hesaviPendingPairCode = '';
-  }
-
   const rtcCfg = loadRtcConfig();
   const pillCls = uiState.statusState === 'live'
     ? 'is-live'
@@ -181,6 +416,7 @@ function renderPanel(root, app) {
             <button type="button" id="hesavi-off-host-tab" class="px-2.5 py-1 rounded-lg text-[11px] font-bold border ${uiState.offlineMode === 'host' ? 'bg-sky-600 border-sky-400 text-white' : 'bg-[#1b1f27] border-[#323949] text-slate-300'}">Host Offline (Show QR)</button>
             <button type="button" id="hesavi-off-join-tab" class="px-2.5 py-1 rounded-lg text-[11px] font-bold border ${uiState.offlineMode === 'join' ? 'bg-sky-600 border-sky-400 text-white' : 'bg-[#1b1f27] border-[#323949] text-slate-300'}">Join Offline (Scan / Paste)</button>
           </div>
+          <p class="text-[11px] text-amber-200/90">Changes sync live while both tabs stay open; refreshing closes raw offline LAN links (use Room Code / QR above for auto-reconnect on reload).</p>
           ${uiState.offlineMode === 'host' ? `
             <p class="text-[11px] text-slate-400">Works on local Wi-Fi or a phone hotspot with zero internet. Generate an offer QR, let the other device answer, then paste or scan their reply.</p>
             <button type="button" id="hesavi-off-host-start" class="px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-xs font-bold text-white">Generate Offline Offer QR</button>
@@ -239,7 +475,10 @@ function bindEvents(root, app) {
   }
   const booksChk = root.querySelector('#hesavi-p2p-books-chk');
   if (booksChk) {
-    booksChk.addEventListener('change', () => { uiState.includeBooks = booksChk.checked; });
+    booksChk.addEventListener('change', () => {
+      uiState.includeBooks = booksChk.checked;
+      saveP2PSyncConfig({ pairCode: uiState.pairCode, includeBooks: uiState.includeBooks, enabled: Boolean(_activeRoom) });
+    });
   }
 
   const genBtn = root.querySelector('#hesavi-p2p-gen-btn');
@@ -254,11 +493,7 @@ function bindEvents(root, app) {
   if (startBtn) {
     startBtn.addEventListener('click', async () => {
       if (_activeRoom) {
-        await stopActiveSessions();
-        uiState.qrSvg = '';
-        uiState.pairUrl = '';
-        uiState.statusState = 'idle';
-        uiState.statusText = 'Disconnected';
+        await stopPersonalP2PSession({ disableAutoReconnect: true });
         renderPanel(root, app);
         return;
       }
@@ -267,25 +502,11 @@ function bindEvents(root, app) {
         app.showStatusToast('Enter a room code with at least 4 characters.');
         return;
       }
-      uiState.pairCode = code;
-      const doc = createPersonalSyncDoc(buildLocalSyncSnapshot(app, uiState.includeBooks), { includeBooks: uiState.includeBooks });
-      doc.on('update', (_u, origin) => {
-        if (origin === 'remote') scheduleMergeIntoApp(app, doc);
-      });
-      _activeDoc = doc;
-      _activeRoom = connectP2PRoom({
-        roomId: code,
-        secret: code,
-        doc,
-        onStatus: ({ state, text }) => {
-          uiState.statusState = state;
-          uiState.statusText = text;
-          renderIntoCurrentRoot(app);
-        }
-      });
-      uiState.pairUrl = buildPairLink(code);
-      uiState.qrSvg = renderQrSvg(uiState.pairUrl);
-      renderPanel(root, app);
+      try {
+        await startPersonalP2PSession(code, app, { includeBooks: uiState.includeBooks });
+      } catch (err) {
+        app.showStatusToast(err && err.message ? err.message : 'Could not start P2P sync.');
+      }
     });
   }
 
@@ -347,6 +568,7 @@ function bindEvents(root, app) {
           ? env.data.uploadedSourcebooks
           : null;
         await app.mergeRemoteVaultIntoLocal(env.data, books, { preferRemote: false });
+        if (typeof app.emitLocalDataChanged === 'function') app.emitLocalDataChanged('import');
         app.showStatusToast('Imported & merged .hesavi-sync snapshot!');
         app.renderApp();
       } catch (err) {
@@ -366,12 +588,15 @@ function bindEvents(root, app) {
   if (hostStart) {
     hostStart.addEventListener('click', async () => {
       await stopActiveSessions();
+      const mySeq = ++_sessionSeq;
       const doc = createPersonalSyncDoc(buildLocalSyncSnapshot(app, uiState.includeBooks), { includeBooks: uiState.includeBooks });
       doc.on('update', (_u, origin) => { if (origin === 'remote') scheduleMergeIntoApp(app, doc); });
       _activeDoc = doc;
+      attachLocalPushListener(app, doc);
       _activeOffline = await createOfflineQrHost(doc, {
         iceServers: [],
         onStatus: ({ state, text }) => {
+          if (mySeq !== _sessionSeq) return;
           uiState.statusState = state;
           uiState.statusText = text;
           renderIntoCurrentRoot(app);
@@ -404,12 +629,15 @@ function bindEvents(root, app) {
       if (!offer.trim()) return;
       try {
         await stopActiveSessions();
+        const mySeq = ++_sessionSeq;
         const doc = createPersonalSyncDoc(buildLocalSyncSnapshot(app, uiState.includeBooks), { includeBooks: uiState.includeBooks });
         doc.on('update', (_u, origin) => { if (origin === 'remote') scheduleMergeIntoApp(app, doc); });
         _activeDoc = doc;
+        attachLocalPushListener(app, doc);
         _activeOffline = await joinOfflineQrHost(offer.trim(), doc, {
           iceServers: [],
           onStatus: ({ state, text }) => {
+            if (mySeq !== _sessionSeq) return;
             uiState.statusState = state;
             uiState.statusText = text;
             renderIntoCurrentRoot(app);
@@ -465,5 +693,24 @@ function bindEvents(root, app) {
 
 export function mountP2PSyncPanel(root, app) {
   if (!root || !app) return;
+  const cfg = loadP2PSyncConfig();
+  if (!uiState.pairCode && cfg.pairCode) {
+    uiState.pairCode = cfg.pairCode;
+    uiState.includeBooks = cfg.includeBooks;
+  }
   renderPanel(root, app);
+
+  if (globalThis.__hesaviPendingPairCode) {
+    const code = String(globalThis.__hesaviPendingPairCode).trim().toLowerCase();
+    globalThis.__hesaviPendingPairCode = '';
+    if (code.length >= 4) {
+      startPersonalP2PSession(code, app, { includeBooks: cfg.includeBooks }).catch((err) => {
+        app.showStatusToast(err && err.message ? err.message : 'Could not start P2P pair.');
+      });
+      return;
+    }
+  }
+  if (cfg.enabled && cfg.pairCode && !_activeRoom && !_activeOffline && !_connectingKey) {
+    resumePersonalP2PInBackground(app).catch(() => {});
+  }
 }

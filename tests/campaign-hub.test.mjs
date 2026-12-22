@@ -8,6 +8,7 @@ import {
   MAX_ROSTER_AVATAR_BYTES,
   addSharedListItem,
   buildPartyCardSnapshot,
+  computeMonsterInitBonus,
   decodeCampaignSnapshot,
   encodeCampaignSnapshot,
   getDmPrivateNotes,
@@ -17,6 +18,7 @@ import {
   getSharedDiceFeed,
   getSharedList,
   importCampaignSnapshotData,
+  nextInitiativeMonsterLabel,
   removeSharedListItem,
   revealHiddenMonster,
   setDmPrivateNotes,
@@ -399,4 +401,74 @@ test('5. Shared Quests, Party Loot, Notes CRUD and .hesavi-campaign snapshot rou
 
   await srcDocs.destroy();
   await destDocs.destroy();
+});
+
+test('6. Monster init helpers, monsterName preservation, and multi-listener onLocalDataChanged in Campaign session', async () => {
+  assert.equal(computeMonsterInitBonus({ dex: 14 }), 2);
+  assert.equal(computeMonsterInitBonus({ dex: 8 }), -1);
+  assert.equal(computeMonsterInitBonus({}), 0);
+
+  assert.equal(nextInitiativeMonsterLabel([], 'Goblin'), 'Goblin');
+  assert.equal(nextInitiativeMonsterLabel([{ name: 'Goblin' }], 'Goblin'), 'Goblin 2');
+  assert.equal(nextInitiativeMonsterLabel([{ name: 'Goblin' }, { name: 'Goblin 2' }], 'Goblin'), 'Goblin 3');
+
+  const dmDocs = openCampaignDocs('mon-meta-room', { isDM: true, persist: false });
+  upsertInitiativeEntry(dmDocs.sharedDoc, {
+    id: 'm1',
+    name: 'Goblin 2',
+    init: 14,
+    hp: 7,
+    maxHp: 7,
+    ac: 15,
+    type: 'npc',
+    monsterName: 'Goblin'
+  });
+  assert.equal(getInitiativeState(dmDocs.sharedDoc).entries[0].monsterName, 'Goblin');
+
+  const hidden = upsertHiddenMonster(dmDocs.dmOnlyDoc, {
+    id: 'hid_ogre',
+    name: 'Ogre',
+    cr: '2',
+    ac: 11,
+    hp: 59,
+    maxHp: 59,
+    init: 9
+  });
+  const revealed = revealHiddenMonster(dmDocs.dmOnlyDoc, dmDocs.sharedDoc, hidden.id);
+  assert.equal(revealed.monsterName, 'Ogre');
+  await dmDocs.destroy();
+
+  // Verify openCampaignSession uses app.onLocalDataChanged without blocking other listeners
+  await withMockLocalStorage(async () => {
+    const listeners = new Set();
+    let otherListenerCalls = 0;
+    listeners.add((kind) => { if (kind === 'characters') otherListenerCalls++; });
+    const hero = { id: 'c_k', name: 'Kael', level: 3, currentHp: 24, maxHp: 24, updatedAt: 100 };
+    const app = {
+      state: { characters: [hero] },
+      onLocalDataChanged: (fn) => { listeners.add(fn); return () => listeners.delete(fn); },
+      computeTotalAbilities: () => ({ STR: 14, DEX: 14, CON: 12, INT: 10, WIS: 12, CHA: 10 }),
+      computeArmorClass: () => 15,
+      getEffectiveProfBonus: () => 2,
+      getCharClassLevel: () => 0,
+      getSkillBonus: () => 1,
+      getAllEffectiveFeats: () => [],
+      formatCharacterClassSummary: () => 'Fighter 3'
+    };
+
+    const sess = await openCampaignSession(
+      { id: 'c_multi', roomCode: 'multi-list', name: 'Multi', role: 'player', linkedCharId: 'c_k' },
+      app,
+      { autoConnect: false, persist: false }
+    );
+    assert.equal(getPartyRoster(sess.sharedDoc)[0].hp, 24);
+
+    hero.currentHp = 11;
+    hero.updatedAt = 250;
+    listeners.forEach((fn) => fn('characters'));
+    assert.equal(otherListenerCalls, 1, 'Other subscribers on onLocalDataChanged must still fire');
+    assert.equal(getPartyRoster(sess.sharedDoc)[0].hp, 11, 'Campaign roster should update via onLocalDataChanged');
+
+    await closeCampaignSession();
+  });
 });
