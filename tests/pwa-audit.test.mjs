@@ -242,7 +242,7 @@ test('11. Pull-to-refresh, status bar viewport, and unified FAB dock audit', () 
   assert.ok(!badgeFn.includes('.className ='), 'updateGameLogBadge must not clobber .ui-fab-btn className');
 
   const swSrc = fs.readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
-  assert.ok(swSrc.includes('hesavi-arcane-compendium-v21'), 'sw.js cache version should be bumped to v21');
+  assert.ok(swSrc.includes('hesavi-arcane-compendium-v22'), 'sw.js cache version should be bumped to v22');
 });
 
 test('12. Live DOMContentLoaded boot smoke test renders Characters immediately without clicking', async () => {
@@ -637,3 +637,142 @@ test('16. Mobile compact vitals default, clickable pills, and abbreviated intera
   mob.sandbox.hideAbbrTagPopover();
   assert.ok(!mob.elements['ui-tag-tooltip'].classList.contains('is-visible'));
 });
+
+test('17. Multi-dice Custom Pool Roller, Crit toggle, Game Log & Reroll', async () => {
+  const vm = await import('node:vm');
+  const scripts = [...indexHtml.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
+  const listeners = {};
+  const elements = {};
+  const makeEl = (id) => {
+    if (!elements[id]) {
+      elements[id] = {
+        id, innerHTML: '', textContent: '', value: '', title: '', style: { setProperty() {} }, className: '',
+        classList: {
+          _set: new Set(),
+          toggle(c, f) { if (f === undefined) { this._set.has(c) ? this._set.delete(c) : this._set.add(c); } else if (f) this._set.add(c); else this._set.delete(c); },
+          add(c) { this._set.add(c); },
+          remove(c) { this._set.delete(c); },
+          contains(c) { return this._set.has(c); }
+        },
+        setAttribute(k, v) { if (k === 'title') this.title = v; },
+        removeAttribute() {},
+        getAttribute() { return null; },
+        querySelector() { return null; },
+        querySelectorAll() { return []; },
+        addEventListener() {},
+        focus() {},
+        closest() { return null; }
+      };
+    }
+    return elements[id];
+  };
+  [
+    'app-main', 'global-inline-drawers', 'bottom-right-drawers', 'search-side-panel-root',
+    'sheet-edit-modal-root', 'ui-tag-tooltip', 'game-log-count-badge', 'btn-game-log', 'btn-quick-dice',
+    'nav-characters', 'nav-search', 'nav-vault', 'header-title', 'header-subtitle',
+    'roll-toast', 'roll-toast-label', 'roll-toast-title', 'roll-toast-Formula', 'roll-toast-total', 'roll-toast-actions',
+    'custom-dice-roll-btn-label', 'custom-dice-roll-btn', 'custom-dice-reset-btn', 'custom-dice-mod'
+  ].forEach(makeEl);
+  elements['custom-dice-mod'].value = '0';
+
+  const storage = new Map();
+  const sandbox = {
+    console, setTimeout: () => 0, clearTimeout: () => {}, setInterval: () => 0, clearInterval: () => {},
+    Promise, Map, Set, URL, Blob, TextEncoder, TextDecoder, crypto: globalThis.crypto,
+    localStorage: { getItem: (k) => (storage.has(k) ? storage.get(k) : null), setItem: (k, v) => storage.set(k, String(v)), removeItem: (k) => storage.delete(k) },
+    navigator: { storage: { estimate: async () => ({ usage: 1000, quota: 1000000 }) } },
+    document: {
+      documentElement: makeEl('html'), body: makeEl('body'), activeElement: null,
+      getElementById: (id) => elements[id] || null, querySelector: () => null, querySelectorAll: () => [],
+      addEventListener: (ev, fn) => { (listeners['doc:' + ev] ||= []).push(fn); }
+    },
+    window: null
+  };
+  sandbox.window = sandbox;
+  sandbox.window.innerWidth = 390;
+  sandbox.window.location = { protocol: 'https:', hostname: 'example.workers.dev' };
+  sandbox.window.addEventListener = (ev, fn) => { (listeners['win:' + ev] ||= []).push(fn); };
+  sandbox.window.matchMedia = () => ({ matches: false });
+  vm.createContext(sandbox);
+  for (const s of scripts) vm.runInContext(s, sandbox);
+  await Promise.all((listeners['win:DOMContentLoaded'] || []).map((fn) => fn()));
+
+  // Open Quick Dice Roller — default single row 2d6
+  sandbox.toggleDiceModal();
+  let drawerHtml = elements['bottom-right-drawers'].innerHTML;
+  assert.ok(drawerHtml.includes('ui-dice-row is-single'), 'Default view should render single-row layout');
+  assert.ok(drawerHtml.includes('Roll 2d6'), 'Default CTA should read Roll 2d6');
+
+  // Cannot drop below 1 row
+  sandbox.removeCustomDiceRow(0);
+  assert.equal(vm.runInContext('state.customDicePool.length', sandbox), 1);
+
+  // Set row 0 to 1d8, add row 1 -> smart default should be 1d6
+  sandbox.updateCustomDiceRow(0, 'count', '1', true);
+  sandbox.updateCustomDiceRow(0, 'sides', '8', true);
+  sandbox.addCustomDiceRow();
+  const poolAfterAdd = JSON.parse(vm.runInContext('JSON.stringify(state.customDicePool)', sandbox));
+  assert.deepEqual(poolAfterAdd, [{ count: 1, sides: 8 }, { count: 1, sides: 6 }]);
+  drawerHtml = elements['bottom-right-drawers'].innerHTML;
+  assert.ok(drawerHtml.includes('ui-dice-row is-multi'), 'Multi-row view should render is-multi layout');
+  assert.ok(drawerHtml.includes('Roll 1d8 + 1d6'), 'CTA should preview 1d8 + 1d6');
+
+  // Step modifier up to +4
+  for (let i = 0; i < 4; i++) sandbox.stepCustomDiceMod(1);
+  assert.equal(elements['custom-dice-mod'].value, '4');
+  assert.equal(elements['custom-dice-roll-btn-label'].textContent, 'Roll 1d8 + 1d6 + 4');
+
+  // Roll normal 1d8 + 1d6 + 4
+  const normalTotal = sandbox.runCustomDiceModal();
+  const normalEntry = JSON.parse(vm.runInContext('JSON.stringify(state.rollLog[0])', sandbox));
+  assert.equal(normalEntry.title, '1d8 + 1d6 Custom Roll');
+  assert.match(normalEntry.formula, /^1d8 \(\d+\) \+ 1d6 \(\d+\) \+ 4$/);
+  assert.ok(normalTotal >= 6 && normalTotal <= 18, `Normal total out of range: ${normalTotal}`);
+  assert.equal(normalEntry.isCritDamage, false);
+  assert.equal(normalEntry.rerollParams.type, 'customPool');
+  assert.deepEqual(normalEntry.rerollParams.entries, [{ count: 1, sides: 8 }, { count: 1, sides: 6 }]);
+  assert.equal(normalEntry.rerollParams.bonus, 4);
+  assert.equal(elements['roll-toast-Formula'].textContent, normalEntry.formula);
+  assert.ok(elements['roll-toast-actions'].innerHTML.includes('Copy to R20'), 'Toast should include Copy to R20 action');
+
+  // Toggle Crit ON and roll 1d8 + 1d6 + 4 (crunchy crit: 8 + 1d8 + 6 + 1d6 + 4 => 20..32)
+  sandbox.toggleCustomDiceCrit();
+  assert.ok(elements['bottom-right-drawers'].innerHTML.includes('Crit Roll 1d8 + 1d6 + 4'));
+  const critTotal = sandbox.runCustomDiceModal();
+  const critEntry = JSON.parse(vm.runInContext('JSON.stringify(state.rollLog[0])', sandbox));
+  assert.equal(critEntry.isCritDamage, true);
+  assert.equal(critEntry.tone, 'crit');
+  assert.match(critEntry.formula, /^8 \+ 1d8 \(\d+\) \+ 6 \+ 1d6 \(\d+\) \+ 4$/);
+  assert.ok(critTotal >= 20 && critTotal <= 32, `Crit total out of range: ${critTotal}`);
+  assert.ok(elements['roll-toast-total'].className.includes('text-emerald-400'), 'Crit toast should use emerald highlight');
+
+  // Open Game Log and confirm CRIT DMG badge + wrapped formula render
+  sandbox.toggleGameLogDrawer();
+  const logHtml = elements['bottom-right-drawers'].innerHTML;
+  assert.ok(logHtml.includes('CRIT DMG'), 'Game Log should show CRIT DMG badge');
+  assert.ok(logHtml.includes('ui-roll-formula'), 'Game Log should use wrapping formula class');
+
+  // Reset pool back to default single 2d6 + 0
+  sandbox.resetCustomDicePool();
+  elements['custom-dice-mod'].value = '0';
+  assert.deepEqual(JSON.parse(vm.runInContext('JSON.stringify(state.customDicePool)', sandbox)), [{ count: 2, sides: 6 }]);
+  assert.equal(vm.runInContext('state.customDiceMod', sandbox), 0);
+  assert.equal(vm.runInContext('state.customDiceCrit', sandbox), false);
+
+  // Reroll the saved Crit multi-dice entry from Game Log after resetting builder
+  sandbox.rerollFromLog(critEntry.id);
+  const rerollEntry = JSON.parse(vm.runInContext('JSON.stringify(state.rollLog[0])', sandbox));
+  assert.equal(rerollEntry.isCritDamage, true);
+  assert.match(rerollEntry.formula, /^8 \+ 1d8 \(\d+\) \+ 6 \+ 1d6 \(\d+\) \+ 4$/);
+
+  // Single-die custom roll backward compatibility (default 2d6 + 0)
+  const singleTotal = sandbox.runCustomDiceModal();
+  const singleEntry = JSON.parse(vm.runInContext('JSON.stringify(state.rollLog[0])', sandbox));
+  assert.match(singleEntry.formula, /^2d6 \(\d+, \d+\)$/);
+  assert.ok(singleTotal >= 2 && singleTotal <= 12);
+
+  // Verify max row cap (8)
+  for (let i = 0; i < 12; i++) sandbox.addCustomDiceRow();
+  assert.equal(vm.runInContext('state.customDicePool.length', sandbox), 8, 'Custom pool should cap at 8 rows');
+});
+

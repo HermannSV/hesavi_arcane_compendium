@@ -904,6 +904,169 @@
       opacity: 1;
       transform: translateY(0);
     }
+
+    /* ========================================================================
+       Quick Dice Roller Multi-Dice Custom Pool Builder
+       ======================================================================== */
+    .ui-dice-pool-list {
+      display: flex;
+      flex-direction: column;
+      gap: 0.375rem;
+      max-height: 11rem;
+      overflow-y: auto;
+      -webkit-overflow-scrolling: touch;
+      padding: 0.25rem;
+      margin: -0.25rem;
+    }
+    .ui-dice-grid-head,
+    .ui-dice-row {
+      display: grid;
+      align-items: center;
+      gap: 0.375rem;
+    }
+    .ui-dice-grid-head.is-single,
+    .ui-dice-row.is-single {
+      grid-template-columns: 4.5rem minmax(0, 1fr);
+    }
+    .ui-dice-grid-head.is-multi,
+    .ui-dice-row.is-multi {
+      grid-template-columns: 0.9rem 3.75rem minmax(0, 1fr) 1.85rem;
+    }
+    .ui-dice-plus {
+      text-align: center;
+      font-size: 0.75rem;
+      font-weight: 800;
+      color: var(--ddb-gold);
+      user-select: none;
+    }
+    .ui-dice-input {
+      width: 100%;
+      min-height: 2.25rem;
+      padding: 0.25rem 0.4rem;
+      border-radius: 0.375rem;
+      background-color: var(--ddb-input-bg);
+      border: 1px solid var(--ddb-border);
+      color: var(--ddb-text);
+      font-size: 0.75rem;
+      font-weight: 700;
+      text-align: center;
+    }
+    .ui-dice-select {
+      width: 100%;
+      min-height: 2.25rem;
+      padding: 0.25rem 0.45rem;
+      border-radius: 0.375rem;
+      background-color: var(--ddb-input-bg);
+      border: 1px solid var(--ddb-border);
+      color: var(--ddb-gold);
+      font-size: 0.75rem;
+      font-weight: 700;
+    }
+    .ui-dice-rm-btn {
+      width: 1.85rem;
+      height: 2.25rem;
+      border-radius: 0.375rem;
+      border: 1px solid var(--ddb-border);
+      background-color: var(--ddb-input-bg);
+      color: var(--ddb-text-muted);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 0.9rem;
+      font-weight: 700;
+      transition: all 140ms ease;
+    }
+    .ui-dice-rm-btn:hover {
+      color: #fb7185;
+      border-color: rgba(244, 63, 94, 0.5);
+      background-color: rgba(244, 63, 94, 0.14);
+    }
+    .ui-dice-add-btn {
+      min-height: 2rem;
+      padding: 0.25rem 0.65rem;
+      border-radius: 0.5rem;
+      border: 1px dashed var(--ddb-border);
+      background-color: var(--ddb-input-bg);
+      color: var(--ddb-gold);
+      font-size: 0.7rem;
+      font-weight: 700;
+      display: inline-flex;
+      align-items: center;
+      gap: 0.3rem;
+      transition: all 140ms ease;
+    }
+    .ui-dice-add-btn:hover {
+      border-color: var(--ddb-gold);
+    }
+    .ui-dice-add-btn:disabled {
+      opacity: 0.4;
+      cursor: not-allowed;
+    }
+    .ui-dice-crit-btn {
+      min-height: 2rem;
+      padding: 0.25rem 0.65rem;
+      border-radius: 0.5rem;
+      border: 1px solid var(--ddb-border);
+      background-color: var(--ddb-input-bg);
+      color: var(--ddb-text-muted);
+      font-size: 0.7rem;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      display: inline-flex;
+      align-items: center;
+      gap: 0.3rem;
+      transition: all 140ms ease;
+    }
+    .ui-dice-crit-btn.is-active {
+      border-color: rgba(16, 185, 129, 0.65);
+      background-color: rgba(16, 185, 129, 0.2);
+      color: #6ee7b7;
+    }
+    .ui-dice-mod-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.25rem;
+    }
+    .ui-dice-step-btn {
+      width: 1.85rem;
+      height: 2.25rem;
+      border-radius: 0.375rem;
+      border: 1px solid var(--ddb-border);
+      background-color: var(--ddb-input-bg);
+      color: var(--ddb-text);
+      font-size: 0.85rem;
+      font-weight: 800;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      transition: all 140ms ease;
+    }
+    .ui-dice-step-btn:hover {
+      border-color: var(--ddb-gold);
+      color: var(--ddb-gold);
+    }
+    .ui-dice-mod-input {
+      width: 3.4rem;
+    }
+    .ui-dice-reset-btn {
+      font-size: 0.65rem;
+      font-weight: 700;
+      color: var(--ddb-text-muted);
+      padding: 0.1rem 0.4rem;
+      border-radius: 0.375rem;
+      border: 1px solid transparent;
+      transition: color 140ms ease, border-color 140ms ease;
+    }
+    .ui-dice-reset-btn:hover {
+      color: var(--ddb-gold);
+      border-color: var(--ddb-border);
+    }
+    .ui-roll-formula,
+    #roll-toast-Formula {
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
   </style>
 </head>
 <body class="min-h-screen flex flex-col bg-[#111318] text-slate-100 select-none">
@@ -954,12 +1117,12 @@
     <!-- DICE ROLL TOAST BANNER -->
     <div id="roll-toast" class="pointer-events-auto hidden w-72 sm:w-80 max-w-[calc(100vw-1.5rem)] bg-[#1b1f27] border-2 border-[#c53131] rounded-xl shadow-2xl p-3 transition-all">
       <div class="flex items-start justify-between gap-2">
-        <div>
+        <div class="min-w-0 flex-1">
           <div id="roll-toast-label" class="text-xs font-bold uppercase tracking-wider text-slate-400">Roll Result</div>
           <div id="roll-toast-title" class="text-sm font-bold text-white mt-0.5">Perception Check</div>
           <div id="roll-toast-Formula" class="text-xs text-slate-400 mt-0.5 font-mono">1d20 (14) + 4</div>
         </div>
-        <div class="flex flex-col items-end">
+        <div class="flex flex-col items-end shrink-0">
           <div id="roll-toast-actions" class="flex items-center gap-1.5">
             <button type="button" onclick="openGameLogFromToast()" class="text-[10px] font-bold text-amber-400 hover:text-amber-300 underline">Game Log</button>
             <button type="button" onclick="copyToRoll20(formatRoll20Macro('Perception Check', {'Formula': '1d20 (14) + 4', 'Total': '[[18]]'}, 'roll'))" class="text-[10px] font-bold text-amber-400 hover:text-amber-300 underline ml-2">Copy to R20</button>
@@ -1212,9 +1375,9 @@ const state = {
   gameLogDrawerOpen: false,
   rollLog: [],
   critDamageActive: false,
-  customDiceCount: 2,
-  customDiceSides: 6,
+  customDicePool: [{ count: 2, sides: 6 }],
   customDiceMod: 0,
+  customDiceCrit: false,
   homebrewDrawerOpen: false,
   inlinePanel: null,
   sheetHeaderCollapsed: (typeof window !== 'undefined' && typeof window.innerWidth === 'number' && window.innerWidth > 0 && window.innerWidth < 640),
@@ -9762,6 +9925,10 @@ function rerollFromLog(rollId) {
   const entry = (state.rollLog || []).find(r => r.id === rollId);
   if (!entry || !entry.rerollParams) return;
   const p = entry.rerollParams;
+  if (p.type === 'customPool' && Array.isArray(p.entries) && p.entries.length > 0) {
+    rollCustomDicePool(p.entries, p.bonus, p.isCritDamage, p.title);
+    return;
+  }
   if (p.extraSpellDiceStr) {
     rollDamageString(p.title, p.baseDmgStr || `${p.count}d${p.dieSides}`, p.bonus, p.isCritDamage, p.extraSpellDiceStr);
     return;
@@ -9893,6 +10060,115 @@ function rollDamageString(title, dmgStr, modBonus, forceCrit, extraSpellDiceStr)
       bonus: bVal,
       isCritDamage: isCritDmg,
       extraSpellDiceStr
+    }
+  });
+
+  return total;
+}
+
+const CUSTOM_DICE_SIDES = [4, 6, 8, 10, 12, 20, 100];
+const MAX_CUSTOM_DICE_ROWS = 8;
+
+function normalizeCustomDiceEntries(entries) {
+  const list = Array.isArray(entries) ? entries : [];
+  const normalized = list
+    .filter(e => e && typeof e === 'object')
+    .slice(0, MAX_CUSTOM_DICE_ROWS)
+    .map(e => ({
+      count: Math.max(1, Math.min(30, parseInt(e.count, 10) || 1)),
+      sides: CUSTOM_DICE_SIDES.includes(Number(e.sides)) ? Number(e.sides) : 6
+    }));
+  return normalized.length > 0 ? normalized : [{ count: 1, sides: 6 }];
+}
+
+function formatCustomDicePoolExpr(entries, bonus) {
+  const normalized = normalizeCustomDiceEntries(entries);
+  const diceExpr = normalized.map(e => `${e.count}d${e.sides}`).join(' + ');
+  const bVal = Math.max(-50, Math.min(99, parseInt(bonus, 10) || 0));
+  const bStr = bVal ? (bVal > 0 ? ` + ${bVal}` : ` - ${Math.abs(bVal)}`) : '';
+  return diceExpr + bStr;
+}
+
+function rollCustomDicePool(entries, bonus, isCrit, customTitle) {
+  const normalized = normalizeCustomDiceEntries(entries);
+  const bVal = Math.max(-50, Math.min(99, parseInt(bonus, 10) || 0));
+  const effectiveCrit = Boolean(isCrit);
+
+  if (normalized.length === 1 && !effectiveCrit) {
+    const single = normalized[0];
+    return rollDiceExpr(
+      customTitle || `${single.count}d${single.sides} Custom Roll`,
+      'Custom Roll',
+      single.sides,
+      single.count,
+      bVal
+    );
+  }
+
+  const ch = getActiveOrFirstChar();
+  const segments = [];
+  let total = 0;
+
+  normalized.forEach(entry => {
+    const rolls = [];
+    let sum = 0;
+    for (let i = 0; i < entry.count; i++) {
+      const r = Math.floor(Math.random() * entry.sides) + 1;
+      rolls.push(r);
+      sum += r;
+    }
+    if (effectiveCrit) {
+      const maxVal = entry.count * entry.sides;
+      total += maxVal + sum;
+      segments.push(`${maxVal} + ${entry.count}d${entry.sides} (${rolls.join(', ')})`);
+    } else {
+      total += sum;
+      segments.push(`${entry.count}d${entry.sides} (${rolls.join(', ')})`);
+    }
+  });
+
+  total += bVal;
+  const bStr = bVal ? (bVal > 0 ? ` + ${bVal}` : ` - ${Math.abs(bVal)}`) : '';
+  const formula = segments.join(' + ') + bStr;
+  const diceExpr = normalized.map(e => `${e.count}d${e.sides}`).join(' + ');
+  const title = customTitle || `${diceExpr} Custom Roll`;
+  const rollLabel = effectiveCrit ? 'Custom Crit Roll' : 'Custom Roll';
+
+  const toast = document.getElementById('roll-toast');
+  if (toast) {
+    document.getElementById('roll-toast-label').textContent = rollLabel;
+    document.getElementById('roll-toast-title').textContent = title;
+    document.getElementById('roll-toast-Formula').textContent = formula;
+    updateRollToastActionsHtml(title, formula, total);
+    const totalEl = document.getElementById('roll-toast-total');
+    totalEl.textContent = total;
+    totalEl.className = effectiveCrit
+      ? 'text-3xl font-extrabold text-emerald-400 leading-none mt-1'
+      : 'text-3xl font-extrabold text-amber-400 leading-none mt-1';
+    toast.classList.remove('hidden');
+    clearTimeout(window._rollToastTimer);
+    window._rollToastTimer = setTimeout(() => {
+      toast.classList.add('hidden');
+    }, 6000);
+  }
+
+  const activeCharForLog = (state.activeTab === 'characters' && ch) ? ch : null;
+  recordRollLogEntry({
+    charName: activeCharForLog ? activeCharForLog.name : 'Quick Roll',
+    title,
+    label: rollLabel,
+    formula,
+    total,
+    tone: effectiveCrit ? 'crit' : 'normal',
+    isNat20: false,
+    isNat1: false,
+    isCritDamage: effectiveCrit,
+    rerollParams: {
+      type: 'customPool',
+      title,
+      entries: normalized.map(e => ({ count: e.count, sides: e.sides })),
+      bonus: bVal,
+      isCritDamage: effectiveCrit
     }
   });
 
@@ -10561,17 +10837,143 @@ function toggleDiceModal() {
   renderGlobalInlineDrawers();
 }
 
+function getCustomDicePool() {
+  if (!Array.isArray(state.customDicePool) || state.customDicePool.length === 0) {
+    state.customDicePool = [{ count: 2, sides: 6 }];
+  } else {
+    state.customDicePool = normalizeCustomDiceEntries(state.customDicePool);
+  }
+  return state.customDicePool;
+}
+
+function isCustomDicePoolModified() {
+  const pool = getCustomDicePool();
+  const modVal = Math.max(-50, Math.min(99, parseInt(state.customDiceMod, 10) || 0));
+  return pool.length > 1 || modVal !== 0 || Boolean(state.customDiceCrit) || pool[0].count !== 2 || pool[0].sides !== 6;
+}
+
+function syncCustomDiceRollButtonPreview() {
+  const pool = getCustomDicePool();
+  const modVal = Math.max(-50, Math.min(99, parseInt(state.customDiceMod, 10) || 0));
+  const expr = formatCustomDicePoolExpr(pool, modVal);
+  const labelText = (state.customDiceCrit ? 'Crit Roll ' : 'Roll ') + expr;
+  const labelEl = document.getElementById('custom-dice-roll-btn-label');
+  if (labelEl) labelEl.textContent = labelText;
+  const btnEl = document.getElementById('custom-dice-roll-btn');
+  if (btnEl) {
+    if (typeof btnEl.setAttribute === 'function') btnEl.setAttribute('title', labelText);
+    btnEl.title = labelText;
+  }
+  const resetBtn = document.getElementById('custom-dice-reset-btn');
+  if (resetBtn && resetBtn.classList && typeof resetBtn.classList.toggle === 'function') {
+    resetBtn.classList.toggle('hidden', !isCustomDicePoolModified());
+  }
+}
+
+function addCustomDiceRow() {
+  const pool = getCustomDicePool();
+  if (pool.length >= MAX_CUSTOM_DICE_ROWS) return;
+  const preferredOrder = [6, 8, 4, 10, 12, 20, 100];
+  const used = new Set(pool.map(e => Number(e.sides)));
+  const nextDie = preferredOrder.find(d => !used.has(d)) || 6;
+  pool.push({ count: 1, sides: nextDie });
+  renderGlobalInlineDrawers();
+}
+
+function removeCustomDiceRow(idx) {
+  const pool = getCustomDicePool();
+  if (pool.length <= 1) return;
+  if (idx < 0 || idx >= pool.length) return;
+  pool.splice(idx, 1);
+  renderGlobalInlineDrawers();
+}
+
+function updateCustomDiceRow(idx, field, rawVal, commit) {
+  const pool = getCustomDicePool();
+  if (!pool[idx]) return;
+  if (field === 'count') {
+    const trimmed = String(rawVal === undefined || rawVal === null ? '' : rawVal).trim();
+    if (!commit && trimmed === '') {
+      syncCustomDiceRollButtonPreview();
+      return;
+    }
+    const parsed = parseInt(trimmed, 10);
+    const clamped = Math.max(1, Math.min(30, isNaN(parsed) ? 1 : parsed));
+    pool[idx].count = clamped;
+    if (commit) {
+      const el = document.getElementById(`custom-dice-count-${idx}`);
+      if (el) el.value = String(clamped);
+    }
+  } else if (field === 'sides') {
+    const parsed = parseInt(rawVal, 10);
+    if (CUSTOM_DICE_SIDES.includes(parsed)) {
+      pool[idx].sides = parsed;
+    }
+  }
+  syncCustomDiceRollButtonPreview();
+}
+
+function updateCustomDiceMod(rawVal, commit) {
+  const trimmed = String(rawVal === undefined || rawVal === null ? '' : rawVal).trim();
+  if (!commit && (trimmed === '' || trimmed === '-')) {
+    state.customDiceMod = 0;
+    syncCustomDiceRollButtonPreview();
+    return;
+  }
+  const parsed = parseInt(trimmed, 10);
+  const clamped = Math.max(-50, Math.min(99, isNaN(parsed) ? 0 : parsed));
+  state.customDiceMod = clamped;
+  if (commit) {
+    const el = document.getElementById('custom-dice-mod');
+    if (el) el.value = String(clamped);
+  }
+  syncCustomDiceRollButtonPreview();
+}
+
+function stepCustomDiceMod(delta) {
+  const current = Math.max(-50, Math.min(99, parseInt(state.customDiceMod, 10) || 0));
+  const next = Math.max(-50, Math.min(99, current + (Number(delta) || 0)));
+  state.customDiceMod = next;
+  const el = document.getElementById('custom-dice-mod');
+  if (el) el.value = String(next);
+  syncCustomDiceRollButtonPreview();
+}
+
+function toggleCustomDiceCrit() {
+  state.customDiceCrit = !state.customDiceCrit;
+  renderGlobalInlineDrawers();
+}
+
+function resetCustomDicePool() {
+  state.customDicePool = [{ count: 2, sides: 6 }];
+  state.customDiceMod = 0;
+  state.customDiceCrit = false;
+  renderGlobalInlineDrawers();
+}
+
 function runCustomDiceModal() {
-  const countEl = document.getElementById('custom-dice-count');
-  const sidesEl = document.getElementById('custom-dice-sides');
+  const pool = getCustomDicePool();
+  pool.forEach((entry, idx) => {
+    const countEl = document.getElementById(`custom-dice-count-${idx}`);
+    const sidesEl = document.getElementById(`custom-dice-sides-${idx}`);
+    if (countEl && countEl.value !== undefined && String(countEl.value).trim() !== '') {
+      const parsedCount = parseInt(countEl.value, 10);
+      entry.count = Math.max(1, Math.min(30, isNaN(parsedCount) ? 1 : parsedCount));
+    }
+    if (sidesEl && sidesEl.value !== undefined && String(sidesEl.value).trim() !== '') {
+      const parsedSides = parseInt(sidesEl.value, 10);
+      if (CUSTOM_DICE_SIDES.includes(parsedSides)) entry.sides = parsedSides;
+    }
+  });
   const modEl = document.getElementById('custom-dice-mod');
-  const c = Math.max(1, parseInt(countEl ? countEl.value : state.customDiceCount, 10) || 1);
-  const s = parseInt(sidesEl ? sidesEl.value : state.customDiceSides, 10) || 6;
-  const m = parseInt(modEl ? modEl.value : state.customDiceMod, 10) || 0;
-  state.customDiceCount = c;
-  state.customDiceSides = s;
-  state.customDiceMod = m;
-  rollDiceExpr(`${c}d${s} Custom Roll`, 'Custom Roll', s, c, m);
+  if (modEl && modEl.value !== undefined) {
+    const trimmed = String(modEl.value).trim();
+    const parsedMod = (trimmed === '' || trimmed === '-') ? 0 : parseInt(trimmed, 10);
+    state.customDiceMod = Math.max(-50, Math.min(99, isNaN(parsedMod) ? 0 : parsedMod));
+  } else {
+    state.customDiceMod = Math.max(-50, Math.min(99, parseInt(state.customDiceMod, 10) || 0));
+  }
+  return rollCustomDicePool(pool, state.customDiceMod, state.customDiceCrit);
 }
 
 function openModal(title, subtitle, bodyHtml, footerHtml, r20Meta) {
@@ -10616,6 +11018,12 @@ function renderGlobalInlineDrawers() {
   const bottomRightBlocks = [];
 
   if (state.diceDrawerOpen) {
+    const pool = getCustomDicePool();
+    const isMulti = pool.length > 1;
+    const modVal = Math.max(-50, Math.min(99, parseInt(state.customDiceMod, 10) || 0));
+    const isCrit = Boolean(state.customDiceCrit);
+    const expr = formatCustomDicePoolExpr(pool, modVal);
+    const ctaText = (isCrit ? 'Crit Roll ' : 'Roll ') + expr;
     bottomRightBlocks.push(`
       <div class="w-72 sm:w-80 max-w-[calc(100vw-1.5rem)] bg-[#181c24] border-2 border-[#c53131] rounded-2xl shadow-2xl p-3 space-y-2.5 origin-bottom-right">
         <div class="flex items-center justify-between border-b border-[#2a303c] pb-2">
@@ -10636,23 +11044,43 @@ function renderGlobalInlineDrawers() {
           `).join('')}
         </div>
         <div class="ddb-card-alt p-2.5 space-y-2">
-          <div class="grid grid-cols-3 gap-2">
-            <div>
-              <label class="text-[10px] font-bold uppercase text-slate-400">Count</label>
-              <input id="custom-dice-count" type="number" min="1" max="30" value="${state.customDiceCount || 2}" class="w-full mt-1 px-2 py-1 rounded bg-[#14171f] border border-[#323949] text-white text-xs font-bold" />
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Custom Pool</span>
+            <button id="custom-dice-reset-btn" type="button" onclick="resetCustomDicePool()" class="ui-dice-reset-btn ${isCustomDicePoolModified() ? '' : 'hidden'}">Reset</button>
+          </div>
+          <div class="space-y-1">
+            <div class="ui-dice-grid-head ${isMulti ? 'is-multi' : 'is-single'}">
+              ${isMulti ? '<span></span>' : ''}
+              <span class="text-[10px] font-bold uppercase text-slate-400 text-center">Count</span>
+              <span class="text-[10px] font-bold uppercase text-slate-400">Die Type</span>
+              ${isMulti ? '<span></span>' : ''}
             </div>
-            <div>
-              <label class="text-[10px] font-bold uppercase text-slate-400">Die Type</label>
-              <select id="custom-dice-sides" class="w-full mt-1 px-2 py-1 rounded bg-[#14171f] border border-[#323949] text-amber-400 text-xs font-bold">
-                ${[4, 6, 8, 10, 12, 20, 100].map(d => `<option value="${d}" ${(state.customDiceSides || 6) === d ? 'selected' : ''}>d${d}</option>`).join('')}
-              </select>
-            </div>
-            <div>
-              <label class="text-[10px] font-bold uppercase text-slate-400">Modifier</label>
-              <input id="custom-dice-mod" type="number" min="-20" max="50" value="${state.customDiceMod || 0}" class="w-full mt-1 px-2 py-1 rounded bg-[#14171f] border border-[#323949] text-white text-xs font-bold" />
+            <div class="ui-dice-pool-list">
+              ${pool.map((entry, idx) => `
+                <div class="ui-dice-row ${isMulti ? 'is-multi' : 'is-single'}">
+                  ${isMulti ? `<span class="ui-dice-plus" aria-hidden="true">${idx > 0 ? '+' : ''}</span>` : ''}
+                  <input id="custom-dice-count-${idx}" type="number" inputmode="numeric" min="1" max="30" value="${entry.count}" aria-label="Dice count row ${idx + 1}" oninput="updateCustomDiceRow(${idx}, 'count', this.value, false)" onblur="updateCustomDiceRow(${idx}, 'count', this.value, true)" class="ui-dice-input ui-num" />
+                  <select id="custom-dice-sides-${idx}" aria-label="Die type row ${idx + 1}" onchange="updateCustomDiceRow(${idx}, 'sides', this.value, true)" class="ui-dice-select">
+                    ${CUSTOM_DICE_SIDES.map(d => `<option value="${d}" ${entry.sides === d ? 'selected' : ''}>d${d}</option>`).join('')}
+                  </select>
+                  ${isMulti ? `<button type="button" onclick="removeCustomDiceRow(${idx})" class="ui-dice-rm-btn" title="Remove die" aria-label="Remove die row ${idx + 1}">&times;</button>` : ''}
+                </div>
+              `).join('')}
             </div>
           </div>
-          <button type="button" onclick="runCustomDiceModal()" class="w-full py-1.5 rounded-lg ddb-btn-primary text-xs font-extrabold">Roll Pool</button>
+          <div class="flex items-center justify-between gap-2">
+            <button id="btn-add-custom-die" type="button" onclick="addCustomDiceRow()" ${pool.length >= MAX_CUSTOM_DICE_ROWS ? 'disabled' : ''} class="ui-dice-add-btn"><span>+ Add Die</span></button>
+            <button id="btn-custom-dice-crit" type="button" onclick="toggleCustomDiceCrit()" aria-pressed="${isCrit ? 'true' : 'false'}" title="Critical Hit: adds max value of every die in the pool" class="ui-dice-crit-btn ${isCrit ? 'is-active' : ''}">${isCrit ? 'Crit: ON' : 'Crit: OFF'}</button>
+          </div>
+          <div class="flex items-center justify-between gap-2 pt-1.5 border-t border-[#2a303c]">
+            <label for="custom-dice-mod" class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Modifier</label>
+            <div class="ui-dice-mod-group">
+              <button type="button" onclick="stepCustomDiceMod(-1)" class="ui-dice-step-btn" aria-label="Decrease modifier">&minus;</button>
+              <input id="custom-dice-mod" type="number" inputmode="numeric" min="-50" max="99" value="${modVal}" oninput="updateCustomDiceMod(this.value, false)" onblur="updateCustomDiceMod(this.value, true)" class="ui-dice-input ui-dice-mod-input ui-num" />
+              <button type="button" onclick="stepCustomDiceMod(1)" class="ui-dice-step-btn" aria-label="Increase modifier">+</button>
+            </div>
+          </div>
+          <button id="custom-dice-roll-btn" type="button" onclick="runCustomDiceModal()" title="${escHtml(ctaText)}" class="w-full py-1.5 px-2.5 rounded-lg ddb-btn-primary text-xs font-extrabold truncate"><span id="custom-dice-roll-btn-label">${escHtml(ctaText)}</span></button>
         </div>
       </div>
     `);
@@ -10712,7 +11140,7 @@ function renderGlobalInlineDrawers() {
                     </div>
                   </div>
                   <div class="flex items-center justify-between gap-2 text-[10px] text-slate-400">
-                    <span class="truncate font-mono">${escHtml(item.charName || 'Quick')} &bull; ${escHtml(item.formula || '')} &bull; ${escHtml(item.timeDisplay || formatRollTimestamp(item.timestamp))}</span>
+                    <span class="min-w-0 flex-1 font-mono leading-snug ui-roll-formula">${escHtml(item.charName || 'Quick')} &bull; ${escHtml(item.formula || '')} &bull; ${escHtml(item.timeDisplay || formatRollTimestamp(item.timestamp))}</span>
                     ${item.rerollParams ? `
                       <button type="button" onclick="rerollFromLog('${escJsAttr(item.id)}')" class="px-2 py-0.5 rounded bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-[10px] font-bold text-slate-200 shrink-0" title="Roll again with same modifiers">Reroll</button>
                     ` : ''}

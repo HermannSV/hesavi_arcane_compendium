@@ -2,7 +2,7 @@
  * Hesavi's Arcane Compendium - Offline-First PWA Service Worker
  * Compatible with Cloudflare Workers & GitHub Pages hosting (relative './' scope).
  */
-const CACHE_NAME = 'hesavi-arcane-compendium-v21';
+const CACHE_NAME = 'hesavi-arcane-compendium-v22';
 
 // Core files to pre-cache on install. We cache each individually via Promise.allSettled
 // so whether your HTML file is named 'index.html' or
