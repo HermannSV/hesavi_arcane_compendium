@@ -465,6 +465,34 @@
       justify-content: space-between;
       min-width: 0;
     }
+    .ui-compendium-cat-card {
+      background-color: var(--ddb-card-alt);
+      border: 1px solid var(--ddb-border);
+      border-radius: 0.625rem;
+      transition: border-color 150ms ease, background-color 150ms ease, opacity 150ms ease;
+    }
+    .ui-compendium-cat-card:hover {
+      border-color: var(--ddb-red);
+    }
+    .ui-compendium-cat-card.is-active {
+      border-color: var(--ddb-red);
+      background-color: rgba(197, 49, 49, 0.14);
+      box-shadow: inset 0 0 0 1px rgba(197, 49, 49, 0.25);
+    }
+    .opacity-55 {
+      opacity: 0.55;
+    }
+    .items-baseline {
+      align-items: baseline;
+    }
+    @media (min-width: 640px) {
+      .sm\:grid-cols-5 {
+        grid-template-columns: repeat(5, minmax(0, 1fr));
+      }
+      .sm\:p-3 {
+        padding: 0.75rem;
+      }
+    }
     .ui-hp-track {
       width: 100%;
       height: 3px;
@@ -1150,11 +1178,11 @@
         <span class="text-[11px] font-semibold">Characters</span>
       </button>
       <button id="nav-search" type="button" onclick="switchMainTab('search')" class="nav-tab-btn flex flex-col items-center justify-center gap-1 text-slate-400 hover:text-white transition-colors">
-        <svg class="w-5 h-5" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-        <span class="text-[11px] font-semibold">Search</span>
+        <svg class="w-5 h-5" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
+        <span class="text-[11px] font-semibold">Compendium</span>
       </button>
       <button id="nav-vault" type="button" onclick="switchMainTab('vault')" class="nav-tab-btn flex flex-col items-center justify-center gap-1 text-slate-400 hover:text-white transition-colors">
-        <svg class="w-5 h-5" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+        <svg class="w-5 h-5" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><polyline points="21 8 21 21 3 21 3 8"/><rect x="1" y="3" width="22" height="5"/><line x1="10" y1="12" x2="14" y2="12"/></svg>
         <span class="text-[11px] font-semibold">Vault</span>
       </button>
     </nav>
@@ -1235,6 +1263,9 @@ const REMOVED_BOOKS_STORAGE_KEY = 'dnd5e_companion_removed_books_v1';
 const THEME_STORAGE_KEY = 'dnd5e_companion_theme_v2';
 const ROLL_LOG_STORAGE_KEY = 'dnd5e_companion_roll_log_v1';
 const VAULT_CONFIG_STORAGE_KEY = 'dnd5e_companion_vault_config_v1';
+const NAV_STATE_STORAGE_KEY = 'dnd5e_companion_nav_state_v1';
+const BUILDER_DRAFT_STORAGE_KEY = 'dnd5e_companion_builder_draft_v1';
+const SESSION_VIEW_STORAGE_KEY = 'dnd5e_companion_session_view_v1';
 const MAX_ROLL_LOG = 15;
 
 const ABILITIES = [
@@ -1420,6 +1451,7 @@ const state = {
   expandedCompendium: {},
   expandedSubItems: {},
   collapsedContainers: {
+    compendium_categories: false,
     lib_sourcebooks: false,
     lib_homebrew: false,
     lib_categories: false,
@@ -1451,6 +1483,7 @@ const state = {
   customDiceCrit: false,
   homebrewDrawerOpen: false,
   inlinePanel: null,
+  sheetHeaderCollapsedOverride: null,
   sheetHeaderCollapsed: (typeof window !== 'undefined' && typeof window.innerWidth === 'number' && window.innerWidth > 0 && window.innerWidth < 640),
   openSheetDrawer: null, // 'hp' | 'shortRest' | 'conditions' | 'advDis' | 'subclass' | 'fightingStyle' | 'sectionNav'
   shortRestDiceCount: 1,
@@ -9215,7 +9248,7 @@ function renderInlineSheetTopDrawer(ch, cls, sc, advEngine) {
                 <button type="button" onclick="state.desktopDualView=false; renderApp();" class="ui-seg-btn ${!state.desktopDualView ? 'active' : ''}">1-Col</button>
               </div>
             </div>
-            <button type="button" onclick="state.sheetHeaderCollapsed=!state.sheetHeaderCollapsed; state.openSheetDrawer=null; renderApp();" class="h-8 px-3 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-[11px] font-bold text-amber-300">
+            <button type="button" onclick="state.sheetHeaderCollapsed=!state.sheetHeaderCollapsed; state.sheetHeaderCollapsedOverride=state.sheetHeaderCollapsed; state.openSheetDrawer=null; renderApp();" class="h-8 px-3 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-[11px] font-bold text-amber-300">
               ${state.sheetHeaderCollapsed ? 'Expand Vitals' : 'Compact Vitals'}
             </button>
           </div>
@@ -10888,6 +10921,7 @@ function toggleCompendiumExpand(cat, key) {
   state.expandedCompendium = state.expandedCompendium || {};
   const k = (cat || 'item') + ':' + key;
   state.expandedCompendium[k] = !state.expandedCompendium[k];
+  saveSessionViewState();
   const searchEl = document.getElementById('global-search-results');
   if ((state.activeTab === 'search' || state.searchDrawerOpen) && searchEl) {
     searchEl.innerHTML = renderGlobalSearchResults();
@@ -10904,6 +10938,7 @@ function toggleCompendiumExpand(cat, key) {
 function toggleSubItemExpand(subKey) {
   state.expandedSubItems = state.expandedSubItems || {};
   state.expandedSubItems[subKey] = !state.expandedSubItems[subKey];
+  saveSessionViewState();
   const searchEl = document.getElementById('global-search-results');
   if ((state.activeTab === 'search' || state.searchDrawerOpen) && searchEl) {
     searchEl.innerHTML = renderGlobalSearchResults();
@@ -11295,6 +11330,7 @@ function renderGlobalInlineDrawers() {
     const m = state.inlinePanel.r20Meta;
     injectModalRoll20Button(m.entityName, m.entityType, m.entityData);
   }
+  saveSessionViewState();
 }
 
 // ============================================================================
@@ -11340,6 +11376,8 @@ function openSearchSidePanel(opts) {
   if (opts.query !== undefined) state.globalSearchQuery = opts.query;
   state.searchDrawerOpen = true;
   renderSearchSidePanel();
+  saveNavState();
+  saveSessionViewState();
   setTimeout(() => {
     const inp = document.getElementById('global-search-input');
     if (inp) inp.focus();
@@ -11352,6 +11390,7 @@ function closeSearchSidePanel() {
   const root = document.getElementById('search-side-panel-root');
   if (root) root.innerHTML = '';
   updateMainNavHighlight('characters');
+  saveSessionViewState();
 }
 
 function renderSearchSidePanel() {
@@ -11365,14 +11404,14 @@ function renderSearchSidePanel() {
   if (document.body) document.body.classList.add('search-panel-open');
   const activeCh = (state.characters || []).find(c => c.id === state.activeCharacterId);
   root.innerHTML = `
-    <div class="ui-side-backdrop" role="dialog" aria-modal="true" aria-label="Compendium Search" onclick="closeSearchSidePanel()">
+    <div class="ui-side-backdrop" role="dialog" aria-modal="true" aria-label="Compendium" onclick="closeSearchSidePanel()">
       <div class="ui-side-panel" onclick="event.stopPropagation()">
         <div class="ui-side-panel-header">
           <div class="min-w-0 flex items-center gap-2 flex-wrap">
-            <h2 class="text-sm font-extrabold text-white">Compendium Search</h2>
+            <h2 class="text-sm font-extrabold text-white">Compendium</h2>
             ${activeCh ? `<span class="ui-chip-muted text-amber-300 truncate max-w-[180px]">Hero: ${escHtml(activeCh.name)}</span>` : ''}
           </div>
-          <button type="button" onclick="closeSearchSidePanel()" class="h-8 px-3 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-xs font-bold text-slate-200 hover:text-white shrink-0" aria-label="Close Search Panel">&times; Close</button>
+          <button type="button" onclick="closeSearchSidePanel()" class="h-8 px-3 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-xs font-bold text-slate-200 hover:text-white shrink-0" aria-label="Close Compendium Panel">&times; Close</button>
         </div>
         <div class="ui-side-panel-body">
           ${renderSearchTab({ inDrawer: true })}
@@ -11399,11 +11438,11 @@ document.addEventListener('keydown', (e) => {
 });
 
 function switchMainTab(tab) {
-  if (tab === 'search' && isActiveSheetView()) {
+  if ((tab === 'search' || tab === 'compendium') && isActiveSheetView()) {
     openSearchSidePanel();
     return;
   }
-  if (tab === 'listings') tab = 'search';
+  if (tab === 'listings' || tab === 'compendium') tab = 'search';
   if (tab === 'library') {
     state.vaultSubTab = 'compendium';
     tab = 'vault';
@@ -11442,7 +11481,7 @@ function renderVaultTab() {
       <div class="ddb-card p-2.5 flex flex-wrap items-center justify-between gap-2">
         <div class="ui-seg w-full sm:w-auto">
           <button type="button" onclick="state.vaultSubTab='compendium'; renderApp();" class="ui-seg-btn flex-1 sm:flex-initial ${sub === 'compendium' ? 'active' : ''}">
-            <span>Compendium</span>
+            <span>Library &amp; Packs</span>
             <span class="ui-num opacity-75">(${getAllSourcebooks().length})</span>
           </button>
           <button type="button" onclick="state.vaultSubTab='settings'; refreshStorageEstimate(); renderApp();" class="ui-seg-btn flex-1 sm:flex-initial ${sub === 'settings' ? 'active' : ''}">
@@ -12677,25 +12716,227 @@ function setSearchFilterField(field, val) {
   renderApp();
 }
 
-function renderSearchTab(opts) {
-  const inDrawer = Boolean(opts && opts.inDrawer);
-  if (!inDrawer) {
-    const _ht = document.getElementById('header-title'); if (_ht) _ht.textContent = 'Compendium Search';
-    const _hs = document.getElementById('header-subtitle'); if (_hs) _hs.textContent = `${getTotalLoadedEntriesCount().toLocaleString()} loaded 5e entries`;
+function getCompendiumCategorySummary() {
+  const q = (state.globalSearchQuery || '').toLowerCase().trim();
+  const hasQuery = Boolean(q);
+  const hasScopeFilter = Boolean(state.homebrewOnlyFilter || (state.globalSearchBook && state.globalSearchBook !== 'all'));
+
+  const defs = [
+    { id: 'spells', label: 'Spells', shortLabel: 'Spells' },
+    { id: 'items', label: 'Items & Gear', shortLabel: 'Items' },
+    { id: 'monsters', label: 'Bestiary', shortLabel: 'Bestiary' },
+    { id: 'classes', label: 'Classes', shortLabel: 'Classes' },
+    { id: 'subclasses', label: 'Subclasses', shortLabel: 'Subclasses' },
+    { id: 'races', label: 'Races', shortLabel: 'Races' },
+    { id: 'feats', label: 'Feats', shortLabel: 'Feats' },
+    { id: 'backgrounds', label: 'Backgrounds', shortLabel: 'Backgrounds' },
+    { id: 'options', label: 'Class Options', shortLabel: 'Options' }
+  ];
+
+  const countMap = {};
+  defs.forEach(d => { countMap[d.id] = { total: 0, matches: 0 }; });
+
+  (DB.spells || []).forEach(sp => {
+    if (!matchesBookFilter(sp.source, sp.isHomebrew)) return;
+    countMap.spells.total++;
+    if (!hasQuery || matchesMultiWord(q, sp.name, sp.school, sp.level === 0 ? 'cantrip level 0' : 'level ' + sp.level, sp.classes, sp.source, sp.castingTime, sp.effect, sp.description)) {
+      countMap.spells.matches++;
+    }
+  });
+
+  (DB.items || []).forEach(it => {
+    if (!matchesBookFilter(it.source, it.isHomebrew)) return;
+    countMap.items.total++;
+    if (!hasQuery || matchesMultiWord(q, it.name, it.category, it.subType, it.rarity, it.description, it.damageType, it.properties, it.source)) {
+      countMap.items.matches++;
+    }
+  });
+
+  (DB.monsters || []).forEach(m => {
+    if (!matchesBookFilter(m.source, m.isHomebrew)) return;
+    countMap.monsters.total++;
+    if (!hasQuery || matchesMultiWord(q, m.name, m.type, m.size, m.source, 'cr ' + m.cr, m.cr, m.alignment)) {
+      countMap.monsters.matches++;
+    }
+  });
+
+  (DB.classes || []).forEach(c => {
+    if (matchesBookFilter(c.source)) {
+      countMap.classes.total++;
+      if (!hasQuery || matchesMultiWord(q, c.name, c.source, c.subclassTitle, c.saves, c.primaryAbility, 'class')) {
+        countMap.classes.matches++;
+      }
+    }
+    (c.subclasses || []).forEach(sc => {
+      if (!matchesBookFilter(sc.source)) return;
+      countMap.subclasses.total++;
+      if (!hasQuery || matchesMultiWord(q, sc.name, c.name, sc.source, 'subclass')) {
+        countMap.subclasses.matches++;
+      }
+    });
+  });
+
+  (DB.races || []).forEach(r => {
+    if (!matchesBookFilter(r.source)) return;
+    countMap.races.total++;
+    if (!hasQuery || matchesMultiWord(q, r.name, r.source, r.size, (r.subraces || []).map(sr => sr.name), 'race')) {
+      countMap.races.matches++;
+    }
+  });
+
+  (DB.feats || []).forEach(f => {
+    if (!matchesBookFilter(f.source, f.isHomebrew)) return;
+    countMap.feats.total++;
+    if (!hasQuery || matchesMultiWord(q, f.name, f.source, f.description, f.abilityIncreases, 'feat')) {
+      countMap.feats.matches++;
+    }
+  });
+
+  (DB.backgrounds || []).forEach(b => {
+    if (!matchesBookFilter(b.source)) return;
+    countMap.backgrounds.total++;
+    if (!hasQuery || matchesMultiWord(q, b.name, b.source, b.skills, b.description, 'background')) {
+      countMap.backgrounds.matches++;
+    }
+  });
+
+  (DB.options || []).forEach(o => {
+    if (!matchesBookFilter(o.source)) return;
+    countMap.options.total++;
+    if (!hasQuery || matchesMultiWord(q, o.name, o.category, o.source, o.description)) {
+      countMap.options.matches++;
+    }
+  });
+
+  let totalEntries = 0;
+  let totalMatches = 0;
+  const catRows = defs.map(d => {
+    const c = countMap[d.id];
+    totalEntries += c.total;
+    totalMatches += c.matches;
+    return {
+      id: d.id,
+      label: d.label,
+      shortLabel: d.shortLabel,
+      total: c.total,
+      matches: c.matches
+    };
+  });
+
+  const categories = [
+    { id: 'all', label: 'All Entries', shortLabel: 'All', total: totalEntries, matches: totalMatches },
+    ...catRows
+  ];
+
+  return { hasQuery, hasScopeFilter, totalEntries, totalMatches, categories };
+}
+
+function renderCompendiumCategorySummaryHtml(inDrawer) {
+  const summary = getCompendiumCategorySummary();
+  const activeCatId = state.globalSearchCat || 'all';
+  const activeCatObj = summary.categories.find(c => c.id === activeCatId) || summary.categories[0];
+
+  if (inDrawer) {
+    return `
+      <div class="ui-pill-strip" role="tablist" aria-label="Compendium Categories">
+        ${summary.categories.map(c => {
+          const isActive = activeCatId === c.id;
+          const displayCount = summary.hasQuery ? c.matches : c.total;
+          const isZero = displayCount === 0 && !isActive && (summary.hasQuery || summary.hasScopeFilter);
+          return `
+            <button type="button" role="tab" aria-selected="${isActive}" onclick="setGlobalSearchCat('${c.id}')" class="ui-pill ${isActive ? 'active' : ''} ${isZero ? 'opacity-55' : ''}">
+              <span>${escHtml(c.shortLabel)}</span>
+              <span class="ui-num opacity-80 ml-1">${displayCount.toLocaleString()}</span>
+            </button>
+          `;
+        }).join('')}
+      </div>
+    `;
   }
 
-  const cats = [
-    { id: 'all', label: 'All' },
-    { id: 'spells', label: 'Spells' },
-    { id: 'items', label: 'Items' },
-    { id: 'monsters', label: 'Monsters' },
-    { id: 'classes', label: 'Classes' },
-    { id: 'subclasses', label: 'Subclasses' },
-    { id: 'races', label: 'Races' },
-    { id: 'feats', label: 'Feats' },
-    { id: 'backgrounds', label: 'Backgrounds' },
-    { id: 'options', label: 'Options' }
-  ];
+  const collapsed = isContainerCollapsed('compendium_categories');
+  return `
+    <div class="ddb-card overflow-hidden">
+      <div class="ui-disclosure-head ${collapsed ? 'is-collapsed' : ''}" onclick="toggleContainerCollapse('compendium_categories')">
+        <div class="flex items-center gap-2 min-w-0 flex-wrap">
+          <h2 class="text-xs font-extrabold uppercase tracking-wider text-white">Compendium Categories</h2>
+          ${activeCatId !== 'all' ? `<span class="ui-chip border-amber-500/40 text-amber-300">${escHtml(activeCatObj.label)}</span>` : ''}
+          <span class="ui-chip-muted ui-num">${summary.hasQuery ? `${summary.totalMatches.toLocaleString()} / ${summary.totalEntries.toLocaleString()} matches` : summary.totalEntries.toLocaleString()}</span>
+        </div>
+        <div class="flex items-center gap-2 shrink-0" onclick="event.stopPropagation()">
+          ${activeCatId !== 'all' ? `
+            <button type="button" onclick="setGlobalSearchCat('all')" class="px-2 py-0.5 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-[11px] font-bold text-amber-300 transition-colors">
+              Show All
+            </button>
+          ` : ''}
+          <button type="button" onclick="toggleContainerCollapse('compendium_categories')" aria-label="Toggle Compendium Categories" aria-expanded="${!collapsed}" class="p-0.5">
+            ${uiChevronSvg(!collapsed)}
+          </button>
+        </div>
+      </div>
+      ${collapsed ? `
+        <div class="px-3 py-2.5 border-t border-[#2a303c]">
+          <div class="ui-pill-strip" role="tablist" aria-label="Compendium Categories">
+            ${summary.categories.map(c => {
+              const isActive = activeCatId === c.id;
+              const displayCount = summary.hasQuery ? c.matches : c.total;
+              const isZero = displayCount === 0 && !isActive && (summary.hasQuery || summary.hasScopeFilter);
+              return `
+                <button type="button" role="tab" aria-selected="${isActive}" onclick="setGlobalSearchCat('${c.id}')" class="ui-pill ${isActive ? 'active' : ''} ${isZero ? 'opacity-55' : ''}">
+                  <span>${escHtml(c.shortLabel)}</span>
+                  <span class="ui-num opacity-80 ml-1">${displayCount.toLocaleString()}</span>
+                </button>
+              `;
+            }).join('')}
+          </div>
+        </div>
+      ` : `
+        <div class="p-3 grid grid-cols-2 sm:grid-cols-5 gap-2" role="tablist" aria-label="Compendium Categories">
+          ${summary.categories.map(c => {
+            const isActive = activeCatId === c.id;
+            const displayCount = summary.hasQuery ? c.matches : c.total;
+            const isZero = displayCount === 0 && !isActive && (summary.hasQuery || summary.hasScopeFilter);
+            return `
+              <button type="button" role="tab" aria-selected="${isActive}" onclick="setGlobalSearchCat('${c.id}')" class="ui-compendium-cat-card ${isActive ? 'is-active' : ''} ${isZero ? 'opacity-55' : ''} p-2.5 sm:p-3 text-left flex items-center justify-between gap-2 group">
+                <div class="min-w-0">
+                  <div class="text-xs font-bold truncate ${isActive ? 'text-white' : 'text-slate-100 group-hover:text-amber-300'}">${escHtml(c.label)}</div>
+                  <div class="mt-0.5 flex items-baseline gap-1 flex-wrap">
+                    ${summary.hasQuery ? `
+                      <span class="ui-num text-sm font-extrabold ${c.matches > 0 ? 'text-amber-400' : 'text-slate-500'}">${c.matches.toLocaleString()}</span>
+                      <span class="ui-num text-[10px] text-slate-400">/ ${c.total.toLocaleString()}</span>
+                    ` : `
+                      <span class="ui-num text-sm font-extrabold text-amber-400">${c.total.toLocaleString()}</span>
+                    `}
+                  </div>
+                </div>
+                ${isActive
+                  ? '<span class="w-2 h-2 rounded-full bg-[#c53131] shrink-0" aria-hidden="true"></span>'
+                  : '<span class="text-xs text-slate-400 group-hover:text-white shrink-0" aria-hidden="true">&rarr;</span>'}
+              </button>
+            `;
+          }).join('')}
+        </div>
+      `}
+    </div>
+  `;
+}
+
+function renderSearchTab(opts) {
+  const inDrawer = Boolean(opts && opts.inDrawer);
+  const totalSearchable =
+    (DB.spells || []).length +
+    (DB.items || []).length +
+    (DB.monsters || []).length +
+    (DB.classes || []).length +
+    (DB.classes || []).reduce((acc, c) => acc + ((c.subclasses || []).length), 0) +
+    (DB.races || []).length +
+    (DB.feats || []).length +
+    (DB.backgrounds || []).length +
+    (DB.options || []).length;
+  if (!inDrawer) {
+    const _ht = document.getElementById('header-title'); if (_ht) _ht.textContent = 'Compendium';
+    const _hs = document.getElementById('header-subtitle'); if (_hs) _hs.textContent = `${totalSearchable.toLocaleString()} loaded 5e entries`;
+  }
 
   // Collect active filter chips for summary-first visibility
   const activeChips = [];
@@ -12861,11 +13102,24 @@ function renderSearchTab(opts) {
 
   return `
     <div class="space-y-3">
-      <!-- UNIFIED SEARCH BAR + ON-DEMAND FILTERS -->
-      <div class="ddb-card p-3 space-y-2.5">
+      <!-- COMPENDIUM MASTHEAD + UNIFIED SEARCH BAR + ON-DEMAND FILTERS -->
+      <div class="ddb-card ${inDrawer ? 'p-3' : 'p-3 sm:p-3.5'} space-y-2.5">
+        ${inDrawer ? '' : `
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <div class="flex items-center gap-2 min-w-0 flex-wrap">
+              <h1 class="text-base sm:text-lg font-extrabold text-white tracking-tight">Compendium</h1>
+              <span class="ui-chip-muted ui-num text-amber-400">${totalSearchable.toLocaleString()} Entries</span>
+              <button type="button" onclick="openVaultCompendiumSection()" class="ui-chip hover:border-[#c53131] transition-colors text-slate-300" title="Manage Sourcebooks in Vault">
+                <span class="ui-num">${allBooks.length}</span>
+                <span>Sourcebook${allBooks.length === 1 ? '' : 's'}</span>
+              </button>
+            </div>
+          </div>
+        `}
+
         <div class="flex items-center gap-2">
           <div class="relative flex-1 min-w-0">
-            <input id="global-search-input" type="text" value="${escHtml(state.globalSearchQuery)}" oninput="updateGlobalSearch(this.value)" placeholder="Search spells, items, classes, races, feats, monsters..." class="w-full h-10 pl-9 pr-8 rounded-xl bg-[#14171f] border border-[#323949] focus:border-[#c53131] text-xs sm:text-sm text-white placeholder-slate-400" />
+            <input id="global-search-input" type="text" value="${escHtml(state.globalSearchQuery)}" oninput="updateGlobalSearch(this.value)" placeholder="Search compendium..." class="w-full h-10 pl-9 pr-8 rounded-xl bg-[#14171f] border border-[#323949] focus:border-[#c53131] text-xs sm:text-sm text-white placeholder-slate-400" />
             <svg class="w-4 h-4 text-slate-400 absolute left-3 top-3" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
             <button id="global-search-clear-btn" type="button" onclick="updateGlobalSearch('', true)" aria-label="Clear search" class="absolute right-2.5 top-2 text-slate-400 hover:text-white text-base font-bold px-1 ${state.globalSearchQuery ? '' : 'hidden'}">&times;</button>
           </div>
@@ -12878,14 +13132,7 @@ function renderSearchTab(opts) {
           </button>
         </div>
 
-        <!-- HORIZONTAL CATEGORY PILL STRIP -->
-        <div class="ui-pill-strip" role="tablist" aria-label="Compendium Categories">
-          ${cats.map(c => `
-            <button type="button" role="tab" aria-selected="${state.globalSearchCat === c.id}" onclick="setGlobalSearchCat('${c.id}')" class="ui-pill ${state.globalSearchCat === c.id ? 'active' : ''}">
-              ${escHtml(c.label)}
-            </button>
-          `).join('')}
-        </div>
+        ${inDrawer ? `<div id="compendium-category-summary">${renderCompendiumCategorySummaryHtml(true)}</div>` : ''}
 
         <!-- ACTIVE FILTER CHIPS (SHOWN ONLY WHEN ACTIVE) -->
         ${activeChips.length > 0 ? `
@@ -12923,6 +13170,8 @@ function renderSearchTab(opts) {
         ` : ''}
       </div>
 
+      ${inDrawer ? '' : `<div id="compendium-category-summary">${renderCompendiumCategorySummaryHtml(false)}</div>`}
+
       <div id="global-search-results" class="space-y-2">
         ${renderGlobalSearchResults()}
       </div>
@@ -12938,8 +13187,14 @@ function updateGlobalSearch(val, clearInputEl) {
   }
   const clr = document.getElementById('global-search-clear-btn');
   if (clr) clr.classList.toggle('hidden', !val);
+  const sumEl = document.getElementById('compendium-category-summary');
+  if (sumEl) {
+    sumEl.innerHTML = renderCompendiumCategorySummaryHtml(Boolean(state.searchDrawerOpen && isActiveSheetView()));
+  }
   const el = document.getElementById('global-search-results');
   if (el) el.innerHTML = renderGlobalSearchResults();
+  saveNavState();
+  saveSessionViewState();
 }
 
 function matchesBookFilter(source, isHomebrew) {
@@ -14509,6 +14764,7 @@ function toggleSpellExpand(spellKey, ctx, charId) {
   state.expandedSpells = state.expandedSpells || {};
   const k = (ctx || 'default') + ':' + spellKey;
   state.expandedSpells[k] = !state.expandedSpells[k];
+  saveSessionViewState();
   if (ctx === 'modal' && charId) {
     const el = document.getElementById('modal-spell-picker-list');
     if (el) {
@@ -19647,9 +19903,9 @@ function renderCharacterSheetView(ch) {
           </div>
 
           <div class="flex items-center gap-1.5 shrink-0">
-            <button type="button" onclick="openSearchSidePanel()" class="h-8 px-2.5 rounded-lg bg-[#14171f] hover:bg-[#232833] border border-[#2e3543] text-xs font-bold text-slate-200 hover:text-white inline-flex items-center gap-1.5 transition-colors" title="Search Compendium (Ctrl+K)" aria-label="Search Compendium">
-              <svg class="w-3.5 h-3.5" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-              <span class="hidden sm:inline">Search</span>
+            <button type="button" onclick="openSearchSidePanel()" class="h-8 px-2.5 rounded-lg bg-[#14171f] hover:bg-[#232833] border border-[#2e3543] text-xs font-bold text-slate-200 hover:text-white inline-flex items-center gap-1.5 transition-colors" title="Open Compendium (Ctrl+K)" aria-label="Open Compendium">
+              <svg class="w-3.5 h-3.5" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
+              <span class="hidden sm:inline">Compendium</span>
             </button>
             <button type="button" onclick="openShortRestDrawer('${safeChId}')" class="h-8 px-2.5 sm:px-3 rounded-lg border text-xs font-bold inline-flex items-center gap-1 transition-colors ${state.openSheetDrawer === 'shortRest' || state.openSheetDrawer === 'rest' ? 'bg-amber-500 text-black border-amber-300' : 'bg-[#232833] hover:bg-[#2e3543] border-[#384152] text-amber-300'}" title="Short &amp; Long Rest (${hdInfo.remaining}/${hdInfo.max} d${hdInfo.dieSides} Hit Dice)">
               <span>Rest</span>
@@ -22731,15 +22987,22 @@ function renderApp() {
     if (state.activeTab === 'library') state.vaultSubTab = 'compendium';
     if (state.activeTab === 'settings' || state.activeTab === 'sync') state.vaultSubTab = 'settings';
     state.activeTab = 'vault';
+    updateMainNavHighlight('vault');
     main.innerHTML = renderVaultTab();
-  } else if (state.activeTab === 'search') {
+  } else if (state.activeTab === 'search' || state.activeTab === 'compendium' || state.activeTab === 'listings') {
+    state.activeTab = 'search';
+    updateMainNavHighlight('search');
     main.innerHTML = renderSearchTab();
   } else {
+    state.activeTab = 'characters';
+    updateMainNavHighlight('characters');
     main.innerHTML = renderCharactersTab();
   }
   renderSearchSidePanel();
   if (typeof renderSheetEditModal === 'function') renderSheetEditModal();
   restoreActiveInputFocus(focusSnap);
+  saveNavState();
+  saveSessionViewState();
 }
 
 
@@ -25187,11 +25450,402 @@ function renderArcaneVaultSyncCardHtml() {
   `;
 }
 
+// ============================================================================
+// Persistent Navigation State, Builder Draft & Exact Refresh Restoration
+// ============================================================================
+
+let _navStateHydrated = false;
+let _pendingRestoredScroll = null;
+let _navSaveDebounceTimer = null;
+let _scrollSaveTimer = null;
+let _navLifecycleListenersAttached = false;
+
+const VALID_MAIN_TABS = new Set(['characters', 'search', 'vault']);
+const VALID_SEARCH_CATS = new Set(['all', 'spells', 'items', 'monsters', 'classes', 'subclasses', 'races', 'feats', 'backgrounds', 'options']);
+const VALID_UPCAST_MODES = new Set(['base', 'all', 'slots']);
+
+function normalizeMainTabKey(raw) {
+  const t = String(raw || '').trim().toLowerCase();
+  if (t === 'compendium' || t === 'listings') return 'search';
+  if (t === 'library' || t === 'settings' || t === 'sync') return 'vault';
+  return VALID_MAIN_TABS.has(t) ? t : 'characters';
+}
+
+function isPlainObject(val) {
+  return Boolean(val && typeof val === 'object' && !Array.isArray(val));
+}
+
+function cloneBoolMap(obj) {
+  const out = {};
+  if (!isPlainObject(obj)) return out;
+  Object.keys(obj).forEach(k => {
+    if (typeof obj[k] === 'boolean') out[k] = obj[k];
+  });
+  return out;
+}
+
+function saveNavState() {
+  if (!_navStateHydrated) return;
+  try {
+    if (typeof localStorage === 'undefined' || !localStorage) return;
+    const normalizedTab = normalizeMainTabKey(state.activeTab);
+    const payload = {
+      v: 1,
+      activeTab: normalizedTab,
+      vaultSubTab: state.vaultSubTab === 'settings' ? 'settings' : 'compendium',
+      activeCharacterId: state.activeCharacterId ? String(state.activeCharacterId) : null,
+      sheetSection: SHEET_SECTIONS.some(s => s.id === state.sheetSection) ? state.sheetSection : 'abilities',
+      sheetSectionSecondary: SHEET_SECTIONS.some(s => s.id === state.sheetSectionSecondary) ? state.sheetSectionSecondary : 'features',
+      desktopDualView: state.desktopDualView !== false,
+      sheetCustomizeSplit: Boolean(state.sheetCustomizeSplit),
+      sheetHeaderCollapsedOverride: typeof state.sheetHeaderCollapsedOverride === 'boolean' ? state.sheetHeaderCollapsedOverride : null,
+      combatActionFilter: typeof state.combatActionFilter === 'string' ? state.combatActionFilter : 'all',
+      spellActionFilter: typeof state.spellActionFilter === 'string' ? state.spellActionFilter : 'all',
+      spellLevelFilter: typeof state.spellLevelFilter === 'string' ? state.spellLevelFilter : 'all',
+      upcastLevelMode: VALID_UPCAST_MODES.has(state.upcastLevelMode) ? state.upcastLevelMode : 'base',
+      skillFilterMode: typeof state.skillFilterMode === 'string' ? state.skillFilterMode : 'all',
+      spellSearchQuery: typeof state.spellSearchQuery === 'string' ? state.spellSearchQuery : '',
+      charSearch: typeof state.charSearch === 'string' ? state.charSearch : '',
+      charSort: state.charSort === 'level' ? 'level' : 'name',
+      globalSearchCat: VALID_SEARCH_CATS.has(state.globalSearchCat) ? state.globalSearchCat : 'all',
+      globalSearchQuery: typeof state.globalSearchQuery === 'string' ? state.globalSearchQuery : '',
+      globalSearchBook: typeof state.globalSearchBook === 'string' ? state.globalSearchBook : 'all',
+      homebrewOnlyFilter: Boolean(state.homebrewOnlyFilter),
+      searchFiltersOpen: Boolean(state.searchFiltersOpen),
+      globalSearchSubFilter: typeof state.globalSearchSubFilter === 'string' ? state.globalSearchSubFilter : 'all',
+      searchMonsterCr: typeof state.searchMonsterCr === 'string' ? state.searchMonsterCr : 'all',
+      searchMonsterType: typeof state.searchMonsterType === 'string' ? state.searchMonsterType : 'all',
+      searchMonsterSize: typeof state.searchMonsterSize === 'string' ? state.searchMonsterSize : 'all',
+      searchSpellLevel: typeof state.searchSpellLevel === 'string' ? state.searchSpellLevel : 'all',
+      searchSpellSchool: typeof state.searchSpellSchool === 'string' ? state.searchSpellSchool : 'all',
+      searchSpellClass: typeof state.searchSpellClass === 'string' ? state.searchSpellClass : 'all',
+      searchRaceSize: typeof state.searchRaceSize === 'string' ? state.searchRaceSize : 'all',
+      searchClassAbility: typeof state.searchClassAbility === 'string' ? state.searchClassAbility : 'all',
+      searchItemCategory: typeof state.searchItemCategory === 'string' ? state.searchItemCategory : 'all',
+      searchItemSubType: typeof state.searchItemSubType === 'string' ? state.searchItemSubType : 'all',
+      collapsedContainers: cloneBoolMap(state.collapsedContainers)
+    };
+    localStorage.setItem(NAV_STATE_STORAGE_KEY, JSON.stringify(payload));
+  } catch (_) {}
+
+  try {
+    if (typeof localStorage === 'undefined' || !localStorage) return;
+    if (normalizeMainTabKey(state.activeTab) === 'characters' && state.builder && isPlainObject(state.builder.char)) {
+      const b = state.builder;
+      const draft = {
+        step: Math.min(6, Math.max(1, parseInt(b.step, 10) || 1)),
+        isEdit: Boolean(b.isEdit),
+        standardArrayLocked: Boolean(b.standardArrayLocked),
+        itemSearch: typeof b.itemSearch === 'string' ? b.itemSearch : '',
+        itemCategoryFilter: typeof b.itemCategoryFilter === 'string' ? b.itemCategoryFilter : 'all',
+        showAllItems: Boolean(b.showAllItems),
+        spellSearch: typeof b.spellSearch === 'string' ? b.spellSearch : '',
+        spellLevelFilter: typeof b.spellLevelFilter === 'string' ? b.spellLevelFilter : 'all',
+        showAllClassSpells: Boolean(b.showAllClassSpells),
+        char: b.char
+      };
+      try {
+        localStorage.setItem(BUILDER_DRAFT_STORAGE_KEY, JSON.stringify(draft));
+      } catch (_) {
+        // Retry without portrait image if localStorage quota is tight
+        const charNoAvatar = Object.assign({}, b.char, { avatarDataUrl: '' });
+        localStorage.setItem(BUILDER_DRAFT_STORAGE_KEY, JSON.stringify(Object.assign({}, draft, { char: charNoAvatar })));
+      }
+    } else {
+      localStorage.removeItem(BUILDER_DRAFT_STORAGE_KEY);
+    }
+  } catch (_) {}
+}
+
+function saveSessionViewState() {
+  if (!_navStateHydrated) return;
+  try {
+    if (typeof sessionStorage === 'undefined' || !sessionStorage) return;
+    const scrollY = (typeof window !== 'undefined' && typeof window.scrollY === 'number' && Number.isFinite(window.scrollY))
+      ? Math.max(0, Math.round(window.scrollY))
+      : 0;
+    let sidePanelScrollTop = 0;
+    if (typeof document !== 'undefined' && typeof document.querySelector === 'function') {
+      const panelBody = document.querySelector('.ui-side-panel-body');
+      if (panelBody && typeof panelBody.scrollTop === 'number' && Number.isFinite(panelBody.scrollTop)) {
+        sidePanelScrollTop = Math.max(0, Math.round(panelBody.scrollTop));
+      }
+    }
+    const payload = {
+      v: 1,
+      scrollY,
+      sidePanelScrollTop,
+      expandedSpells: cloneBoolMap(state.expandedSpells),
+      expandedCompendium: cloneBoolMap(state.expandedCompendium),
+      expandedSubItems: cloneBoolMap(state.expandedSubItems),
+      expandedCharInv: cloneBoolMap(state.expandedCharInv),
+      expandedCharCreatures: cloneBoolMap(state.expandedCharCreatures),
+      expandedJournalEntries: cloneBoolMap(state.expandedJournalEntries),
+      expandedWeaponKey: state.expandedWeaponKey ? String(state.expandedWeaponKey) : null,
+      searchDrawerOpen: Boolean(state.searchDrawerOpen),
+      diceDrawerOpen: Boolean(state.diceDrawerOpen),
+      gameLogDrawerOpen: Boolean(state.gameLogDrawerOpen),
+      lastOpenedBottomDrawer: (state.lastOpenedBottomDrawer === 'dice' || state.lastOpenedBottomDrawer === 'log') ? state.lastOpenedBottomDrawer : null,
+      openSheetDrawer: typeof state.openSheetDrawer === 'string' ? state.openSheetDrawer : null,
+      openTrackerDrawer: typeof state.openTrackerDrawer === 'string' ? state.openTrackerDrawer : null,
+      openInvDrawer: typeof state.openInvDrawer === 'string' ? state.openInvDrawer : null,
+      openSpellsPicker: Boolean(state.openSpellsPicker),
+      journalComposerOpen: Boolean(state.journalComposerOpen)
+    };
+    sessionStorage.setItem(SESSION_VIEW_STORAGE_KEY, JSON.stringify(payload));
+  } catch (_) {}
+}
+
+function loadNavState() {
+  try {
+    if (typeof localStorage === 'undefined' || !localStorage) return;
+    const raw = localStorage.getItem(NAV_STATE_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (isPlainObject(parsed)) {
+        const rawTab = String(parsed.activeTab || '').trim().toLowerCase();
+        if (rawTab === 'library') {
+          state.activeTab = 'vault';
+          state.vaultSubTab = 'compendium';
+        } else if (rawTab === 'settings' || rawTab === 'sync') {
+          state.activeTab = 'vault';
+          state.vaultSubTab = 'settings';
+        } else {
+          state.activeTab = normalizeMainTabKey(rawTab);
+          if (parsed.vaultSubTab === 'settings' || parsed.vaultSubTab === 'compendium') {
+            state.vaultSubTab = parsed.vaultSubTab;
+          }
+        }
+        state.activeCharacterId = typeof parsed.activeCharacterId === 'string' && parsed.activeCharacterId.trim()
+          ? parsed.activeCharacterId.trim()
+          : null;
+        if (SHEET_SECTIONS.some(s => s.id === parsed.sheetSection)) {
+          state.sheetSection = parsed.sheetSection;
+        }
+        if (SHEET_SECTIONS.some(s => s.id === parsed.sheetSectionSecondary)) {
+          state.sheetSectionSecondary = parsed.sheetSectionSecondary;
+        }
+        if (typeof parsed.desktopDualView === 'boolean') state.desktopDualView = parsed.desktopDualView;
+        if (typeof parsed.sheetCustomizeSplit === 'boolean') state.sheetCustomizeSplit = parsed.sheetCustomizeSplit;
+        if (typeof parsed.sheetHeaderCollapsedOverride === 'boolean') {
+          state.sheetHeaderCollapsedOverride = parsed.sheetHeaderCollapsedOverride;
+          state.sheetHeaderCollapsed = parsed.sheetHeaderCollapsedOverride;
+        }
+        if (typeof parsed.combatActionFilter === 'string') state.combatActionFilter = parsed.combatActionFilter;
+        if (typeof parsed.spellActionFilter === 'string') state.spellActionFilter = parsed.spellActionFilter;
+        if (typeof parsed.spellLevelFilter === 'string') state.spellLevelFilter = parsed.spellLevelFilter;
+        if (VALID_UPCAST_MODES.has(parsed.upcastLevelMode)) state.upcastLevelMode = parsed.upcastLevelMode;
+        if (typeof parsed.skillFilterMode === 'string') state.skillFilterMode = parsed.skillFilterMode;
+        if (typeof parsed.spellSearchQuery === 'string') state.spellSearchQuery = parsed.spellSearchQuery;
+        if (typeof parsed.charSearch === 'string') state.charSearch = parsed.charSearch;
+        if (parsed.charSort === 'level' || parsed.charSort === 'name') state.charSort = parsed.charSort;
+        if (VALID_SEARCH_CATS.has(parsed.globalSearchCat)) state.globalSearchCat = parsed.globalSearchCat;
+        if (typeof parsed.globalSearchQuery === 'string') state.globalSearchQuery = parsed.globalSearchQuery;
+        if (typeof parsed.globalSearchBook === 'string') state.globalSearchBook = parsed.globalSearchBook;
+        if (typeof parsed.homebrewOnlyFilter === 'boolean') state.homebrewOnlyFilter = parsed.homebrewOnlyFilter;
+        if (typeof parsed.searchFiltersOpen === 'boolean') state.searchFiltersOpen = parsed.searchFiltersOpen;
+        [
+          'globalSearchSubFilter', 'searchMonsterCr', 'searchMonsterType', 'searchMonsterSize',
+          'searchSpellLevel', 'searchSpellSchool', 'searchSpellClass',
+          'searchRaceSize', 'searchClassAbility', 'searchItemCategory', 'searchItemSubType'
+        ].forEach(field => {
+          if (typeof parsed[field] === 'string') state[field] = parsed[field];
+        });
+        if (isPlainObject(parsed.collapsedContainers)) {
+          state.collapsedContainers = Object.assign({}, state.collapsedContainers || {}, cloneBoolMap(parsed.collapsedContainers));
+        }
+      }
+    }
+  } catch (_) {}
+
+  try {
+    if (typeof localStorage === 'undefined' || !localStorage) return;
+    if (state.activeTab === 'characters') {
+      const rawDraft = localStorage.getItem(BUILDER_DRAFT_STORAGE_KEY);
+      if (rawDraft) {
+        const draft = JSON.parse(rawDraft);
+        if (isPlainObject(draft) && isPlainObject(draft.char)) {
+          state.builder = {
+            step: Math.min(6, Math.max(1, parseInt(draft.step, 10) || 1)),
+            isEdit: Boolean(draft.isEdit),
+            standardArrayLocked: Boolean(draft.standardArrayLocked),
+            itemSearch: typeof draft.itemSearch === 'string' ? draft.itemSearch : '',
+            itemCategoryFilter: typeof draft.itemCategoryFilter === 'string' ? draft.itemCategoryFilter : 'all',
+            showAllItems: Boolean(draft.showAllItems),
+            spellSearch: typeof draft.spellSearch === 'string' ? draft.spellSearch : '',
+            spellLevelFilter: typeof draft.spellLevelFilter === 'string' ? draft.spellLevelFilter : 'all',
+            showAllClassSpells: Boolean(draft.showAllClassSpells),
+            char: draft.char
+          };
+        }
+      }
+    }
+  } catch (_) {}
+}
+
+function loadSessionViewState() {
+  try {
+    if (typeof sessionStorage === 'undefined' || !sessionStorage) return;
+    const raw = sessionStorage.getItem(SESSION_VIEW_STORAGE_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw);
+    if (!isPlainObject(parsed)) return;
+
+    if (isPlainObject(parsed.expandedSpells)) state.expandedSpells = cloneBoolMap(parsed.expandedSpells);
+    if (isPlainObject(parsed.expandedCompendium)) state.expandedCompendium = cloneBoolMap(parsed.expandedCompendium);
+    if (isPlainObject(parsed.expandedSubItems)) state.expandedSubItems = cloneBoolMap(parsed.expandedSubItems);
+    if (isPlainObject(parsed.expandedCharInv)) state.expandedCharInv = cloneBoolMap(parsed.expandedCharInv);
+    if (isPlainObject(parsed.expandedCharCreatures)) state.expandedCharCreatures = cloneBoolMap(parsed.expandedCharCreatures);
+    if (isPlainObject(parsed.expandedJournalEntries)) state.expandedJournalEntries = cloneBoolMap(parsed.expandedJournalEntries);
+    if (typeof parsed.expandedWeaponKey === 'string' || parsed.expandedWeaponKey === null) {
+      state.expandedWeaponKey = parsed.expandedWeaponKey;
+    }
+    if (typeof parsed.searchDrawerOpen === 'boolean') state.searchDrawerOpen = parsed.searchDrawerOpen;
+    if (typeof parsed.diceDrawerOpen === 'boolean') state.diceDrawerOpen = parsed.diceDrawerOpen;
+    if (typeof parsed.gameLogDrawerOpen === 'boolean') state.gameLogDrawerOpen = parsed.gameLogDrawerOpen;
+    if (parsed.lastOpenedBottomDrawer === 'dice' || parsed.lastOpenedBottomDrawer === 'log' || parsed.lastOpenedBottomDrawer === null) {
+      state.lastOpenedBottomDrawer = parsed.lastOpenedBottomDrawer;
+    }
+    const isMobileNarrow = typeof window !== 'undefined' && typeof window.innerWidth === 'number' && window.innerWidth > 0 && window.innerWidth < 768;
+    if (isMobileNarrow && state.diceDrawerOpen && state.gameLogDrawerOpen) {
+      if (state.lastOpenedBottomDrawer === 'log') state.diceDrawerOpen = false;
+      else state.gameLogDrawerOpen = false;
+    }
+    if (typeof parsed.openSheetDrawer === 'string' || parsed.openSheetDrawer === null) state.openSheetDrawer = parsed.openSheetDrawer;
+    if (typeof parsed.openTrackerDrawer === 'string' || parsed.openTrackerDrawer === null) state.openTrackerDrawer = parsed.openTrackerDrawer;
+    if (typeof parsed.openInvDrawer === 'string' || parsed.openInvDrawer === null) state.openInvDrawer = parsed.openInvDrawer;
+    if (typeof parsed.openSpellsPicker === 'boolean') state.openSpellsPicker = parsed.openSpellsPicker;
+    if (typeof parsed.journalComposerOpen === 'boolean') state.journalComposerOpen = parsed.journalComposerOpen;
+
+    const scrollY = (typeof parsed.scrollY === 'number' && Number.isFinite(parsed.scrollY) && parsed.scrollY > 0)
+      ? Math.round(parsed.scrollY)
+      : 0;
+    const sidePanelScrollTop = (typeof parsed.sidePanelScrollTop === 'number' && Number.isFinite(parsed.sidePanelScrollTop) && parsed.sidePanelScrollTop > 0)
+      ? Math.round(parsed.sidePanelScrollTop)
+      : 0;
+    if (scrollY > 0 || sidePanelScrollTop > 0) {
+      _pendingRestoredScroll = { scrollY, sidePanelScrollTop };
+    }
+  } catch (_) {}
+}
+
+function validateRestoredNavState() {
+  state.activeTab = normalizeMainTabKey(state.activeTab);
+  if (state.activeCharacterId && !(state.characters || []).some(c => c.id === state.activeCharacterId)) {
+    state.activeCharacterId = null;
+    state.searchDrawerOpen = false;
+  }
+  if (state.globalSearchBook && state.globalSearchBook !== 'all') {
+    const targetLower = normalizeSourcebookName(state.globalSearchBook).toLowerCase();
+    const bookExists = getAllSourcebooks().some(([b]) => normalizeSourcebookName(b).toLowerCase() === targetLower);
+    const isValidHomebrew = targetLower === 'homebrew' && getTotalHomebrewCount() > 0;
+    if (!bookExists && !isValidHomebrew) {
+      state.globalSearchBook = 'all';
+    }
+  }
+  if (state.builder) {
+    if (state.activeTab !== 'characters' || !isPlainObject(state.builder.char)) {
+      state.builder = null;
+    } else {
+      state.builder.char = validateCharacterSchema(state.builder.char);
+    }
+  }
+  if (!isActiveSheetView()) {
+    state.searchDrawerOpen = false;
+    state.openSheetDrawer = null;
+    state.openTrackerDrawer = null;
+    state.openInvDrawer = null;
+    state.openSpellsPicker = false;
+    state.journalComposerOpen = false;
+  }
+  updateMainNavHighlight(state.activeTab);
+}
+
+function applyPendingRestoredScroll() {
+  if (!_pendingRestoredScroll) return;
+  const pending = _pendingRestoredScroll;
+  _pendingRestoredScroll = null;
+  try {
+    if (typeof window !== 'undefined' && window.history && 'scrollRestoration' in window.history) {
+      window.history.scrollRestoration = 'manual';
+    }
+  } catch (_) {}
+  const doScroll = () => {
+    try {
+      if (pending.scrollY > 0 && typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+        window.scrollTo(0, pending.scrollY);
+      }
+      if (pending.sidePanelScrollTop > 0 && typeof document !== 'undefined' && typeof document.querySelector === 'function') {
+        const panelBody = document.querySelector('.ui-side-panel-body');
+        if (panelBody) panelBody.scrollTop = pending.sidePanelScrollTop;
+      }
+    } catch (_) {}
+  };
+  if (typeof requestAnimationFrame === 'function') requestAnimationFrame(doScroll);
+  else doScroll();
+}
+
+function flushNavPersistenceNow() {
+  if (_navSaveDebounceTimer) {
+    clearTimeout(_navSaveDebounceTimer);
+    _navSaveDebounceTimer = null;
+  }
+  if (_scrollSaveTimer) {
+    clearTimeout(_scrollSaveTimer);
+    _scrollSaveTimer = null;
+  }
+  saveNavState();
+  saveSessionViewState();
+}
+
+function scheduleBuilderDraftSave() {
+  if (!_navStateHydrated || !state.builder) return;
+  if (_navSaveDebounceTimer) clearTimeout(_navSaveDebounceTimer);
+  _navSaveDebounceTimer = setTimeout(() => {
+    _navSaveDebounceTimer = null;
+    saveNavState();
+  }, 250);
+}
+
+function initNavPersistenceListeners() {
+  if (_navLifecycleListenersAttached) return;
+  _navLifecycleListenersAttached = true;
+
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('scroll', () => {
+      if (!_navStateHydrated || _scrollSaveTimer) return;
+      _scrollSaveTimer = setTimeout(() => {
+        _scrollSaveTimer = null;
+        saveSessionViewState();
+      }, 150);
+    }, { passive: true });
+    window.addEventListener('pagehide', flushNavPersistenceNow);
+    window.addEventListener('beforeunload', flushNavPersistenceNow);
+  }
+  if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') {
+        flushNavPersistenceNow();
+      }
+    });
+    document.addEventListener('input', () => {
+      if (state.builder) scheduleBuilderDraftSave();
+    });
+    document.addEventListener('change', () => {
+      if (state.builder) scheduleBuilderDraftSave();
+    });
+  }
+}
+
 window.addEventListener('DOMContentLoaded', async () => {
   loadAppTheme();
   loadVaultSyncConfig();
   loadRollLog();
+  loadNavState();
+  loadSessionViewState();
+  updateMainNavHighlight(state.activeTab);
   initMobileSwipeNavigation();
+  initNavPersistenceListeners();
   await Promise.all([
     loadSourcebookState(),
     loadHomebrew(),
@@ -25203,7 +25857,10 @@ window.addEventListener('DOMContentLoaded', async () => {
   } catch (err) {
     console.error('Startup init error:', err);
   }
+  validateRestoredNavState();
+  _navStateHydrated = true;
   renderApp();
+  applyPendingRestoredScroll();
   if (state.vaultSync && state.vaultSync.code) {
     setTimeout(() => {
       syncWithArcaneVaultNow({ pullOnly: true, forceBooks: false, silent: true });

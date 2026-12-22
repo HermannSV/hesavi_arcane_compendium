@@ -242,7 +242,7 @@ test('11. Pull-to-refresh, status bar viewport, and unified FAB dock audit', () 
   assert.ok(!badgeFn.includes('.className ='), 'updateGameLogBadge must not clobber .ui-fab-btn className');
 
   const swSrc = fs.readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
-  assert.ok(swSrc.includes('hesavi-arcane-compendium-v23'), 'sw.js cache version should be bumped to v23');
+  assert.ok(swSrc.includes('hesavi-arcane-compendium-v24'), 'sw.js cache version should be bumped to v24');
 });
 
 test('12. Live DOMContentLoaded boot smoke test renders Characters immediately without clicking', async () => {
@@ -890,3 +890,175 @@ test('18. Responsive Dice/Log drawers (mobile exclusive, desktop side-by-side) a
   assert.ok(logHtml.includes('ui-log-badge bg-emerald-500/20 border border-emerald-500/50 text-emerald-300">CRIT DMG</span>'), 'CRIT DMG should use non-wrapping .ui-log-badge');
   assert.ok(logHtml.includes('class="text-xs font-bold text-white leading-snug ui-roll-formula">1d8 + 1d6 Custom Roll</span>'), 'Title should wrap cleanly without truncate');
 });
+
+test('19. Compendium tab rename, category summary grid, refresh & last-section persistence', async () => {
+  // Static markup & storage-key assertions
+  const navSearchMatch = indexHtml.match(/<button id="nav-search"[\s\S]*?<\/button>/);
+  assert.ok(navSearchMatch, '#nav-search button should exist');
+  assert.ok(navSearchMatch[0].includes('>Compendium<'), '#nav-search should display Compendium');
+  assert.ok(!navSearchMatch[0].includes('>Search<'), '#nav-search should no longer display Search');
+  assert.ok(indexHtml.includes('<span>Library &amp; Packs</span>'), 'Vault first sub-tab should be renamed to Library & Packs');
+  assert.ok(indexHtml.includes("const NAV_STATE_STORAGE_KEY = 'dnd5e_companion_nav_state_v1';"), 'NAV_STATE_STORAGE_KEY should exist');
+  assert.ok(indexHtml.includes("const BUILDER_DRAFT_STORAGE_KEY = 'dnd5e_companion_builder_draft_v1';"), 'BUILDER_DRAFT_STORAGE_KEY should exist');
+  assert.ok(indexHtml.includes("const SESSION_VIEW_STORAGE_KEY = 'dnd5e_companion_session_view_v1';"), 'SESSION_VIEW_STORAGE_KEY should exist');
+
+  const scripts = [...indexHtml.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
+  const bootApp = async ({ storage = new Map(), sessionStore = new Map(), innerWidth = 1024, seedCharacters = null } = {}) => {
+    if (seedCharacters) {
+      storage.set('dnd5e_companion_characters_v1', JSON.stringify(seedCharacters));
+    }
+    const listeners = {};
+    const elements = {};
+    const scrollCalls = [];
+    const makeEl = (id) => {
+      if (!elements[id]) {
+        elements[id] = {
+          id, innerHTML: '', textContent: '', value: '', title: '', scrollTop: 0, style: { setProperty() {} }, className: '',
+          classList: {
+            _set: new Set(),
+            toggle(c, f) { if (f === undefined) { this._set.has(c) ? this._set.delete(c) : this._set.add(c); } else if (f) this._set.add(c); else this._set.delete(c); },
+            add(c) { this._set.add(c); },
+            remove(c) { this._set.delete(c); },
+            contains(c) { return this._set.has(c); }
+          },
+          setAttribute() {}, removeAttribute() {}, getAttribute() { return null; },
+          querySelector() { return null; }, querySelectorAll() { return []; },
+          addEventListener() {}, focus() {}, closest() { return null; }
+        };
+      }
+      return elements[id];
+    };
+    [
+      'app-main', 'global-inline-drawers', 'bottom-right-drawers', 'search-side-panel-root',
+      'sheet-edit-modal-root', 'ui-tag-tooltip', 'game-log-count-badge', 'btn-game-log', 'btn-quick-dice',
+      'nav-characters', 'nav-search', 'nav-vault', 'header-title', 'header-subtitle',
+      'compendium-category-summary', 'global-search-results', 'global-search-clear-btn'
+    ].forEach(makeEl);
+    const panelBody = { scrollTop: 0 };
+    const sandbox = {
+      console, setTimeout: () => 0, clearTimeout: () => {}, setInterval: () => 0, clearInterval: () => {},
+      requestAnimationFrame: (fn) => fn(),
+      Promise, Map, Set, URL, Blob, TextEncoder, TextDecoder, crypto: globalThis.crypto,
+      localStorage: {
+        getItem: (k) => (storage.has(k) ? storage.get(k) : null),
+        setItem: (k, v) => storage.set(k, String(v)),
+        removeItem: (k) => storage.delete(k)
+      },
+      sessionStorage: {
+        getItem: (k) => (sessionStore.has(k) ? sessionStore.get(k) : null),
+        setItem: (k, v) => sessionStore.set(k, String(v)),
+        removeItem: (k) => sessionStore.delete(k)
+      },
+      navigator: { storage: { estimate: async () => ({ usage: 1000, quota: 1000000 }) } },
+      document: {
+        documentElement: makeEl('html'), body: makeEl('body'), activeElement: null, visibilityState: 'visible',
+        getElementById: (id) => elements[id] || null,
+        querySelector: (sel) => (sel === '.ui-side-panel-body' ? panelBody : null),
+        querySelectorAll: () => [],
+        addEventListener: (ev, fn) => { (listeners['doc:' + ev] ||= []).push(fn); }
+      },
+      window: null
+    };
+    sandbox.window = sandbox;
+    sandbox.window.innerWidth = innerWidth;
+    sandbox.window.scrollY = 0;
+    sandbox.window.scrollTo = (x, y) => { scrollCalls.push([x, y]); sandbox.window.scrollY = y; };
+    sandbox.window.history = { scrollRestoration: 'auto' };
+    sandbox.window.location = { protocol: 'https:', hostname: 'example.workers.dev' };
+    sandbox.window.addEventListener = (ev, fn) => { (listeners['win:' + ev] ||= []).push(fn); };
+    sandbox.window.matchMedia = () => ({ matches: false });
+    vm.createContext(sandbox);
+    for (const s of scripts) vm.runInContext(s, sandbox);
+    await Promise.all((listeners['win:DOMContentLoaded'] || []).map((fn) => fn()));
+    return { sandbox, elements, storage, sessionStore, scrollCalls, panelBody };
+  };
+
+  // 1. Compendium alias, all 10 categories with exact counts, live search updates & collapse toggle
+  const sharedStorage = new Map();
+  const app1 = await bootApp({ storage: sharedStorage });
+  app1.sandbox.switchMainTab('compendium');
+  assert.equal(vm.runInContext('state.activeTab', app1.sandbox), 'search', "switchMainTab('compendium') should alias to 'search'");
+  const dbCounts = app1.sandbox.getCompendiumCategorySummary();
+  const mainHtml = app1.elements['app-main'].innerHTML;
+  assert.ok(mainHtml.includes('id="compendium-category-summary"'), 'Compendium view should render #compendium-category-summary');
+  for (const label of ['All Entries', 'Spells', 'Items &amp; Gear', 'Bestiary', 'Classes', 'Subclasses', 'Races', 'Feats', 'Backgrounds', 'Class Options']) {
+    assert.ok(mainHtml.includes(label), `Compendium category summary should include "${label}"`);
+  }
+  const spellsRow = dbCounts.categories.find((c) => c.id === 'spells');
+  assert.ok(spellsRow && spellsRow.total >= 171, 'Spells count should reflect loaded Basic Rules spells');
+  assert.ok(mainHtml.includes(`>${spellsRow.total.toLocaleString()}</span>`), 'Spells tile should show exact DB count');
+
+  // Selecting Spells highlights it and persists to localStorage
+  app1.sandbox.setGlobalSearchCat('spells');
+  assert.ok(app1.elements['app-main'].innerHTML.includes('ui-compendium-cat-card is-active'), 'Active category card should use is-active class');
+  assert.equal(JSON.parse(sharedStorage.get('dnd5e_companion_nav_state_v1')).globalSearchCat, 'spells');
+
+  // Typing 'fire' updates #compendium-category-summary live match counts and persists query
+  app1.sandbox.updateGlobalSearch('fire');
+  assert.ok(app1.elements['compendium-category-summary'].innerHTML.includes('matches'), 'Summary header should show live match count while searching');
+  assert.equal(JSON.parse(sharedStorage.get('dnd5e_companion_nav_state_v1')).globalSearchQuery, 'fire');
+
+  // Collapsing category summary shows compact pill strip with counts
+  app1.sandbox.toggleContainerCollapse('compendium_categories');
+  assert.ok(app1.elements['app-main'].innerHTML.includes('ui-pill-strip'), 'Collapsed summary should render compact pill strip');
+  assert.ok(app1.elements['app-main'].innerHTML.includes('Spells</span>'), 'Collapsed pill strip should still list categories');
+
+  // 2. Cold reopen (empty sessionStorage, shared localStorage) lands directly on Compendium -> Spells -> 'fire'
+  const appReopenCompendium = await bootApp({ storage: sharedStorage, sessionStore: new Map() });
+  assert.equal(vm.runInContext('state.activeTab', appReopenCompendium.sandbox), 'search');
+  assert.equal(vm.runInContext('state.globalSearchCat', appReopenCompendium.sandbox), 'spells');
+  assert.equal(vm.runInContext('state.globalSearchQuery', appReopenCompendium.sandbox), 'fire');
+  assert.ok(appReopenCompendium.elements['nav-search'].className.includes('is-active'), 'nav-search should be active immediately on reopen');
+  assert.ok(appReopenCompendium.elements['app-main'].innerHTML.includes('Compendium Categories'), 'Reopened landing page should render Compendium');
+
+  // 3. Vault -> Sync & Settings persists across cold reopen and shows Library & Packs label
+  appReopenCompendium.sandbox.openSettingsSyncSection();
+  assert.ok(appReopenCompendium.elements['app-main'].innerHTML.includes('Library &amp; Packs'), 'Vault tab should display Library & Packs');
+  const appReopenVault = await bootApp({ storage: sharedStorage, sessionStore: new Map() });
+  assert.equal(vm.runInContext('state.activeTab', appReopenVault.sandbox), 'vault');
+  assert.equal(vm.runInContext('state.vaultSubTab', appReopenVault.sandbox), 'settings');
+  assert.ok(appReopenVault.elements['nav-vault'].className.includes('is-active'), 'nav-vault should be active on reopen');
+
+  // 4. Character Sheet + section pair persists across cold reopen, AND deleted character falls back safely
+  const heroStorage = new Map();
+  const seedHero = [{ id: 'pal_1', name: 'Emen', classKey: 'paladin', raceKey: 'half-orc', level: 11 }];
+  const appHero = await bootApp({ storage: heroStorage, seedCharacters: seedHero });
+  appHero.sandbox.openCharacterSheet('pal_1');
+  appHero.sandbox.setDesktopPair('actions', 'spells');
+  const appHeroReopen = await bootApp({ storage: heroStorage, sessionStore: new Map(), seedCharacters: seedHero });
+  assert.equal(vm.runInContext('state.activeTab', appHeroReopen.sandbox), 'characters');
+  assert.equal(vm.runInContext('state.activeCharacterId', appHeroReopen.sandbox), 'pal_1');
+  assert.equal(vm.runInContext('state.sheetSection', appHeroReopen.sandbox), 'actions');
+  assert.equal(vm.runInContext('state.sheetSectionSecondary', appHeroReopen.sandbox), 'spells');
+
+  // Refresh restoration with sessionStorage (expanded spell, side panel open, scrollY: 420)
+  const heroSession = new Map();
+  const appRefresh = await bootApp({ storage: heroStorage, sessionStore: heroSession, seedCharacters: seedHero });
+  appRefresh.sandbox.window.scrollY = 420;
+  appRefresh.panelBody.scrollTop = 180;
+  appRefresh.sandbox.openSearchSidePanel({ cat: 'spells', query: 'fire' });
+  appRefresh.sandbox.toggleSpellExpand('fireball', 'search');
+  const appRefreshed = await bootApp({ storage: heroStorage, sessionStore: heroSession, seedCharacters: seedHero });
+  assert.equal(vm.runInContext("state.expandedSpells['search:fireball']", appRefreshed.sandbox), true, 'Expanded spell should persist across refresh');
+  assert.equal(vm.runInContext('state.searchDrawerOpen', appRefreshed.sandbox), true, 'Open side panel should persist across refresh');
+  assert.deepEqual(appRefreshed.scrollCalls, [[0, 420]], 'window.scrollTo should restore saved scrollY on refresh');
+  assert.equal(appRefreshed.panelBody.scrollTop, 180, 'Side panel scrollTop should restore on refresh');
+
+  // Stale deleted character ID falls back safely to Characters roster
+  const deletedStorage = new Map(heroStorage);
+  const appFallback = await bootApp({ storage: deletedStorage, sessionStore: new Map(), seedCharacters: [] });
+  assert.equal(vm.runInContext('state.activeCharacterId', appFallback.sandbox), null, 'Deleted hero ID should fall back cleanly to roster');
+
+  // 5. Character Builder draft persists across accidental close/reopen and clears on cancel
+  const builderStorage = new Map();
+  const appBuilder = await bootApp({ storage: builderStorage });
+  appBuilder.sandbox.openCharacterBuilder();
+  vm.runInContext("state.builder.step = 3; state.builder.char.name = 'Aelindra'; renderApp();", appBuilder.sandbox);
+  assert.ok(builderStorage.has('dnd5e_companion_builder_draft_v1'), 'Builder draft should be saved in localStorage');
+  const appBuilderReopen = await bootApp({ storage: builderStorage, sessionStore: new Map() });
+  assert.equal(vm.runInContext('state.builder.step', appBuilderReopen.sandbox), 3, 'Reopened builder should stay on Step 3');
+  assert.equal(vm.runInContext('state.builder.char.name', appBuilderReopen.sandbox), 'Aelindra', 'Reopened builder should preserve draft name');
+  appBuilderReopen.sandbox.cancelCharacterBuilder();
+  assert.equal(builderStorage.has('dnd5e_companion_builder_draft_v1'), false, 'Cancelling builder should clear saved draft');
+});
+
