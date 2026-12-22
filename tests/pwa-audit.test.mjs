@@ -242,7 +242,7 @@ test('11. Pull-to-refresh, status bar viewport, and unified FAB dock audit', () 
   assert.ok(!badgeFn.includes('.className ='), 'updateGameLogBadge must not clobber .ui-fab-btn className');
 
   const swSrc = fs.readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
-  assert.ok(swSrc.includes('hesavi-arcane-compendium-v22'), 'sw.js cache version should be bumped to v22');
+  assert.ok(swSrc.includes('hesavi-arcane-compendium-v23'), 'sw.js cache version should be bumped to v23');
 });
 
 test('12. Live DOMContentLoaded boot smoke test renders Characters immediately without clicking', async () => {
@@ -776,3 +776,117 @@ test('17. Multi-dice Custom Pool Roller, Crit toggle, Game Log & Reroll', async 
   assert.equal(vm.runInContext('state.customDicePool.length', sandbox), 8, 'Custom pool should cap at 8 rows');
 });
 
+test('18. Responsive Dice/Log drawers (mobile exclusive, desktop side-by-side) and non-wrapping CRIT DMG badges', async () => {
+  // Static CSS / markup assertions
+  assert.ok(indexHtml.includes('.ui-floating-stack'), '.ui-floating-stack rule should exist');
+  assert.ok(indexHtml.includes('.ui-floating-drawers'), '.ui-floating-drawers rule should exist');
+  assert.ok(indexHtml.includes('.ui-drawer-panel'), '.ui-drawer-panel rule should exist');
+  assert.ok(indexHtml.includes('.ui-drawer-body'), '.ui-drawer-body rule should exist');
+  const badgeRuleMatch = indexHtml.match(/\.ui-log-badge\s*\{[^}]*\}/);
+  assert.ok(badgeRuleMatch, '.ui-log-badge CSS rule should exist');
+  assert.ok(badgeRuleMatch[0].includes('white-space: nowrap'), '.ui-log-badge must prevent wrapping');
+  assert.ok(badgeRuleMatch[0].includes('flex-shrink: 0'), '.ui-log-badge must prevent flex shrinking');
+  assert.ok(indexHtml.includes('id="bottom-right-stack" class="ui-floating-stack"'), '#bottom-right-stack should use .ui-floating-stack');
+  assert.ok(indexHtml.includes('id="bottom-right-drawers" class="ui-floating-drawers empty:hidden"'), '#bottom-right-drawers should use .ui-floating-drawers');
+
+  const vm = await import('node:vm');
+  const scripts = [...indexHtml.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
+  const bootAtWidth = async (innerWidth) => {
+    const listeners = {};
+    const elements = {};
+    const makeEl = (id) => {
+      if (!elements[id]) {
+        elements[id] = {
+          id, innerHTML: '', textContent: '', value: '', title: '', style: { setProperty() {} }, className: '',
+          classList: {
+            _set: new Set(),
+            toggle(c, f) { if (f === undefined) { this._set.has(c) ? this._set.delete(c) : this._set.add(c); } else if (f) this._set.add(c); else this._set.delete(c); },
+            add(c) { this._set.add(c); },
+            remove(c) { this._set.delete(c); },
+            contains(c) { return this._set.has(c); }
+          },
+          setAttribute() {}, removeAttribute() {}, getAttribute() { return null; },
+          querySelector() { return null; }, querySelectorAll() { return []; },
+          addEventListener() {}, focus() {}, closest() { return null; }
+        };
+      }
+      return elements[id];
+    };
+    [
+      'app-main', 'global-inline-drawers', 'bottom-right-drawers', 'search-side-panel-root',
+      'sheet-edit-modal-root', 'ui-tag-tooltip', 'game-log-count-badge', 'btn-game-log', 'btn-quick-dice',
+      'nav-characters', 'nav-search', 'nav-vault', 'header-title', 'header-subtitle',
+      'roll-toast', 'roll-toast-label', 'roll-toast-title', 'roll-toast-Formula', 'roll-toast-total', 'roll-toast-actions'
+    ].forEach(makeEl);
+    const storage = new Map();
+    const sandbox = {
+      console, setTimeout: () => 0, clearTimeout: () => {}, setInterval: () => 0, clearInterval: () => {},
+      Promise, Map, Set, URL, Blob, TextEncoder, TextDecoder, crypto: globalThis.crypto,
+      localStorage: { getItem: (k) => (storage.has(k) ? storage.get(k) : null), setItem: (k, v) => storage.set(k, String(v)), removeItem: (k) => storage.delete(k) },
+      navigator: { storage: { estimate: async () => ({ usage: 1000, quota: 1000000 }) } },
+      document: {
+        documentElement: makeEl('html'), body: makeEl('body'), activeElement: null,
+        getElementById: (id) => elements[id] || null, querySelector: () => null, querySelectorAll: () => [],
+        addEventListener: (ev, fn) => { (listeners['doc:' + ev] ||= []).push(fn); }
+      },
+      window: null
+    };
+    sandbox.window = sandbox;
+    sandbox.window.innerWidth = innerWidth;
+    sandbox.window.location = { protocol: 'https:', hostname: 'example.workers.dev' };
+    sandbox.window.addEventListener = (ev, fn) => { (listeners['win:' + ev] ||= []).push(fn); };
+    sandbox.window.matchMedia = () => ({ matches: false });
+    vm.createContext(sandbox);
+    for (const s of scripts) vm.runInContext(s, sandbox);
+    await Promise.all((listeners['win:DOMContentLoaded'] || []).map((fn) => fn()));
+    return { sandbox, elements, listeners };
+  };
+
+  // Mobile (< 768px): mutually exclusive drawers
+  const mob = await bootAtWidth(390);
+  mob.sandbox.toggleDiceModal();
+  assert.equal(vm.runInContext('state.diceDrawerOpen', mob.sandbox), true);
+  assert.equal(vm.runInContext('state.gameLogDrawerOpen', mob.sandbox), false);
+  assert.ok(mob.elements['bottom-right-drawers'].innerHTML.includes('id="quick-dice-drawer-panel"'));
+  assert.ok(mob.elements['bottom-right-drawers'].innerHTML.includes('ui-drawer-body'));
+  assert.ok(!mob.elements['bottom-right-drawers'].innerHTML.includes('id="game-log-drawer-panel"'));
+
+  mob.sandbox.toggleGameLogDrawer();
+  assert.equal(vm.runInContext('state.diceDrawerOpen', mob.sandbox), false, 'Opening Log on mobile should close Dice');
+  assert.equal(vm.runInContext('state.gameLogDrawerOpen', mob.sandbox), true);
+  assert.ok(mob.elements['bottom-right-drawers'].innerHTML.includes('id="game-log-drawer-panel"'));
+  assert.ok(!mob.elements['bottom-right-drawers'].innerHTML.includes('id="quick-dice-drawer-panel"'));
+
+  mob.sandbox.toggleDiceModal();
+  assert.equal(vm.runInContext('state.diceDrawerOpen', mob.sandbox), true);
+  assert.equal(vm.runInContext('state.gameLogDrawerOpen', mob.sandbox), false, 'Opening Dice on mobile should close Log');
+
+  mob.sandbox.openGameLogFromToast();
+  assert.equal(vm.runInContext('state.diceDrawerOpen', mob.sandbox), false, 'openGameLogFromToast on mobile should close Dice');
+  assert.equal(vm.runInContext('state.gameLogDrawerOpen', mob.sandbox), true);
+
+  // Desktop (>= 768px): both drawers stay open side-by-side
+  const desk = await bootAtWidth(1280);
+  desk.sandbox.toggleDiceModal();
+  desk.sandbox.toggleGameLogDrawer();
+  assert.equal(vm.runInContext('state.diceDrawerOpen', desk.sandbox), true);
+  assert.equal(vm.runInContext('state.gameLogDrawerOpen', desk.sandbox), true);
+  assert.ok(desk.elements['bottom-right-drawers'].innerHTML.includes('id="quick-dice-drawer-panel"'));
+  assert.ok(desk.elements['bottom-right-drawers'].innerHTML.includes('id="game-log-drawer-panel"'));
+
+  desk.sandbox.openGameLogFromToast();
+  assert.equal(vm.runInContext('state.diceDrawerOpen', desk.sandbox), true, 'openGameLogFromToast on desktop should keep Dice open');
+  assert.equal(vm.runInContext('state.gameLogDrawerOpen', desk.sandbox), true);
+
+  // Resizing desktop -> mobile collapses to lastOpenedBottomDrawer ('log')
+  desk.sandbox.window.innerWidth = 390;
+  (desk.listeners['win:resize'] || []).forEach((fn) => fn());
+  assert.equal(vm.runInContext('state.diceDrawerOpen', desk.sandbox), false, 'Resize to mobile should close older Dice drawer');
+  assert.equal(vm.runInContext('state.gameLogDrawerOpen', desk.sandbox), true, 'Resize to mobile should keep most recently opened Log drawer');
+
+  // Multi-dice Crit roll badge and title wrapping in Game Log
+  desk.sandbox.rollCustomDicePool([{ count: 1, sides: 8 }, { count: 1, sides: 6 }], 4, true);
+  const logHtml = desk.elements['bottom-right-drawers'].innerHTML;
+  assert.ok(logHtml.includes('ui-log-badge bg-emerald-500/20 border border-emerald-500/50 text-emerald-300">CRIT DMG</span>'), 'CRIT DMG should use non-wrapping .ui-log-badge');
+  assert.ok(logHtml.includes('class="text-xs font-bold text-white leading-snug ui-roll-formula">1d8 + 1d6 Custom Roll</span>'), 'Title should wrap cleanly without truncate');
+});

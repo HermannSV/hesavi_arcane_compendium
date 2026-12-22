@@ -1067,6 +1067,76 @@
       overflow-wrap: anywhere;
       word-break: break-word;
     }
+
+    /* ========================================================================
+       Responsive Bottom-Right Floating Drawer Stack & Game Log Badges
+       ======================================================================== */
+    .ui-floating-stack {
+      position: fixed;
+      bottom: 1rem;
+      right: 0.75rem;
+      z-index: 40;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 0.5rem;
+      max-width: calc(100vw - 1.5rem);
+      max-height: calc(100dvh - 1.5rem - env(safe-area-inset-top, 0px));
+      pointer-events: none;
+    }
+    @media (min-width: 640px) {
+      .ui-floating-stack {
+        right: 1.5rem;
+        max-width: calc(100vw - 3rem);
+      }
+    }
+    .ui-floating-drawers {
+      pointer-events: auto;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 0.5rem;
+      min-height: 0;
+      max-width: 100%;
+    }
+    .ui-floating-drawers:empty {
+      display: none;
+    }
+    @media (min-width: 768px) {
+      .ui-floating-drawers {
+        flex-direction: row;
+        align-items: flex-end;
+        justify-content: flex-end;
+      }
+    }
+    .ui-drawer-panel {
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      max-height: min(68dvh, calc(100dvh - 9.5rem - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)));
+    }
+    .ui-drawer-body {
+      flex: 1 1 auto;
+      min-height: 0;
+      overflow-y: auto;
+      -webkit-overflow-scrolling: touch;
+      padding: 0.125rem;
+      margin: -0.125rem;
+    }
+    .ui-log-badge {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 0.1rem 0.375rem;
+      border-radius: 0.25rem;
+      font-size: 9px;
+      font-weight: 800;
+      line-height: 1.15;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
   </style>
 </head>
 <body class="min-h-screen flex flex-col bg-[#111318] text-slate-100 select-none">
@@ -1113,9 +1183,9 @@
   </div>
 
   <!-- BOTTOM-RIGHT FLOATING DICE & GAME LOG STACK (OPENS VERTICALLY UPWARD FROM BUTTON) -->
-  <div class="fixed bottom-4 right-3 sm:right-6 max-w-[calc(100vw-1.5rem)] z-40 flex flex-col items-end gap-2 pointer-events-none">
+  <div id="bottom-right-stack" class="ui-floating-stack">
     <!-- DICE ROLL TOAST BANNER -->
-    <div id="roll-toast" class="pointer-events-auto hidden w-72 sm:w-80 max-w-[calc(100vw-1.5rem)] bg-[#1b1f27] border-2 border-[#c53131] rounded-xl shadow-2xl p-3 transition-all">
+    <div id="roll-toast" class="pointer-events-auto hidden shrink-0 w-72 sm:w-80 max-w-[calc(100vw-1.5rem)] bg-[#1b1f27] border-2 border-[#c53131] rounded-xl shadow-2xl p-3 transition-all">
       <div class="flex items-start justify-between gap-2">
         <div class="min-w-0 flex-1">
           <div id="roll-toast-label" class="text-xs font-bold uppercase tracking-wider text-slate-400">Roll Result</div>
@@ -1134,10 +1204,10 @@
     </div>
 
     <!-- VERTICAL UPWARD DRAWERS CONTAINER (Game Log & Quick Dice Roller) -->
-    <div id="bottom-right-drawers" class="pointer-events-auto flex flex-col items-end gap-2 empty:hidden"></div>
+    <div id="bottom-right-drawers" class="ui-floating-drawers empty:hidden"></div>
 
     <!-- FLOATING DICE & LOG BUTTONS -->
-    <div class="ui-fab-dock">
+    <div class="ui-fab-dock shrink-0">
       <button id="btn-quick-dice" type="button" onclick="toggleDiceModal()" class="ui-fab-btn" title="Quick Dice Roller" aria-label="Quick Dice Roller" aria-expanded="false">
         <svg class="w-4 h-4 shrink-0" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><polygon points="12 2 21 7 21 17 12 22 3 17 3 7 12 2"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>
         <span>Dice</span>
@@ -1373,6 +1443,7 @@ const state = {
   editingJournalId: null,
   diceDrawerOpen: false,
   gameLogDrawerOpen: false,
+  lastOpenedBottomDrawer: null, // 'dice' | 'log' | null
   rollLog: [],
   critDamageActive: false,
   customDicePool: [{ count: 2, sides: 6 }],
@@ -9936,14 +10007,46 @@ function rerollFromLog(rollId) {
   rollDiceExpr(p.title, p.label, p.dieSides, p.count, p.bonus, p.advDisState, p.advDisReason, p.useElvenAccuracy, p.isCritDamage);
 }
 
+function isCompactFloatingDrawerViewport() {
+  return typeof window !== 'undefined' && typeof window.innerWidth === 'number' && window.innerWidth > 0 && window.innerWidth < 768;
+}
+
+function syncFloatingDrawersForViewport() {
+  if (state.diceDrawerOpen && state.gameLogDrawerOpen && isCompactFloatingDrawerViewport()) {
+    if (state.lastOpenedBottomDrawer === 'dice') {
+      state.gameLogDrawerOpen = false;
+    } else {
+      state.diceDrawerOpen = false;
+    }
+    updateGameLogBadge();
+    renderGlobalInlineDrawers();
+  }
+}
+
+(function initFloatingDrawerResizeSync() {
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('resize', syncFloatingDrawersForViewport);
+  }
+})();
+
 function toggleGameLogDrawer() {
   state.gameLogDrawerOpen = !state.gameLogDrawerOpen;
+  if (state.gameLogDrawerOpen) {
+    state.lastOpenedBottomDrawer = 'log';
+    if (isCompactFloatingDrawerViewport()) {
+      state.diceDrawerOpen = false;
+    }
+  }
   updateGameLogBadge();
   renderGlobalInlineDrawers();
 }
 
 function openGameLogFromToast() {
   state.gameLogDrawerOpen = true;
+  state.lastOpenedBottomDrawer = 'log';
+  if (isCompactFloatingDrawerViewport()) {
+    state.diceDrawerOpen = false;
+  }
   updateGameLogBadge();
   renderGlobalInlineDrawers();
 }
@@ -10833,6 +10936,12 @@ function toggleInvDrawer(drawerName) {
 
 function toggleDiceModal() {
   state.diceDrawerOpen = !state.diceDrawerOpen;
+  if (state.diceDrawerOpen) {
+    state.lastOpenedBottomDrawer = 'dice';
+    if (isCompactFloatingDrawerViewport()) {
+      state.gameLogDrawerOpen = false;
+    }
+  }
   updateGameLogBadge();
   renderGlobalInlineDrawers();
 }
@@ -11025,8 +11134,8 @@ function renderGlobalInlineDrawers() {
     const expr = formatCustomDicePoolExpr(pool, modVal);
     const ctaText = (isCrit ? 'Crit Roll ' : 'Roll ') + expr;
     bottomRightBlocks.push(`
-      <div class="w-72 sm:w-80 max-w-[calc(100vw-1.5rem)] bg-[#181c24] border-2 border-[#c53131] rounded-2xl shadow-2xl p-3 space-y-2.5 origin-bottom-right">
-        <div class="flex items-center justify-between border-b border-[#2a303c] pb-2">
+      <div id="quick-dice-drawer-panel" class="ui-drawer-panel w-72 sm:w-80 max-w-[calc(100vw-1.5rem)] bg-[#181c24] border-2 border-[#c53131] rounded-2xl shadow-2xl p-3 space-y-2.5 origin-bottom-right">
+        <div class="flex items-center justify-between border-b border-[#2a303c] pb-2 shrink-0">
           <div>
             <h3 class="text-sm font-extrabold text-white">Quick Dice Roller</h3>
             <p class="text-[11px] text-slate-400">Tap any die to roll immediately</p>
@@ -11035,6 +11144,7 @@ function renderGlobalInlineDrawers() {
             <button type="button" onclick="toggleDiceModal()" class="px-2.5 py-1 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-xs font-bold text-amber-400">Close &#x25BE;</button>
           </div>
         </div>
+        <div class="ui-drawer-body space-y-2.5">
         <div class="grid grid-cols-4 sm:grid-cols-7 gap-1.5">
           ${[4, 6, 8, 10, 12, 20, 100].map(d => `
             <button type="button" onclick="rollDiceExpr('d${d} Roll', 'Quick Dice', ${d}, 1, 0)" class="ddb-card-alt hover:border-[#c53131] p-2 flex flex-col items-center justify-center gap-0.5 transition-all">
@@ -11082,6 +11192,7 @@ function renderGlobalInlineDrawers() {
           </div>
           <button id="custom-dice-roll-btn" type="button" onclick="runCustomDiceModal()" title="${escHtml(ctaText)}" class="w-full py-1.5 px-2.5 rounded-lg ddb-btn-primary text-xs font-extrabold truncate"><span id="custom-dice-roll-btn-label">${escHtml(ctaText)}</span></button>
         </div>
+        </div>
       </div>
     `);
   }
@@ -11089,7 +11200,7 @@ function renderGlobalInlineDrawers() {
   if (state.gameLogDrawerOpen) {
     const logItems = Array.isArray(state.rollLog) ? state.rollLog.slice(0, MAX_ROLL_LOG) : [];
     bottomRightBlocks.push(`
-      <div id="game-log-drawer-panel" class="w-72 sm:w-80 max-w-[calc(100vw-1.5rem)] max-h-[64vh] flex flex-col bg-[#181c24] border-2 border-[#c53131] rounded-2xl shadow-2xl p-3 space-y-2 origin-bottom-right">
+      <div id="game-log-drawer-panel" class="ui-drawer-panel w-72 sm:w-80 max-w-[calc(100vw-1.5rem)] bg-[#181c24] border-2 border-[#c53131] rounded-2xl shadow-2xl p-3 space-y-2 origin-bottom-right">
         <div class="flex items-center justify-between gap-2 border-b border-[#2a303c] pb-2 shrink-0">
           <div class="min-w-0">
             <div class="flex items-center gap-2 flex-wrap">
@@ -11122,17 +11233,17 @@ function renderGlobalInlineDrawers() {
                   ? 'text-rose-400 border-rose-500/40 bg-rose-950/30'
                   : 'text-amber-400 border-amber-500/30 bg-[#14171f]');
               const critBadge = item.isNat20
-                ? `<span class="px-1.5 py-0.2 rounded bg-emerald-500/20 border border-emerald-500/50 text-[9px] font-extrabold text-emerald-300 uppercase">NAT 20</span>`
+                ? `<span class="ui-log-badge bg-emerald-500/20 border border-emerald-500/50 text-emerald-300">NAT 20</span>`
                 : (item.isCritDamage
-                  ? `<span class="px-1.5 py-0.2 rounded bg-emerald-500/20 border border-emerald-500/50 text-[9px] font-extrabold text-emerald-300 uppercase">CRIT DMG</span>`
+                  ? `<span class="ui-log-badge bg-emerald-500/20 border border-emerald-500/50 text-emerald-300">CRIT DMG</span>`
                   : (item.isNat1
-                    ? `<span class="px-1.5 py-0.2 rounded bg-rose-500/20 border border-rose-500/50 text-[9px] font-extrabold text-rose-300 uppercase">NAT 1</span>`
+                    ? `<span class="ui-log-badge bg-rose-500/20 border border-rose-500/50 text-rose-300">NAT 1</span>`
                     : ''));
               return `
                 <div class="ddb-card-alt px-2.5 py-2 space-y-1 hover:border-[#3d4659] transition-colors">
-                  <div class="flex items-center justify-between gap-2">
-                    <div class="flex items-center gap-1.5 min-w-0">
-                      <span class="text-xs font-bold text-white truncate">${escHtml(item.title || 'Dice Roll')}</span>
+                  <div class="flex items-start justify-between gap-2">
+                    <div class="flex items-center gap-1.5 flex-wrap min-w-0 flex-1">
+                      <span class="text-xs font-bold text-white leading-snug ui-roll-formula">${escHtml(item.title || 'Dice Roll')}</span>
                       ${critBadge}
                     </div>
                     <div class="ui-num min-w-[38px] px-2 py-0.5 rounded-lg border text-center font-extrabold shrink-0 ${(item.total === 'Critical Success' || item.total === 'Critical Failure') ? 'text-[11px] leading-tight' : 'text-sm leading-tight'} ${totalColor}">
