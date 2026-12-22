@@ -232,17 +232,21 @@ test('8. UI/UX redesign audit: zoomable viewport, focus-visible, reduced-motion,
   assert.ok(!workerSrc.includes('&#x1F512;'), '_worker.js lock screen should use SVG instead of raw lock emoji');
 });
 
-test('9. 4-tab layout with Campaign Hub, Vault restructure, and in-sheet Search side panel', () => {
+test('9. 4-tab layout order, Compendium landing page, Settings tab, Sourcebooks modal, and Campaign/Search drawers', () => {
   assert.ok(indexHtml.includes('grid-cols-4'), 'Top nav should use 4-column grid');
-  assert.ok(indexHtml.includes('id="nav-characters"'), 'nav-characters should exist');
-  assert.ok(indexHtml.includes('id="nav-search"'), 'nav-search should exist');
-  assert.ok(indexHtml.includes('id="nav-campaign"'), 'nav-campaign should exist');
-  assert.ok(indexHtml.includes('id="nav-vault"'), 'nav-vault should exist');
-  assert.ok(!indexHtml.includes('id="nav-library"'), 'nav-library should be merged into Vault');
-  assert.ok(!indexHtml.includes('id="nav-settings"'), 'nav-settings should be merged into Vault');
-  assert.ok(indexHtml.includes("activeTab: 'characters'"), 'Default activeTab should be characters');
-  assert.ok(indexHtml.includes('id="search-side-panel-root"'), 'Side panel root should exist');
-  assert.ok(indexHtml.includes('function renderVaultTab('), 'renderVaultTab should exist');
+  const idxSearch = indexHtml.indexOf('id="nav-search"');
+  const idxChars = indexHtml.indexOf('id="nav-characters"');
+  const idxCamp = indexHtml.indexOf('id="nav-campaign"');
+  const idxSettings = indexHtml.indexOf('id="nav-settings"');
+  assert.ok(idxSearch > 0 && idxChars > idxSearch && idxCamp > idxChars && idxSettings > idxCamp, 'Nav tabs should be ordered Compendium -> Characters -> Campaign -> Settings');
+  assert.ok(!indexHtml.includes('id="nav-vault"'), 'nav-vault should be replaced by nav-settings');
+  assert.ok(!indexHtml.includes('id="nav-library"'), 'nav-library should be removed');
+  assert.ok(indexHtml.includes("activeTab: 'search'"), 'Default activeTab should be search (Compendium)');
+  assert.ok(indexHtml.includes('id="search-side-panel-root"'), 'Search side panel root should exist');
+  assert.ok(indexHtml.includes('id="campaign-side-panel-root"'), 'Campaign side panel root should exist');
+  assert.ok(indexHtml.includes('id="sourcebooks-modal-root"'), 'Sourcebooks modal root should exist');
+  assert.ok(indexHtml.includes('function openSourcebooksModal('), 'openSourcebooksModal should exist');
+  assert.ok(indexHtml.includes('function openCampaignCharacterDrawer('), 'openCampaignCharacterDrawer should exist');
   assert.ok(indexHtml.includes('function openSearchSidePanel('), 'openSearchSidePanel should exist');
   assert.ok(indexHtml.includes('function closeSearchSidePanel('), 'closeSearchSidePanel should exist');
 });
@@ -273,7 +277,7 @@ test('11. Pull-to-refresh, status bar viewport, and unified FAB dock audit', () 
   assert.ok(swSrc.includes('hesavi-arcane-compendium-v25'), 'sw.js cache version should be bumped to v25');
 });
 
-test('12. Live DOMContentLoaded boot smoke test renders Characters immediately without clicking', async () => {
+test('12. Live DOMContentLoaded boot smoke test renders Compendium immediately and supports modal/drawers', async () => {
   const vm = await import('node:vm');
   const scripts = [...indexHtml.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
   assert.ok(scripts.length >= 1, 'Expected combined runtime script');
@@ -302,9 +306,9 @@ test('12. Live DOMContentLoaded boot smoke test renders Characters immediately w
     return elements[id];
   };
   [
-    'app-main', 'global-inline-drawers', 'search-side-panel-root',
+    'app-main', 'global-inline-drawers', 'search-side-panel-root', 'campaign-side-panel-root', 'sourcebooks-modal-root',
     'game-log-count-badge', 'btn-game-log', 'btn-quick-dice',
-    'nav-characters', 'nav-search', 'nav-campaign', 'nav-vault', 'header-title', 'header-subtitle'
+    'nav-search', 'nav-characters', 'nav-campaign', 'nav-settings', 'header-title', 'header-subtitle'
   ].forEach(makeEl);
 
   const storage = new Map();
@@ -341,20 +345,37 @@ test('12. Live DOMContentLoaded boot smoke test renders Characters immediately w
   for (const s of scripts) vm.runInContext(s, sandbox);
   await Promise.all((listeners['win:DOMContentLoaded'] || []).map((fn) => fn()));
 
-  assert.ok(elements['app-main'].innerHTML.length > 500, 'Initial boot should render Characters view into #app-main');
-  assert.ok(elements['app-main'].innerHTML.includes('Characters'), 'Initial boot should show Characters heading');
+  assert.equal(vm.runInContext('state.activeTab', sandbox), 'search', 'Initial boot should land on Compendium (search)');
+  assert.ok(elements['app-main'].innerHTML.length > 500, 'Initial boot should render Compendium view into #app-main');
+  assert.ok(elements['app-main'].innerHTML.includes('Compendium Categories'), 'Initial boot should show Compendium Categories');
+  assert.ok(elements['app-main'].innerHTML.includes('Arcane Compendium'), 'Initial boot should show Arcane Compendium banner');
 
-  sandbox.switchMainTab('search');
-  assert.ok(elements['app-main'].innerHTML.length > 500, 'Search tab should render cleanly');
-  sandbox.switchMainTab('vault');
-  assert.ok(elements['app-main'].innerHTML.length > 500, 'Vault Compendium tab should render cleanly');
+  sandbox.openSourcebooksModal();
+  assert.ok(elements['sourcebooks-modal-root'].innerHTML.includes('Loaded Sourcebooks'), 'Sourcebooks modal should render when opened');
+  sandbox.closeSourcebooksModal();
+  assert.equal(elements['sourcebooks-modal-root'].innerHTML, '', 'Sourcebooks modal should clear when closed');
+
+  sandbox.switchMainTab('settings');
+  assert.equal(vm.runInContext('state.activeTab', sandbox), 'settings');
+  assert.ok(elements['app-main'].innerHTML.length > 500, 'Settings tab should render cleanly');
   sandbox.openSettingsSyncSection();
-  assert.ok(elements['app-main'].innerHTML.length > 500, 'Vault Sync & Settings tab should render cleanly');
+  assert.equal(vm.runInContext('state.activeTab', sandbox), 'settings');
   sandbox.switchMainTab('characters');
-  assert.ok(elements['app-main'].innerHTML.includes('Characters'), 'Switching back to Characters should render cleanly');
+  assert.ok(elements['app-main'].innerHTML.includes('Characters'), 'Switching to Characters should render cleanly');
 
+  vm.runInContext("state.characters = [validateCharacterSchema({ id: 'camp_hero', name: 'Lyra', classKey: 'wizard', raceKey: 'elf', level: 5 })];", sandbox);
   sandbox.switchMainTab('campaign');
   assert.equal(vm.runInContext('state.activeTab', sandbox), 'campaign');
+  sandbox.openCampaignCharacterDrawer('camp_hero');
+  assert.equal(vm.runInContext('state.activeTab', sandbox), 'campaign', 'Opening character drawer should keep user on Campaign tab');
+  assert.ok(elements['campaign-side-panel-root'].innerHTML.includes('Lyra'), 'Campaign character drawer should render linked hero sheet');
+  sandbox.closeCampaignDrawer();
+  assert.equal(elements['campaign-side-panel-root'].innerHTML, '', 'Closing Campaign drawer should clear root');
+  sandbox.openCampaignMonsterDrawer('Goblin');
+  assert.equal(vm.runInContext('state.activeTab', sandbox), 'campaign', 'Opening monster drawer should keep user on Campaign tab');
+  assert.ok(elements['campaign-side-panel-root'].innerHTML.includes('Goblin'), 'Campaign monster drawer should render statblock');
+  sandbox.closeCampaignDrawer();
+
   sandbox.openCharacterSheet('test_hero_nav');
   assert.equal(vm.runInContext('state.activeTab', sandbox), 'characters', 'openCharacterSheet should switch activeTab to characters');
 });
@@ -408,7 +429,7 @@ test('14. Built-in Basic Rules source and .orcbrew class/weapon/armor parsing', 
   [
     'app-main', 'global-inline-drawers', 'search-side-panel-root',
     'game-log-count-badge', 'btn-game-log', 'btn-quick-dice',
-    'nav-characters', 'nav-search', 'nav-campaign', 'nav-vault', 'header-title', 'header-subtitle'
+    'nav-search', 'nav-characters', 'nav-campaign', 'nav-settings', 'campaign-side-panel-root', 'sourcebooks-modal-root', 'header-title', 'header-subtitle'
   ].forEach(makeEl);
 
   const storage = new Map();
@@ -529,7 +550,7 @@ test('15. Character sheet pop-up edit modals and SVG collapse/expand chevrons au
   [
     'app-main', 'global-inline-drawers', 'search-side-panel-root', 'sheet-edit-modal-root',
     'game-log-count-badge', 'btn-game-log', 'btn-quick-dice',
-    'nav-characters', 'nav-search', 'nav-campaign', 'nav-vault', 'header-title', 'header-subtitle'
+    'nav-search', 'nav-characters', 'nav-campaign', 'nav-settings', 'campaign-side-panel-root', 'sourcebooks-modal-root', 'header-title', 'header-subtitle'
   ].forEach(makeEl);
 
   const storage = new Map();
@@ -574,7 +595,7 @@ test('15. Character sheet pop-up edit modals and SVG collapse/expand chevrons au
   assert.equal(validated.customSpeeds.walk, 35);
   assert.ok(validated.customResistances.includes('Fire'));
 
-  vm.runInContext("state.characters = [validateCharacterSchema({ id: 'pal_test', name: 'Emen', classKey: 'paladin', raceKey: 'half-orc', level: 11 })]; state.activeCharacterId = 'pal_test'; state.collapsedContainers.sec_proficiencies = false; state.collapsedContainers.sec_senses = false; renderApp();", sandbox);
+  vm.runInContext("state.activeTab = 'characters'; state.characters = [validateCharacterSchema({ id: 'pal_test', name: 'Emen', classKey: 'paladin', raceKey: 'half-orc', level: 11 })]; state.activeCharacterId = 'pal_test'; state.collapsedContainers.sec_proficiencies = false; state.collapsedContainers.sec_senses = false; renderApp();", sandbox);
   sandbox.openSheetEditModal('pal_test', 'proficiencies');
   assert.ok(elements['sheet-edit-modal-root'].innerHTML.includes('Proficiency &amp; Training'));
   sandbox.sheetModalToggleCustomProf('pal_test', 'tools', "Smith's Tools");
@@ -617,7 +638,7 @@ test('16. Mobile compact vitals default, clickable pills, and abbreviated intera
     [
       'app-main', 'global-inline-drawers', 'search-side-panel-root', 'sheet-edit-modal-root', 'ui-tag-tooltip',
       'game-log-count-badge', 'btn-game-log', 'btn-quick-dice',
-      'nav-characters', 'nav-search', 'nav-campaign', 'nav-vault', 'header-title', 'header-subtitle'
+      'nav-search', 'nav-characters', 'nav-campaign', 'nav-settings', 'campaign-side-panel-root', 'sourcebooks-modal-root', 'header-title', 'header-subtitle'
     ].forEach(makeEl);
     const storage = new Map();
     const sandbox = {
@@ -649,7 +670,7 @@ test('16. Mobile compact vitals default, clickable pills, and abbreviated intera
   const desk = await bootWithWidth(1024);
   assert.equal(vm.runInContext('state.sheetHeaderCollapsed', desk.sandbox), false, 'Desktop viewport should default to expanded vitals');
 
-  vm.runInContext("state.characters = [validateCharacterSchema({ id: 'pal_t', name: 'Emen', classKey: 'paladin', raceKey: 'half-orc', level: 11 })]; state.activeCharacterId = 'pal_t'; renderApp();", mob.sandbox);
+  vm.runInContext("state.activeTab = 'characters'; state.characters = [validateCharacterSchema({ id: 'pal_t', name: 'Emen', classKey: 'paladin', raceKey: 'half-orc', level: 11 })]; state.activeCharacterId = 'pal_t'; renderApp();", mob.sandbox);
   const sheetHtml = mob.elements['app-main'].innerHTML;
   assert.ok(sheetHtml.includes('ui-vital-btn-hp'), 'Compact vitals should render clickable HP button');
   assert.ok(sheetHtml.includes('ui-vital-btn-init'), 'Compact vitals should render clickable Init button');
@@ -708,7 +729,7 @@ test('17. Multi-dice Custom Pool Roller, Crit toggle, Game Log & Reroll', async 
   [
     'app-main', 'global-inline-drawers', 'bottom-right-drawers', 'search-side-panel-root',
     'sheet-edit-modal-root', 'ui-tag-tooltip', 'game-log-count-badge', 'btn-game-log', 'btn-quick-dice',
-    'nav-characters', 'nav-search', 'nav-campaign', 'nav-vault', 'header-title', 'header-subtitle',
+    'nav-search', 'nav-characters', 'nav-campaign', 'nav-settings', 'campaign-side-panel-root', 'sourcebooks-modal-root', 'header-title', 'header-subtitle',
     'roll-toast', 'roll-toast-label', 'roll-toast-title', 'roll-toast-Formula', 'roll-toast-total', 'roll-toast-actions',
     'custom-dice-roll-btn-label', 'custom-dice-roll-btn', 'custom-dice-reset-btn', 'custom-dice-mod'
   ].forEach(makeEl);
@@ -855,7 +876,7 @@ test('18. Responsive Dice/Log drawers (mobile exclusive, desktop side-by-side) a
     [
       'app-main', 'global-inline-drawers', 'bottom-right-drawers', 'search-side-panel-root',
       'sheet-edit-modal-root', 'ui-tag-tooltip', 'game-log-count-badge', 'btn-game-log', 'btn-quick-dice',
-      'nav-characters', 'nav-search', 'nav-campaign', 'nav-vault', 'header-title', 'header-subtitle',
+      'nav-search', 'nav-characters', 'nav-campaign', 'nav-settings', 'campaign-side-panel-root', 'sourcebooks-modal-root', 'header-title', 'header-subtitle',
       'roll-toast', 'roll-toast-label', 'roll-toast-title', 'roll-toast-Formula', 'roll-toast-total', 'roll-toast-actions'
     ].forEach(makeEl);
     const storage = new Map();
@@ -938,7 +959,7 @@ test('19. Compendium tab rename, category summary grid, refresh & last-section p
   assert.ok(navSearchMatch, '#nav-search button should exist');
   assert.ok(navSearchMatch[0].includes('>Compendium<'), '#nav-search should display Compendium');
   assert.ok(!navSearchMatch[0].includes('>Search<'), '#nav-search should no longer display Search');
-  assert.ok(indexHtml.includes('<span>Library &amp; Packs</span>'), 'Vault first sub-tab should be renamed to Library & Packs');
+  assert.ok(!indexHtml.includes('<span>Library &amp; Packs</span>'), 'Library & Packs sub-tab should be removed from Settings');
   assert.ok(indexHtml.includes("const NAV_STATE_STORAGE_KEY = 'dnd5e_companion_nav_state_v1';"), 'NAV_STATE_STORAGE_KEY should exist');
   assert.ok(indexHtml.includes("const BUILDER_DRAFT_STORAGE_KEY = 'dnd5e_companion_builder_draft_v1';"), 'BUILDER_DRAFT_STORAGE_KEY should exist');
   assert.ok(indexHtml.includes("const SESSION_VIEW_STORAGE_KEY = 'dnd5e_companion_session_view_v1';"), 'SESSION_VIEW_STORAGE_KEY should exist');
@@ -972,7 +993,7 @@ test('19. Compendium tab rename, category summary grid, refresh & last-section p
     [
       'app-main', 'global-inline-drawers', 'bottom-right-drawers', 'search-side-panel-root',
       'sheet-edit-modal-root', 'ui-tag-tooltip', 'game-log-count-badge', 'btn-game-log', 'btn-quick-dice',
-      'nav-characters', 'nav-search', 'nav-campaign', 'nav-vault', 'header-title', 'header-subtitle',
+      'nav-search', 'nav-characters', 'nav-campaign', 'nav-settings', 'campaign-side-panel-root', 'sourcebooks-modal-root', 'header-title', 'header-subtitle',
       'compendium-category-summary', 'global-search-results', 'global-search-clear-btn'
     ].forEach(makeEl);
     const panelBody = { scrollTop: 0 };
@@ -1053,13 +1074,20 @@ test('19. Compendium tab rename, category summary grid, refresh & last-section p
   assert.ok(appReopenCompendium.elements['nav-search'].className.includes('is-active'), 'nav-search should be active immediately on reopen');
   assert.ok(appReopenCompendium.elements['app-main'].innerHTML.includes('Compendium Categories'), 'Reopened landing page should render Compendium');
 
-  // 3. Vault -> Sync & Settings persists across cold reopen and shows Library & Packs label
+  // 3. Settings persists across cold reopen (no Library & Packs sub-tab), and legacy saved tab keys migrate cleanly
   appReopenCompendium.sandbox.openSettingsSyncSection();
-  assert.ok(appReopenCompendium.elements['app-main'].innerHTML.includes('Library &amp; Packs'), 'Vault tab should display Library & Packs');
-  const appReopenVault = await bootApp({ storage: sharedStorage, sessionStore: new Map() });
-  assert.equal(vm.runInContext('state.activeTab', appReopenVault.sandbox), 'vault');
-  assert.equal(vm.runInContext('state.vaultSubTab', appReopenVault.sandbox), 'settings');
-  assert.ok(appReopenVault.elements['nav-vault'].className.includes('is-active'), 'nav-vault should be active on reopen');
+  assert.ok(!appReopenCompendium.elements['app-main'].innerHTML.includes('Library &amp; Packs'), 'Settings tab should no longer display Library & Packs');
+  const appReopenSettings = await bootApp({ storage: sharedStorage, sessionStore: new Map() });
+  assert.equal(vm.runInContext('state.activeTab', appReopenSettings.sandbox), 'settings');
+  assert.ok(appReopenSettings.elements['nav-settings'].className.includes('is-active'), 'nav-settings should be active on reopen');
+
+  const legacyVaultStorage = new Map([['dnd5e_companion_nav_state_v1', JSON.stringify({ activeTab: 'vault' })]]);
+  const appMigVault = await bootApp({ storage: legacyVaultStorage, sessionStore: new Map() });
+  assert.equal(vm.runInContext('state.activeTab', appMigVault.sandbox), 'settings', "Legacy saved activeTab 'vault' should migrate to 'settings'");
+
+  const legacyLibStorage = new Map([['dnd5e_companion_nav_state_v1', JSON.stringify({ activeTab: 'library' })]]);
+  const appMigLib = await bootApp({ storage: legacyLibStorage, sessionStore: new Map() });
+  assert.equal(vm.runInContext('state.activeTab', appMigLib.sandbox), 'search', "Legacy saved activeTab 'library' should migrate to 'search'");
 
   // 4. Character Sheet + section pair persists across cold reopen, AND deleted character falls back safely
   const heroStorage = new Map();

@@ -24,21 +24,21 @@
   <header class="sticky top-0 z-30 bg-[#151820]/98 backdrop-blur border-b border-[#2a303c]">
     <div class="sr-only"><span id="header-title">Hesavi's Arcane Compendium</span><span id="header-subtitle">D&amp;D 5e Offline Companion</span></div>
     <nav class="max-w-3xl mx-auto grid grid-cols-4 h-14 sm:h-16">
-      <button id="nav-characters" type="button" onclick="switchMainTab('characters')" aria-current="page" class="nav-tab-btn is-active flex flex-col items-center justify-center gap-1 transition-colors">
-        <svg class="w-5 h-5" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
-        <span class="text-[11px] font-semibold">Characters</span>
-      </button>
-      <button id="nav-search" type="button" onclick="switchMainTab('search')" class="nav-tab-btn flex flex-col items-center justify-center gap-1 text-slate-400 hover:text-white transition-colors">
+      <button id="nav-search" type="button" onclick="switchMainTab('search')" aria-current="page" class="nav-tab-btn is-active flex flex-col items-center justify-center gap-1 transition-colors">
         <svg class="w-5 h-5" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
         <span class="text-[11px] font-semibold">Compendium</span>
+      </button>
+      <button id="nav-characters" type="button" onclick="switchMainTab('characters')" class="nav-tab-btn flex flex-col items-center justify-center gap-1 text-slate-400 hover:text-white transition-colors">
+        <svg class="w-5 h-5" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+        <span class="text-[11px] font-semibold">Characters</span>
       </button>
       <button id="nav-campaign" type="button" onclick="switchMainTab('campaign')" class="nav-tab-btn flex flex-col items-center justify-center gap-1 text-slate-400 hover:text-white transition-colors">
         <svg class="w-5 h-5" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
         <span class="text-[11px] font-semibold">Campaign</span>
       </button>
-      <button id="nav-vault" type="button" onclick="switchMainTab('vault')" class="nav-tab-btn flex flex-col items-center justify-center gap-1 text-slate-400 hover:text-white transition-colors">
-        <svg class="w-5 h-5" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><polyline points="21 8 21 21 3 21 3 8"/><rect x="1" y="3" width="22" height="5"/><line x1="10" y1="12" x2="14" y2="12"/></svg>
-        <span class="text-[11px] font-semibold">Vault</span>
+      <button id="nav-settings" type="button" onclick="switchMainTab('settings')" class="nav-tab-btn flex flex-col items-center justify-center gap-1 text-slate-400 hover:text-white transition-colors">
+        <svg class="w-5 h-5" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        <span class="text-[11px] font-semibold">Settings</span>
       </button>
     </nav>
   </header>
@@ -54,8 +54,14 @@
   <!-- MODAL SEARCH SIDE PANEL LAYER (IN-SHEET OVERLAY) -->
   <div id="search-side-panel-root"></div>
 
+  <!-- CAMPAIGN IN-TAB SIDE PANEL LAYER (CHARACTER SHEET & MONSTER STATBLOCK) -->
+  <div id="campaign-side-panel-root"></div>
+
   <!-- CHARACTER SHEET OPTIONS EDIT MODAL LAYER -->
   <div id="sheet-edit-modal-root"></div>
+
+  <!-- LOADED SOURCEBOOKS MODAL LAYER -->
+  <div id="sourcebooks-modal-root"></div>
 
   <!-- FLOATING ABBREVIATED TAG TOOLTIP -->
   <div id="ui-tag-tooltip" role="tooltip" aria-hidden="true"></div>

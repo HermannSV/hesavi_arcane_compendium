@@ -182,9 +182,11 @@ function getClassFightingStyleOptions(classKey, level, subclassKey) {
 }
 
 const state = {
-  activeTab: 'characters',
+  activeTab: 'search',
   vaultSubTab: 'compendium',
   searchDrawerOpen: false,
+  sourcebooksModalOpen: false,
+  campaignDrawer: null,
   sheetEditModal: null,
   characters: [],
   charSearch: '',
@@ -8653,7 +8655,7 @@ function rollDiceExpr(title, label, dieSides, count, bonus, advDisState, advDisR
   const stateBadgeText = effectiveState === 'adv'
     ? ' • ADVANTAGE'
     : (effectiveState === 'dis' ? ' • DISADVANTAGE' : (effectiveState === 'canceled' ? ' • CANCELED' : ''));
-  const activeCharForLog = (state.activeTab === 'characters' && ch) ? ch : null;
+  const activeCharForLog = ((state.activeTab === 'characters' || isCampaignCharDrawerOpen()) && ch) ? ch : null;
   recordRollLogEntry({
     charName: activeCharForLog ? activeCharForLog.name : (ch && String(label || '').toLowerCase() !== 'quick dice' && String(label || '').toLowerCase() !== 'custom roll' ? ch.name : 'Quick Roll'),
     title: (title || 'Roll') + (effectiveReason ? ` (${effectiveReason})` : ''),
@@ -8925,7 +8927,7 @@ function rollDamageString(title, dmgStr, modBonus, forceCrit, extraSpellDiceStr)
     }, 6000);
   }
 
-  const activeCharForLog = (state.activeTab === 'characters' && ch) ? ch : null;
+  const activeCharForLog = ((state.activeTab === 'characters' || isCampaignCharDrawerOpen()) && ch) ? ch : null;
   recordRollLogEntry({
     charName: activeCharForLog ? activeCharForLog.name : (ch ? ch.name : 'Character'),
     title: title || 'Weapon Damage',
@@ -9037,7 +9039,7 @@ function rollCustomDicePool(entries, bonus, isCrit, customTitle) {
     }, 6000);
   }
 
-  const activeCharForLog = (state.activeTab === 'characters' && ch) ? ch : null;
+  const activeCharForLog = ((state.activeTab === 'characters' || isCampaignCharDrawerOpen()) && ch) ? ch : null;
   recordRollLogEntry({
     charName: activeCharForLog ? activeCharForLog.name : 'Quick Roll',
     title,
@@ -9324,7 +9326,7 @@ function renderSheetEditModal() {
   if (!root) return;
   const modal = state.sheetEditModal;
   const ch = modal ? (state.characters || []).find(c => c.id === modal.charId) : null;
-  if (!modal || !ch || !isActiveSheetView()) {
+  if (!modal || !ch || (!isActiveSheetView() && !isCampaignCharDrawerOpen())) {
     if (document.body) document.body.classList.remove('sheet-modal-open');
     root.innerHTML = '';
     return;
@@ -10049,7 +10051,7 @@ function renderGlobalInlineDrawers() {
     `);
   }
 
-  if (state.homebrewDrawerOpen && window._hbDraft && !(state.activeTab === 'vault' && state.vaultSubTab === 'compendium')) {
+  if (state.homebrewDrawerOpen && window._hbDraft) {
     topBlocks.push(renderInlineHomebrewDrawerHtml());
   }
 
@@ -10095,8 +10097,117 @@ function isActiveSheetView() {
   );
 }
 
+function isCampaignCharDrawerOpen() {
+  return Boolean(
+    state.activeTab === 'campaign' &&
+    state.campaignDrawer &&
+    state.campaignDrawer.type === 'character' &&
+    state.campaignDrawer.charId &&
+    (state.characters || []).some(c => c.id === state.campaignDrawer.charId)
+  );
+}
+
+function openCampaignCharacterDrawer(charId) {
+  if (!charId || !(state.characters || []).some(c => c.id === charId)) return;
+  state.activeTab = 'campaign';
+  state.activeCharacterId = charId;
+  state.searchDrawerOpen = false;
+  state.openSheetDrawer = null;
+  state.campaignDrawer = { type: 'character', charId };
+  renderCampaignSidePanel();
+}
+
+function openCampaignMonsterDrawer(monsterName) {
+  const cleanName = String(monsterName || '').trim();
+  if (!cleanName) return;
+  state.activeTab = 'campaign';
+  state.searchDrawerOpen = false;
+  state.campaignDrawer = { type: 'monster', monsterName: cleanName };
+  renderCampaignSidePanel();
+}
+
+function closeCampaignDrawer() {
+  state.campaignDrawer = null;
+  state.openSheetDrawer = null;
+  const root = document.getElementById('campaign-side-panel-root');
+  if (root) root.innerHTML = '';
+}
+
+function renderCampaignSidePanel() {
+  const root = document.getElementById('campaign-side-panel-root');
+  if (!root) return;
+  const drawer = state.campaignDrawer;
+  if (state.activeTab !== 'campaign' || !drawer) {
+    root.innerHTML = '';
+    return;
+  }
+
+  let prevScroll = 0;
+  try {
+    const prevBody = root.querySelector('.ui-side-panel-body');
+    if (prevBody && typeof prevBody.scrollTop === 'number') prevScroll = prevBody.scrollTop;
+  } catch (_) {}
+
+  if (drawer.type === 'character') {
+    const ch = (state.characters || []).find(c => c.id === drawer.charId);
+    if (!ch) {
+      root.innerHTML = '';
+      state.campaignDrawer = null;
+      return;
+    }
+    const safeId = escJsAttr(ch.id);
+    root.innerHTML = `
+      <div class="ui-side-backdrop" role="dialog" aria-modal="true" aria-label="${escHtml(ch.name)} Character Sheet" onclick="closeCampaignDrawer()">
+        <div class="ui-side-panel ui-side-panel-wide" onclick="event.stopPropagation()">
+          <div class="ui-side-panel-header">
+            <div class="min-w-0 flex items-center gap-2 flex-wrap">
+              <h2 class="text-sm font-extrabold text-white truncate">${escHtml(ch.name || 'Hero')}</h2>
+              <span class="ui-chip-muted text-amber-300">Lvl ${ch.level || 1}</span>
+            </div>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <button type="button" onclick="closeCampaignDrawer(); openCharacterSheet('${safeId}');" class="h-8 px-2.5 rounded-lg bg-[#14171f] hover:bg-[#232833] border border-[#2e3543] text-[11px] font-bold text-amber-300">Full Tab</button>
+              <button type="button" onclick="closeCampaignDrawer()" class="h-8 px-3 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-xs font-bold text-slate-200 hover:text-white" aria-label="Close Character Drawer">&times; Close</button>
+            </div>
+          </div>
+          <div class="ui-side-panel-body">
+            ${renderCharacterSheetView(ch, { inDrawer: true })}
+          </div>
+        </div>
+      </div>
+    `;
+  } else if (drawer.type === 'monster') {
+    const m = (DB.monsters || []).find(x => x && x.name && x.name.toLowerCase() === String(drawer.monsterName || '').toLowerCase());
+    if (!m) {
+      root.innerHTML = '';
+      state.campaignDrawer = null;
+      return;
+    }
+    root.innerHTML = `
+      <div class="ui-side-backdrop" role="dialog" aria-modal="true" aria-label="${escHtml(m.name)} Stat Block" onclick="closeCampaignDrawer()">
+        <div class="ui-side-panel" onclick="event.stopPropagation()">
+          <div class="ui-side-panel-header">
+            <div class="min-w-0 flex items-center gap-2 flex-wrap">
+              <h2 class="text-sm font-extrabold text-white truncate">${escHtml(m.name)}</h2>
+              <span class="ui-chip-muted text-amber-300">CR ${escHtml(m.cr)} ${escHtml(m.type || '')}</span>
+            </div>
+            <button type="button" onclick="closeCampaignDrawer()" class="h-8 px-3 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-xs font-bold text-slate-200 hover:text-white shrink-0" aria-label="Close Monster Drawer">&times; Close</button>
+          </div>
+          <div class="ui-side-panel-body">
+            ${renderMonsterStatblockHtml(m)}
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  try {
+    const nextBody = root.querySelector('.ui-side-panel-body');
+    if (nextBody && prevScroll > 0) nextBody.scrollTop = prevScroll;
+  } catch (_) {}
+}
+
 function updateMainNavHighlight(tabName) {
-  const tabs = ['characters', 'search', 'campaign', 'vault'];
+  const tabs = ['search', 'characters', 'campaign', 'settings'];
   tabs.forEach(t => {
     const btn = document.getElementById('nav-' + t);
     if (btn) {
@@ -10175,6 +10286,14 @@ document.addEventListener('keydown', (e) => {
     closeSheetEditModal();
     return;
   }
+  if (e.key === 'Escape' && state && state.sourcebooksModalOpen) {
+    closeSourcebooksModal();
+    return;
+  }
+  if (e.key === 'Escape' && state && state.campaignDrawer) {
+    closeCampaignDrawer();
+    return;
+  }
   if (e.key === 'Escape' && state && state.searchDrawerOpen) {
     closeSearchSidePanel();
     return;
@@ -10191,18 +10310,13 @@ function switchMainTab(tab) {
     openSearchSidePanel();
     return;
   }
-  if (tab === 'listings' || tab === 'compendium') tab = 'search';
-  if (tab === 'library') {
-    state.vaultSubTab = 'compendium';
-    tab = 'vault';
-  }
-  if (tab === 'settings' || tab === 'sync') {
-    state.vaultSubTab = 'settings';
-    tab = 'vault';
-  }
+  if (tab === 'listings' || tab === 'compendium' || tab === 'library') tab = 'search';
+  if (tab === 'vault' || tab === 'settings' || tab === 'sync') tab = 'settings';
   state.searchDrawerOpen = false;
+  state.sourcebooksModalOpen = false;
+  if (tab !== 'campaign') state.campaignDrawer = null;
   state.activeTab = tab;
-  if (tab === 'vault' && state.vaultSubTab === 'settings') {
+  if (tab === 'settings') {
     refreshStorageEstimate();
   }
   if (tab !== 'characters') {
@@ -10213,36 +10327,11 @@ function switchMainTab(tab) {
 }
 
 function openVaultCompendiumSection() {
-  state.vaultSubTab = 'compendium';
-  switchMainTab('vault');
+  openSourcebooksModal();
 }
 
 function renderVaultTab() {
-  const sub = state.vaultSubTab === 'settings' ? 'settings' : 'compendium';
-  const vs = state.vaultSync || {};
-  const hasUnsynced = Boolean(vs.hasLocalUnpushedChanges);
-  const contentHtml = sub === 'settings' ? renderSettingsTab() : renderLibraryTab();
-  const _ht = document.getElementById('header-title'); if (_ht) _ht.textContent = 'Arcane Vault & Settings';
-  const _hs = document.getElementById('header-subtitle'); if (_hs) _hs.textContent = sub === 'settings' ? 'Arcane Vault sync, themes & local storage' : 'Sourcebook packs, categories & homebrew';
-
-  return `
-    <div class="space-y-4">
-      <div class="ddb-card p-2.5 flex flex-wrap items-center justify-between gap-2">
-        <div class="ui-seg w-full sm:w-auto">
-          <button type="button" onclick="state.vaultSubTab='compendium'; renderApp();" class="ui-seg-btn flex-1 sm:flex-initial ${sub === 'compendium' ? 'active' : ''}">
-            <span>Library &amp; Packs</span>
-            <span class="ui-num opacity-75">(${getAllSourcebooks().length})</span>
-          </button>
-          <button type="button" onclick="state.vaultSubTab='settings'; refreshStorageEstimate(); renderApp();" class="ui-seg-btn flex-1 sm:flex-initial ${sub === 'settings' ? 'active' : ''}">
-            ${hasUnsynced ? '<span class="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0"></span>' : ''}
-            <span>Sync &amp; Settings</span>
-          </button>
-        </div>
-        <span class="hidden sm:inline text-[11px] text-slate-400">Manage packs, homebrew, sync &amp; themes</span>
-      </div>
-      ${contentHtml}
-    </div>
-  `;
+  return renderSettingsTab();
 }
 
 function getAllSourcebooks() {
@@ -10471,251 +10560,172 @@ async function removeAllLoadedSourcebooksNow() {
 }
 
 
-function renderLibraryTab() {
-  const _ht = document.getElementById('header-title'); if (_ht) _ht.textContent = "Hesavi's Arcane Compendium";
-  const _hs = document.getElementById('header-subtitle'); if (_hs) _hs.textContent = 'Offline 5e compendium & character companion';
+function renderTabIntroBannerHtml({ eyebrow, title, allowHtmlTitle = false, titleClass = 'font-fantasy-title text-xl sm:text-2xl font-black text-white leading-tight', description = '', actionsHtml = '', footerHtml = '' }) {
+  return `
+    <div class="ui-tab-banner p-4 sm:p-5 space-y-3">
+      <div class="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+        <div class="min-w-0 flex-1">
+          ${eyebrow ? `<div class="text-[10px] font-extrabold uppercase tracking-[0.25em] text-amber-400">${escHtml(eyebrow)}</div>` : ''}
+          <h1 class="${titleClass} mt-1">${allowHtmlTitle ? title : escHtml(title)}</h1>
+          ${description ? `<p class="text-xs text-slate-300 mt-1 max-w-2xl leading-relaxed">${description}</p>` : ''}
+        </div>
+        ${actionsHtml ? `<div class="flex flex-wrap items-center gap-1.5 sm:gap-2 shrink-0">${actionsHtml}</div>` : ''}
+      </div>
+      ${footerHtml || ''}
+    </div>
+  `;
+}
 
-  const totalSubclasses = DB.classes.reduce((acc, c) => acc + (c.subclasses ? c.subclasses.length : 0), 0);
-  const totalSubraces = DB.races.reduce((acc, r) => acc + (r.subraces ? r.subraces.length : 0), 0);
+function openSourcebooksModal() {
+  state.sourcebooksModalOpen = true;
+  renderSourcebooksModal();
+}
+
+function closeSourcebooksModal() {
+  state.sourcebooksModalOpen = false;
+  state.libraryManageBooks = false;
+  state.confirmDeleteBookName = null;
+  state.confirmBulkDeleteBooks = false;
+  const root = document.getElementById('sourcebooks-modal-root');
+  if (root) root.innerHTML = '';
+}
+
+function renderSourcebooksModal() {
+  const root = document.getElementById('sourcebooks-modal-root');
+  if (!root) return;
+  if (!state.sourcebooksModalOpen) {
+    root.innerHTML = '';
+    return;
+  }
+
   const books = getAllSourcebooks();
-  const totalEntries = getTotalLoadedEntriesCount();
-  const totalHb = getTotalHomebrewCount();
-
-  const statsCards = [
-    { id: 'classes', label: 'Classes', count: DB.classes.length + totalSubclasses },
-    { id: 'races', label: 'Races', count: DB.races.length + totalSubraces },
-    { id: 'spells', label: 'Spells', count: DB.spells.length },
-    { id: 'items', label: 'Items & Gear', count: DB.items.length },
-    { id: 'feats', label: 'Feats', count: DB.feats.length },
-    { id: 'backgrounds', label: 'Backgrounds', count: DB.backgrounds.length },
-    { id: 'options', label: 'Class Options', count: DB.options.length },
-    { id: 'monsters', label: 'Bestiary', count: DB.monsters.length }
-  ];
-
   const loadedBookLowerSet = new Set(books.map(([b]) => normalizeSourcebookName(b).toLowerCase()));
   const activeSelectedBooks = (state.selectedSourcebooks || []).filter(b => loadedBookLowerSet.has(normalizeSourcebookName(b).toLowerCase()));
   const allBooksSelected = books.length > 0 && activeSelectedBooks.length === books.length;
   const legalCollapsed = isContainerCollapsed('lib_legal_notice');
+  const hasRemovedBasic = (state.removedSourcebooks || []).some(b => normalizeSourcebookName(b).toLowerCase() === 'basic rules');
 
-  return `
-    <div class="space-y-4">
-      <!-- COMPACT LIBRARY MASTHEAD + PRIMARY UPLOAD CTA -->
-      <div class="ddb-card p-4 sm:p-5 space-y-3.5">
-        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div class="min-w-0">
-            <h1 class="font-fantasy-title text-lg sm:text-2xl font-black text-amber-400 leading-tight truncate">
-              Hesavi&rsquo;s Arcane Compendium
-            </h1>
-            <p class="text-xs text-slate-400 mt-0.5">
-              Offline 5e library for your owned sourcebook packs and original homebrew.
-            </p>
+  root.innerHTML = `
+    <div class="ui-sheet-modal-backdrop" role="dialog" aria-modal="true" aria-label="Loaded Sourcebooks" onclick="closeSourcebooksModal()">
+      <div class="ui-sheet-modal-card" style="max-width: 46rem;" onclick="event.stopPropagation()">
+        <div class="ui-sheet-modal-head">
+          <div class="flex items-center gap-2 min-w-0 flex-wrap">
+            <h2 class="text-sm font-extrabold text-white">Loaded Sourcebooks</h2>
+            <span class="ui-chip-muted ui-num text-amber-400">${books.length}</span>
           </div>
-          <div class="flex items-center gap-2 shrink-0">
-            <input id="library-book-upload-input" type="file" multiple accept=".orcbrew,.json,.edn,.txt,.pdf,application/json,text/plain,application/pdf" onchange="handleSourcebookFilesUpload(this.files)" class="hidden" />
-            <label for="library-book-upload-input" class="cursor-pointer h-10 px-4 rounded-xl ddb-btn-primary text-xs font-extrabold inline-flex items-center gap-1.5 shadow">
-              <svg class="w-4 h-4" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
-              <span>+ Upload Pack</span>
-            </label>
-          </div>
-        </div>
-
-        <div class="ui-kpi-grid">
-          <div class="ui-kpi-tile">
-            <span class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Sourcebooks</span>
-            <span class="ui-num text-lg font-extrabold text-white mt-0.5">${books.length}</span>
-          </div>
-          <div class="ui-kpi-tile">
-            <span class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Entries</span>
-            <span class="ui-num text-lg font-extrabold text-amber-400 mt-0.5">${totalEntries.toLocaleString()}</span>
-          </div>
-          <button type="button" onclick="switchMainTab('characters')" class="ui-kpi-tile text-left hover:border-[#c53131] transition-colors">
-            <span class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Characters</span>
-            <span class="ui-num text-lg font-extrabold text-white mt-0.5">${(state.characters || []).length}</span>
-          </button>
-          <div class="ui-kpi-tile">
-            <span class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Homebrew</span>
-            <span class="ui-num text-lg font-extrabold text-emerald-400 mt-0.5">${totalHb}</span>
-          </div>
-        </div>
-
-        ${state.bookUploadStatus ? `
-          <div class="p-2.5 rounded-xl bg-[#14171f] border ${state.bookUploadStatus.active ? 'border-amber-500/50' : (state.bookUploadStatus.isError ? 'border-rose-500/60 bg-rose-950/25' : 'border-emerald-500/40')} text-xs space-y-1">
-            <div class="flex items-center justify-between gap-2">
-              <span class="font-bold ${state.bookUploadStatus.active ? 'text-amber-300' : (state.bookUploadStatus.isError ? 'text-rose-300' : 'text-emerald-300')}">${escHtml(state.bookUploadStatus.message)}</span>
-              ${!state.bookUploadStatus.active ? `<button type="button" onclick="state.bookUploadStatus=null; renderApp();" class="text-slate-400 hover:text-white font-bold px-1" aria-label="Dismiss upload status">&times;</button>` : ''}
-            </div>
-            ${Array.isArray(state.bookUploadStatus.summary) && state.bookUploadStatus.summary.length > 0 ? `
-              <div class="text-[11px] text-slate-300 space-y-0.5 pt-1 border-t border-[#2a303c]">
-                ${state.bookUploadStatus.summary.map(line => `<div class="${line.includes('PDF files are not supported') || line.includes('Error') || line.includes('Could not') ? 'text-rose-300 font-semibold' : ''}">&bull; ${escHtml(line)}</div>`).join('')}
-              </div>
-            ` : ''}
-          </div>
-        ` : ''}
-      </div>
-
-      <!-- 1. COMPENDIUM CATEGORIES (SUMMARY GRID) -->
-      <div class="ddb-card overflow-hidden">
-        <button type="button" onclick="toggleContainerCollapse('lib_categories')" class="ui-disclosure-head ${isContainerCollapsed('lib_categories') ? 'is-collapsed' : ''}" aria-expanded="${!isContainerCollapsed('lib_categories')}">
-          <div class="flex items-center gap-2 min-w-0">
-            <h2 class="text-xs font-extrabold uppercase tracking-wider text-white">Compendium Categories</h2>
-            <span class="ui-chip-muted ui-num">${totalEntries.toLocaleString()}</span>
-          </div>
-          ${uiChevronSvg(!isContainerCollapsed('lib_categories'))}
-        </button>
-        ${isContainerCollapsed('lib_categories') ? '' : `
-          <div class="p-3 grid grid-cols-2 sm:grid-cols-4 gap-2">
-            ${statsCards.map(c => `
-              <button type="button" onclick="openListingsCategory('${c.id}')" class="ddb-card-alt p-3 text-left hover:border-[#c53131] transition-colors flex items-center justify-between gap-2 group">
-                <div class="min-w-0">
-                  <div class="text-xs font-bold text-white group-hover:text-amber-300 truncate">${escHtml(c.label)}</div>
-                  <div class="ui-num text-sm font-extrabold text-amber-400 mt-0.5">${c.count.toLocaleString()}</div>
-                </div>
-                <span class="text-xs text-slate-400 group-hover:text-white shrink-0" aria-hidden="true">&rarr;</span>
-              </button>
-            `).join('')}
-          </div>
-        `}
-      </div>
-
-      <!-- 2. LOADED SOURCEBOOKS (SUMMARY CHIPS + ON-DEMAND MANAGEMENT) -->
-      <div class="ddb-card overflow-hidden">
-        <div class="ui-disclosure-head ${isContainerCollapsed('lib_sourcebooks') ? 'is-collapsed' : ''}" onclick="toggleContainerCollapse('lib_sourcebooks')">
-          <div class="flex items-center gap-2 min-w-0">
-            <h2 class="text-xs font-extrabold uppercase tracking-wider text-white">Loaded Sourcebooks</h2>
-            <span class="ui-chip-muted ui-num">${books.length}</span>
-          </div>
-          <div class="flex items-center gap-2 shrink-0" onclick="event.stopPropagation()">
-            ${(state.removedSourcebooks || []).some(b => normalizeSourcebookName(b).toLowerCase() === 'basic rules') ? `
-              <button type="button" onclick="restoreBasicRulesNow()" class="px-2.5 py-1 rounded-lg border border-amber-500/50 bg-amber-500/15 hover:bg-amber-500/20 text-[11px] font-bold text-amber-300 transition-colors">
+          <div class="flex items-center gap-1.5 shrink-0">
+            ${hasRemovedBasic ? `
+              <button type="button" onclick="restoreBasicRulesNow()" class="px-2.5 py-1 rounded-lg border border-amber-500/50 bg-amber-500/15 hover:bg-amber-500/20 text-[11px] font-bold text-amber-300">
                 Restore Basic Rules
               </button>
             ` : ''}
             ${books.length > 0 ? `
-              <button type="button" onclick="state.libraryManageBooks=!state.libraryManageBooks; state.confirmDeleteBookName=null; state.confirmBulkDeleteBooks=false; if(isContainerCollapsed('lib_sourcebooks')) state.collapsedContainers.lib_sourcebooks=false; renderApp();" class="px-2.5 py-1 rounded-lg border text-[11px] font-bold transition-colors ${state.libraryManageBooks ? 'bg-[#c53131] border-[#c53131] text-white' : 'bg-[#232833] border-[#384152] text-slate-200 hover:text-white'}">
+              <button type="button" onclick="state.libraryManageBooks=!state.libraryManageBooks; state.confirmDeleteBookName=null; state.confirmBulkDeleteBooks=false; renderSourcebooksModal();" class="px-2.5 py-1 rounded-lg border text-[11px] font-bold ${state.libraryManageBooks ? 'bg-[#c53131] border-[#c53131] text-white' : 'bg-[#232833] border-[#384152] text-slate-200 hover:text-white'}">
                 ${state.libraryManageBooks ? 'Done' : 'Manage'}
               </button>
             ` : ''}
-            <button type="button" onclick="toggleContainerCollapse('lib_sourcebooks')" aria-label="Toggle Loaded Sourcebooks" class="p-1">
-              ${uiChevronSvg(!isContainerCollapsed('lib_sourcebooks'))}
-            </button>
+            <button type="button" onclick="closeSourcebooksModal()" class="h-8 px-2.5 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-xs font-bold text-slate-200 hover:text-white" aria-label="Close Sourcebooks Modal">&times; Close</button>
           </div>
         </div>
-        ${isContainerCollapsed('lib_sourcebooks') ? '' : `
-          <div class="p-3.5 space-y-3">
-            ${books.length === 0 ? `
-              <div class="ddb-card-alt p-5 text-center space-y-2">
-                <div class="text-xs font-bold text-white">No Sourcebooks Loaded</div>
-                <p class="text-[11px] text-slate-400 max-w-md mx-auto">Upload <code>.orcbrew</code>, <code>.json</code>, or <code>.edn</code> packs using <strong>+ Upload Pack</strong> above, or create custom content in the Homebrew Workshop below.</p>
-              </div>
-            ` : (!state.libraryManageBooks ? `
+
+        <div class="ui-sheet-modal-body">
+          ${books.length === 0 ? `
+            <div class="ddb-card-alt p-5 text-center space-y-2">
+              <div class="text-xs font-bold text-white">No Sourcebooks Loaded</div>
+              <p class="text-[11px] text-slate-400 max-w-md mx-auto">Upload <code>.orcbrew</code>, <code>.json</code>, or <code>.edn</code> packs using <strong>+ Upload Pack</strong> below.</p>
+            </div>
+          ` : (!state.libraryManageBooks ? `
+            <div class="space-y-2">
+              <p class="text-[11px] text-slate-400">Tap any sourcebook chip to filter the Compendium to that book.</p>
               <div class="flex flex-wrap gap-1.5">
                 ${books.map(([bookName, count]) => {
                   const safeBookJs = escJsAttr(normalizeSourcebookName(bookName));
                   return `
-                    <button type="button" onclick="filterGlobalSearchByBook('${safeBookJs}')" class="ui-chip hover:border-[#c53131] transition-colors" title="Browse ${escHtml(bookName)}">
-                      <span class="truncate max-w-[180px]">${escHtml(bookName)}</span>
+                    <button type="button" onclick="closeSourcebooksModal(); filterGlobalSearchByBook('${safeBookJs}');" class="ui-chip hover:border-[#c53131] transition-colors" title="Browse ${escHtml(bookName)}">
+                      <span class="truncate max-w-[190px]">${escHtml(bookName)}</span>
                       <span class="ui-num text-amber-400 font-extrabold">${count}</span>
                     </button>
                   `;
                 }).join('')}
               </div>
-            ` : `
-              <div class="space-y-2.5">
-                <div class="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#14171f] border border-[#2a303c] text-xs">
-                  <label class="inline-flex items-center gap-2 cursor-pointer select-none text-slate-200 font-semibold">
-                    <input type="checkbox" ${allBooksSelected ? 'checked' : ''} onchange="toggleSelectAllSourcebooks()" class="w-4 h-4 rounded accent-[#c53131] cursor-pointer" />
-                    <span>${allBooksSelected ? 'Deselect All' : `Select All (${books.length})`}</span>
-                  </label>
-                  <div class="flex items-center gap-1.5">
-                    ${activeSelectedBooks.length > 0 ? `
-                      <button type="button" onclick="confirmDeleteSelectedSourcebooks()" class="px-3 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-extrabold text-xs">Delete (${activeSelectedBooks.length})</button>
-                      <button type="button" onclick="clearSelectedSourcebooks()" class="px-2.5 py-1 rounded-lg bg-[#232833] text-xs font-semibold text-slate-300">Clear</button>
-                    ` : '<span class="text-[11px] text-slate-400">Select packs to delete</span>'}
-                  </div>
-                </div>
-                ${state.confirmBulkDeleteBooks && activeSelectedBooks.length > 0 ? `
-                  <div class="ddb-card-alt p-3 border-l-2 border-l-rose-500 bg-rose-950/20 flex flex-wrap items-center justify-between gap-2 text-xs">
-                    <span class="text-slate-200">Remove <strong class="text-white">${activeSelectedBooks.length}</strong> selected pack(s)?</span>
-                    <div class="flex items-center gap-2">
-                      <button type="button" onclick="removeSelectedSourcebooksNow()" class="px-3 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 font-extrabold text-white">Confirm Delete</button>
-                      <button type="button" onclick="state.confirmBulkDeleteBooks=false; renderApp();" class="px-3 py-1 rounded-lg bg-[#232833] text-slate-300 font-semibold">Cancel</button>
-                    </div>
-                  </div>
-                ` : ''}
-                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
-                  ${books.map(([bookName, count]) => {
-                    const normName = normalizeSourcebookName(bookName);
-                    const safeBookJs = escJsAttr(normName);
-                    const isConfirming = state.confirmDeleteBookName && normalizeSourcebookName(state.confirmDeleteBookName).toLowerCase() === normName.toLowerCase();
-                    const isBookSelected = activeSelectedBooks.some(b => normalizeSourcebookName(b).toLowerCase() === normName.toLowerCase());
-                    return `
-                      <div class="ddb-card-alt p-2.5 ${isBookSelected ? 'border-[#c53131] bg-[#c53131]/10' : ''} flex flex-col gap-2">
-                        <div class="flex items-center justify-between gap-2">
-                          <label class="flex items-center gap-2 min-w-0 flex-1 cursor-pointer">
-                            <input type="checkbox" ${isBookSelected ? 'checked' : ''} onchange="toggleSelectSourcebook('${safeBookJs}')" class="w-4 h-4 rounded accent-[#c53131] shrink-0" />
-                            <span class="text-xs font-bold text-white truncate">${escHtml(bookName)}</span>
-                          </label>
-                          <div class="flex items-center gap-1.5 shrink-0">
-                            <span class="ui-num text-[11px] font-bold text-amber-400">${count}</span>
-                            <button type="button" onclick="confirmRemoveSourcebook('${safeBookJs}')" class="w-7 h-7 rounded-lg bg-[#14171f] hover:bg-rose-950 border border-[#2e3543] text-slate-300 hover:text-rose-300 text-xs font-bold" title="Remove ${escHtml(bookName)}" aria-label="Remove ${escHtml(bookName)}">&times;</button>
-                          </div>
-                        </div>
-                        ${isConfirming ? `
-                          <div class="pt-1.5 border-t border-rose-500/40 flex items-center justify-between gap-2 text-[11px]">
-                            <span class="text-rose-300 font-semibold truncate">Remove pack?</span>
-                            <div class="flex items-center gap-1.5">
-                              <button type="button" onclick="removeLoadedSourcebookNow('${safeBookJs}')" class="px-2.5 py-1 rounded bg-rose-600 text-white font-bold">Remove</button>
-                              <button type="button" onclick="state.confirmDeleteBookName=null; renderApp();" class="px-2 py-1 rounded bg-[#232833] text-slate-300">Cancel</button>
-                            </div>
-                          </div>
-                        ` : ''}
-                      </div>
-                    `;
-                  }).join('')}
+            </div>
+          ` : `
+            <div class="space-y-2.5">
+              <div class="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#14171f] border border-[#2a303c] text-xs">
+                <label class="inline-flex items-center gap-2 cursor-pointer select-none text-slate-200 font-semibold">
+                  <input type="checkbox" ${allBooksSelected ? 'checked' : ''} onchange="toggleSelectAllSourcebooks()" class="w-4 h-4 rounded accent-[#c53131] cursor-pointer" />
+                  <span>${allBooksSelected ? 'Deselect All' : `Select All (${books.length})`}</span>
+                </label>
+                <div class="flex items-center gap-1.5">
+                  ${activeSelectedBooks.length > 0 ? `
+                    <button type="button" onclick="confirmDeleteSelectedSourcebooks()" class="px-3 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-extrabold text-xs">Delete (${activeSelectedBooks.length})</button>
+                    <button type="button" onclick="clearSelectedSourcebooks()" class="px-2.5 py-1 rounded-lg bg-[#232833] text-xs font-semibold text-slate-300">Clear</button>
+                  ` : '<span class="text-[11px] text-slate-400">Select packs to delete</span>'}
                 </div>
               </div>
-            `)}
-
-            <!-- ON-DEMAND LEGAL & FAN CONTENT DISCLOSURE -->
-            <div class="border-t border-[#2a303c] pt-2">
-              <button type="button" onclick="toggleContainerCollapse('lib_legal_notice')" class="w-full flex items-center justify-between text-[11px] font-bold text-slate-400 hover:text-slate-200 py-1" aria-expanded="${!legalCollapsed}">
-                <span>Content &amp; Legal Notice (SRD 5.1 / Fan Content Policy)</span>
-                ${uiChevronSvg(!legalCollapsed)}
-              </button>
-              ${legalCollapsed ? '' : `
-                <div class="mt-2 p-3 rounded-xl bg-[#14171f] border border-[#2a303c] space-y-1.5 text-[11px] leading-relaxed text-slate-300">
-                  <p>Intended for original homebrew creations and Open Game Content, or structured data packs from content you legally own for personal tabletop use. Imported files are parsed and stored 100% locally in your browser.</p>
-                  <p class="text-[10px] text-slate-400">Unofficial Fan Content permitted under the Wizards of the Coast Fan Content Policy. SRD 5.1 mechanics are licensed under CC-BY-4.0.</p>
+              ${state.confirmBulkDeleteBooks && activeSelectedBooks.length > 0 ? `
+                <div class="ddb-card-alt p-3 border-l-2 border-l-rose-500 bg-rose-950/20 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span class="text-slate-200">Remove <strong class="text-white">${activeSelectedBooks.length}</strong> selected pack(s)?</span>
+                  <div class="flex items-center gap-2">
+                    <button type="button" onclick="removeSelectedSourcebooksNow()" class="px-3 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 font-extrabold text-white">Confirm Delete</button>
+                    <button type="button" onclick="state.confirmBulkDeleteBooks=false; renderSourcebooksModal();" class="px-3 py-1 rounded-lg bg-[#232833] text-slate-300 font-semibold">Cancel</button>
+                  </div>
                 </div>
-              `}
+              ` : ''}
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                ${books.map(([bookName, count]) => {
+                  const normName = normalizeSourcebookName(bookName);
+                  const safeBookJs = escJsAttr(normName);
+                  const isConfirming = state.confirmDeleteBookName && normalizeSourcebookName(state.confirmDeleteBookName).toLowerCase() === normName.toLowerCase();
+                  const isBookSelected = activeSelectedBooks.some(b => normalizeSourcebookName(b).toLowerCase() === normName.toLowerCase());
+                  return `
+                    <div class="ddb-card-alt p-2.5 ${isBookSelected ? 'border-[#c53131] bg-[#c53131]/10' : ''} flex flex-col gap-2">
+                      <div class="flex items-center justify-between gap-2">
+                        <label class="flex items-center gap-2 min-w-0 flex-1 cursor-pointer">
+                          <input type="checkbox" ${isBookSelected ? 'checked' : ''} onchange="toggleSelectSourcebook('${safeBookJs}')" class="w-4 h-4 rounded accent-[#c53131] shrink-0" />
+                          <span class="text-xs font-bold text-white truncate">${escHtml(bookName)}</span>
+                        </label>
+                        <div class="flex items-center gap-1.5 shrink-0">
+                          <span class="ui-num text-[11px] font-bold text-amber-400">${count}</span>
+                          <button type="button" onclick="confirmRemoveSourcebook('${safeBookJs}')" class="w-7 h-7 rounded-lg bg-[#14171f] hover:bg-rose-950 border border-[#2e3543] text-slate-300 hover:text-rose-300 text-xs font-bold" title="Remove ${escHtml(bookName)}" aria-label="Remove ${escHtml(bookName)}">&times;</button>
+                        </div>
+                      </div>
+                      ${isConfirming ? `
+                        <div class="pt-1.5 border-t border-rose-500/40 flex items-center justify-between gap-2 text-[11px]">
+                          <span class="text-rose-300 font-semibold truncate">Remove pack?</span>
+                          <div class="flex items-center gap-1.5">
+                            <button type="button" onclick="removeLoadedSourcebookNow('${safeBookJs}')" class="px-2.5 py-1 rounded bg-rose-600 text-white font-bold">Remove</button>
+                            <button type="button" onclick="state.confirmDeleteBookName=null; renderSourcebooksModal();" class="px-2 py-1 rounded bg-[#232833] text-slate-300">Cancel</button>
+                          </div>
+                        </div>
+                      ` : ''}
+                    </div>
+                  `;
+                }).join('')}
+              </div>
             </div>
-          </div>
-        `}
-      </div>
+          `)}
 
-      <!-- 3. HOMEBREW WORKSHOP (ALWAYS-READY COMPACT BAR) -->
-      <div id="lib-homebrew-workshop-card" class="ddb-card p-3.5 space-y-3">
-        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-          <div class="flex items-center gap-2 min-w-0">
-            <h2 class="text-xs font-extrabold uppercase tracking-wider text-white">Homebrew Workshop</h2>
-            <span class="ui-chip-muted ui-num">${totalHb} Custom</span>
-          </div>
-          <div class="flex flex-wrap items-center gap-1.5">
-            ${[
-              { id: 'spell', label: '+ Spell' },
-              { id: 'item', label: '+ Item' },
-              { id: 'feat', label: '+ Feat' },
-              { id: 'monster', label: '+ Monster' }
-            ].map(hbBtn => {
-              const isActiveType = Boolean(state.homebrewDrawerOpen && window._hbDraft && window._hbDraft.type === hbBtn.id);
-              return `<button type="button" onclick="openHomebrewCreatorModal('${hbBtn.id}')" class="px-2.5 py-1.5 rounded-lg border text-xs font-bold transition-colors ${isActiveType ? 'bg-[#c53131] border-[#ef4444] text-white' : 'bg-[#232833] hover:bg-[#2c3340] border-[#384152] text-amber-300'}">${hbBtn.label}</button>`;
-            }).join('')}
-            ${state.homebrewDrawerOpen ? `<button type="button" onclick="closeHomebrewDrawer()" class="px-2.5 py-1.5 rounded-lg bg-[#262b36] border border-[#384152] text-xs font-semibold text-slate-200">Close</button>` : ''}
-            ${totalHb > 0 ? `<button type="button" onclick="filterGlobalSearchByBook('Homebrew')" class="px-2.5 py-1.5 rounded-lg ddb-btn-primary text-xs font-bold">Browse (${totalHb})</button>` : ''}
+          <div class="border-t border-[#2a303c] pt-2">
+            <button type="button" onclick="toggleContainerCollapse('lib_legal_notice')" class="w-full flex items-center justify-between text-[11px] font-bold text-slate-400 hover:text-slate-200 py-1" aria-expanded="${!legalCollapsed}">
+              <span>Content &amp; Legal Notice (SRD 5.1 / Fan Content Policy)</span>
+              ${uiChevronSvg(!legalCollapsed)}
+            </button>
+            ${legalCollapsed ? '' : `
+              <div class="mt-2 p-3 rounded-xl bg-[#14171f] border border-[#2a303c] space-y-1.5 text-[11px] leading-relaxed text-slate-300">
+                <p>Intended for original homebrew creations and Open Game Content, or structured data packs from content you legally own for personal tabletop use. Imported files are parsed and stored 100% locally in your browser.</p>
+                <p class="text-[10px] text-slate-400">Unofficial Fan Content permitted under the Wizards of the Coast Fan Content Policy. SRD 5.1 mechanics are licensed under CC-BY-4.0.</p>
+              </div>
+            `}
           </div>
         </div>
-        <div id="lib-homebrew-inline-drawer" class="empty:hidden">
-          ${state.homebrewDrawerOpen && window._hbDraft ? renderInlineHomebrewDrawerHtml() : ''}
+
+        <div class="ui-sheet-modal-foot justify-between">
+          <label class="cursor-pointer px-3.5 py-1.5 rounded-lg ddb-btn-primary text-xs font-extrabold inline-flex items-center gap-1.5">
+            <span>+ Upload Pack</span>
+            <input type="file" multiple accept=".orcbrew,.json,.edn,.txt,.pdf,application/json,text/plain,application/pdf" onchange="handleSourcebookFilesUpload(this.files)" class="hidden" />
+          </label>
+          <button type="button" onclick="closeSourcebooksModal()" class="px-3.5 py-1.5 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-xs font-bold text-slate-200">Done</button>
         </div>
       </div>
     </div>
@@ -11847,24 +11857,65 @@ function renderSearchTab(opts) {
   }
 
   const allBooks = getAllSourcebooks();
+  const totalHb = getTotalHomebrewCount();
   const hbType = state.globalSearchCat === 'items' ? 'item' : (state.globalSearchCat === 'feats' ? 'feat' : (state.globalSearchCat === 'monsters' ? 'monster' : 'spell'));
 
   return `
-    <div class="space-y-3">
-      <!-- COMPENDIUM MASTHEAD + UNIFIED SEARCH BAR + ON-DEMAND FILTERS -->
-      <div class="ddb-card ${inDrawer ? 'p-3' : 'p-3 sm:p-3.5'} space-y-2.5">
-        ${inDrawer ? '' : `
-          <div class="flex items-center justify-between gap-2 flex-wrap">
-            <div class="flex items-center gap-2 min-w-0 flex-wrap">
-              <h1 class="text-base sm:text-lg font-extrabold text-white tracking-tight">Compendium</h1>
-              <span class="ui-chip-muted ui-num text-amber-400">${totalSearchable.toLocaleString()} Entries</span>
-              <button type="button" onclick="openVaultCompendiumSection()" class="ui-chip hover:border-[#c53131] transition-colors text-slate-300" title="Manage Sourcebooks in Vault">
-                <span class="ui-num">${allBooks.length}</span>
-                <span>Sourcebook${allBooks.length === 1 ? '' : 's'}</span>
-              </button>
-            </div>
+    <div class="space-y-3.5">
+      ${inDrawer ? '' : renderTabIntroBannerHtml({
+        eyebrow: 'Offline 5e Library',
+        title: 'Hesavi&rsquo;s Arcane Compendium',
+        allowHtmlTitle: true,
+        titleClass: 'font-fantasy-title text-lg sm:text-2xl font-black text-amber-400 leading-tight',
+        description: 'Browse your owned sourcebook packs and homebrew offline, or upload structured packs right in your browser.',
+        actionsHtml: `
+          <button type="button" onclick="openSourcebooksModal()" class="h-9 sm:h-10 px-3 rounded-xl bg-[#14171f] hover:bg-[#232833] border border-[#323949] text-xs font-bold text-slate-200 hover:text-white inline-flex items-center gap-1.5 shrink-0">
+            <span>Sourcebooks</span>
+            <span class="ui-num text-amber-400">(${allBooks.length})</span>
+          </button>
+          <input id="library-book-upload-input" type="file" multiple accept=".orcbrew,.json,.edn,.txt,.pdf,application/json,text/plain,application/pdf" onchange="handleSourcebookFilesUpload(this.files)" class="hidden" />
+          <label for="library-book-upload-input" class="cursor-pointer h-9 sm:h-10 px-3.5 sm:px-4 rounded-xl ddb-btn-primary text-xs font-extrabold inline-flex items-center gap-1.5 shadow shrink-0">
+            <svg class="w-4 h-4" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+            <span>+ Upload Pack</span>
+          </label>
+        `,
+        footerHtml: `
+          <div class="ui-kpi-grid">
+            <button type="button" onclick="openSourcebooksModal()" class="ui-kpi-tile text-left hover:border-[#c53131] transition-colors">
+              <span class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Sourcebooks</span>
+              <span class="ui-num text-lg font-extrabold text-white mt-0.5">${allBooks.length}</span>
+            </button>
+            <button type="button" onclick="state.globalSearchCat='all'; state.globalSearchBook='all'; state.homebrewOnlyFilter=false; resetGlobalSearchFilters(); renderApp();" class="ui-kpi-tile text-left hover:border-[#c53131] transition-colors">
+              <span class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Entries</span>
+              <span class="ui-num text-lg font-extrabold text-amber-400 mt-0.5">${totalSearchable.toLocaleString()}</span>
+            </button>
+            <button type="button" onclick="switchMainTab('characters')" class="ui-kpi-tile text-left hover:border-[#c53131] transition-colors">
+              <span class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Characters</span>
+              <span class="ui-num text-lg font-extrabold text-white mt-0.5">${(state.characters || []).length}</span>
+            </button>
+            <button type="button" onclick="openHomebrewCreatorModal('spell')" class="ui-kpi-tile text-left hover:border-[#c53131] transition-colors">
+              <span class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Homebrew</span>
+              <span class="ui-num text-lg font-extrabold text-emerald-400 mt-0.5">${totalHb}</span>
+            </button>
           </div>
-        `}
+          ${state.bookUploadStatus ? `
+            <div class="p-2.5 rounded-xl bg-[#14171f] border ${state.bookUploadStatus.active ? 'border-amber-500/50' : (state.bookUploadStatus.isError ? 'border-rose-500/60 bg-rose-950/25' : 'border-emerald-500/40')} text-xs space-y-1">
+              <div class="flex items-center justify-between gap-2">
+                <span class="font-bold ${state.bookUploadStatus.active ? 'text-amber-300' : (state.bookUploadStatus.isError ? 'text-rose-300' : 'text-emerald-300')}">${escHtml(state.bookUploadStatus.message)}</span>
+                ${!state.bookUploadStatus.active ? `<button type="button" onclick="state.bookUploadStatus=null; renderApp();" class="text-slate-400 hover:text-white font-bold px-1" aria-label="Dismiss upload status">&times;</button>` : ''}
+              </div>
+              ${Array.isArray(state.bookUploadStatus.summary) && state.bookUploadStatus.summary.length > 0 ? `
+                <div class="text-[11px] text-slate-300 space-y-0.5 pt-1 border-t border-[#2a303c]">
+                  ${state.bookUploadStatus.summary.map(line => `<div class="${line.includes('PDF files are not supported') || line.includes('Error') || line.includes('Could not') ? 'text-rose-300 font-semibold' : ''}">&bull; ${escHtml(line)}</div>`).join('')}
+                </div>
+              ` : ''}
+            </div>
+          ` : ''}
+        `
+      })}
+
+      <!-- UNIFIED SEARCH BAR + ON-DEMAND FILTERS -->
+      <div class="ddb-card ${inDrawer ? 'p-3' : 'p-3 sm:p-3.5'} space-y-2.5">
 
         <div class="flex items-center gap-2">
           <div class="relative flex-1 min-w-0">
@@ -13751,26 +13802,28 @@ function showFeatureModal(featureName, featureSubtitle, featureDesc) {
   injectModalRoll20Button(featureName, 'feature', { description: featureDesc || '' });
 }
 
-function showMonsterModal(monsterName) {
-  const m = DB.monsters.find(x => x.name.toLowerCase() === (monsterName || '').toLowerCase());
-  if (!m) return;
-  const ch = getActiveOrFirstChar();
-  const body = `
+function renderMonsterStatblockHtml(m) {
+  if (!m) return '';
+  const safeMonName = escJsAttr(m.name || 'Monster');
+  return `
     <div class="space-y-3">
       <div class="text-xs italic text-slate-300">${escHtml(m.size)} ${escHtml(m.type)}, ${escHtml(m.alignment)}</div>
       <div class="grid grid-cols-3 gap-2">
-        <div class="ddb-card-alt p-2.5"><div class="text-[10px] text-slate-400 uppercase">Armor Class</div><div class="text-sm font-bold text-white">${m.ac}</div></div>
+        <div class="ddb-card-alt p-2.5"><div class="text-[10px] text-slate-400 uppercase">Armor Class</div><div class="text-sm font-bold text-white">${escHtml(m.ac)}</div></div>
         <div class="ddb-card-alt p-2.5"><div class="text-[10px] text-slate-400 uppercase">Hit Points</div><div class="text-sm font-bold text-emerald-400">${escHtml(m.hp)}</div></div>
         <div class="ddb-card-alt p-2.5"><div class="text-[10px] text-slate-400 uppercase">Speed</div><div class="text-xs font-bold text-white">${escHtml(m.speed)}</div></div>
       </div>
       <div class="grid grid-cols-6 gap-1.5 text-center">
-        ${[['STR', m.str], ['DEX', m.dex], ['CON', m.con], ['INT', m.int], ['WIS', m.wis], ['CHA', m.cha]].map(([lbl, val]) => `
-          <div class="ddb-card-alt p-2">
-            <div class="text-[10px] font-bold text-slate-400">${lbl}</div>
-            <div class="text-xs font-extrabold text-amber-400">${fmtMod(getMod(val))}</div>
-            <div class="text-[10px] text-slate-300">${val}</div>
-          </div>
-        `).join('')}
+        ${[['STR', m.str], ['DEX', m.dex], ['CON', m.con], ['INT', m.int], ['WIS', m.wis], ['CHA', m.cha]].map(([lbl, val]) => {
+          const mod = getMod(val);
+          return `
+            <button type="button" onclick="rollDiceExpr('${safeMonName} ${lbl}', 'Monster Check', 20, 1, ${mod})" class="ddb-card-alt p-2 hover:border-[#c53131] transition-colors cursor-pointer" title="Roll ${escHtml(m.name)} ${lbl} check">
+              <div class="text-[10px] font-bold text-slate-400">${lbl}</div>
+              <div class="text-xs font-extrabold text-amber-400">${fmtMod(mod)}</div>
+              <div class="text-[10px] text-slate-300">${escHtml(val)}</div>
+            </button>
+          `;
+        }).join('')}
       </div>
       <div class="space-y-2">
         ${(m.traits || []).map(t => `
@@ -13782,6 +13835,13 @@ function showMonsterModal(monsterName) {
       <div class="text-[11px] text-slate-400">Challenge Rating: ${escHtml(m.cr)} &bull; Source: ${escHtml(m.source)}</div>
     </div>
   `;
+}
+
+function showMonsterModal(monsterName) {
+  const m = DB.monsters.find(x => x.name.toLowerCase() === (monsterName || '').toLowerCase());
+  if (!m) return;
+  const ch = getActiveOrFirstChar();
+  const body = renderMonsterStatblockHtml(m);
   const footer = `
     ${m.isHomebrew ? `<button type="button" onclick="openHomebrewCreatorModal('monster', '${escJsAttr(m.key || m.name)}')" class="px-3 py-1.5 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-amber-500/50 text-xs font-bold text-amber-300">Edit Homebrew</button><button type="button" onclick="deleteHomebrewEntry('monsters', '${escJsAttr(m.key || m.name)}')" class="px-3 py-1.5 rounded-lg bg-rose-950 hover:bg-rose-800 border border-rose-700 text-xs font-bold text-rose-200">Delete</button>` : ''}
     ${ch ? `<button type="button" onclick="addCreatureToChar('${escJsAttr(ch.id)}', '${escJsAttr(m.name)}')" class="px-3.5 py-1.5 rounded-lg ddb-btn-primary text-xs font-bold">+ Attach to ${escHtml(ch.name)} (Extras)</button>` : ''}
@@ -13821,14 +13881,13 @@ function renderCharactersTab() {
 
   return `
     <div class="space-y-3.5">
-      <!-- TOP ROSTER HEADER: PRIMARY "+ NEW" AT TOP + SYNC + ON-DEMAND MANAGE -->
-      <div class="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-        <div class="flex items-center gap-2">
-          <h1 class="text-sm sm:text-base font-extrabold text-white">Characters</h1>
-          <span class="ui-chip-muted ui-num">${state.characters.length}</span>
-        </div>
-        <div class="flex items-center gap-1.5 flex-wrap">
-          <button type="button" onclick="triggerManualCharacterSheetSync(null)" class="h-8 sm:h-9 px-2.5 sm:px-3 rounded-lg border text-xs font-bold inline-flex items-center gap-1.5 transition-colors ${state.vaultSync && state.vaultSync.status === 'syncing' ? 'bg-amber-500/20 border-amber-400 text-amber-300 animate-pulse' : (state.vaultSync && state.vaultSync.hasLocalUnpushedChanges ? 'bg-amber-500/20 border-amber-400 text-amber-300' : 'bg-[#14171f] hover:bg-[#232833] border-[#323949] text-sky-400')}" title="Sync characters via Arcane Vault">
+      ${renderTabIntroBannerHtml({
+        eyebrow: 'Local Hero Vault',
+        title: `Characters <span class="ui-chip-muted ui-num align-middle ml-1">${state.characters.length}</span>`,
+        allowHtmlTitle: true,
+        description: 'Build, level up, and track D&amp;D 5e characters offline — ready for solo play or live Campaign Hub sync.',
+        actionsHtml: `
+          <button type="button" onclick="triggerManualCharacterSheetSync(null)" class="h-8 sm:h-9 px-2.5 sm:px-3 rounded-lg border text-xs font-bold inline-flex items-center gap-1.5 transition-colors ${state.vaultSync && state.vaultSync.status === 'syncing' ? 'bg-amber-500/20 border-amber-400 text-amber-300 animate-pulse' : (state.vaultSync && state.vaultSync.hasLocalUnpushedChanges ? 'bg-amber-500/20 border-amber-400 text-amber-300' : 'bg-[#14171f] hover:bg-[#232833] border-[#323949] text-sky-400')}" title="Sync characters">
             ${state.vaultSync && state.vaultSync.hasLocalUnpushedChanges ? '<span class="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0"></span>' : ''}
             <span>${state.vaultSync && state.vaultSync.status === 'syncing' ? 'Syncing...' : 'Sync'}</span>
           </button>
@@ -13840,8 +13899,8 @@ function renderCharactersTab() {
           <button type="button" onclick="openCharacterBuilder()" class="h-8 sm:h-9 px-3 sm:px-3.5 rounded-lg ddb-btn-primary text-xs font-extrabold inline-flex items-center gap-1 shadow">
             <span>+ New<span class="hidden sm:inline"> Character</span></span>
           </button>
-        </div>
-      </div>
+        `
+      })}
 
       ${state.charRosterManage && state.characters.length > 0 ? `
         <div class="ddb-card-alt px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -17254,7 +17313,9 @@ function renderCollapsibleFeatureCard(itemKey, titleHtml, subtitleHtml, descript
   `;
 }
 
-function renderCharacterSheetView(ch) {
+function renderCharacterSheetView(ch, opts) {
+  const inDrawer = Boolean(opts && opts.inDrawer);
+  const useDualView = !inDrawer && state.desktopDualView;
   const cls = getClassObj(ch.classKey);
   const sc = getSubclassObj(cls, ch.subclassKey);
   const race = getRaceObj(ch.raceKey);
@@ -18636,10 +18697,12 @@ function renderCharacterSheetView(ch) {
       <div class="ddb-card p-2.5 sm:p-3.5 space-y-2.5 sheet-top-card">
         <div class="flex items-center justify-between gap-2">
           <div class="flex items-center gap-2 min-w-0 flex-1">
-            <button type="button" onclick="state.activeCharacterId=null; state.openSheetDrawer=null; renderApp();" class="h-8 px-2.5 rounded-lg bg-[#14171f] hover:bg-[#232833] border border-[#2e3543] text-xs font-bold text-slate-200 hover:text-white inline-flex items-center gap-1 shrink-0" aria-label="Back to Characters">
-              <span aria-hidden="true">&larr;</span>
-              <span class="hidden sm:inline">Heroes</span>
-            </button>
+            ${inDrawer ? '' : `
+              <button type="button" onclick="state.activeCharacterId=null; state.openSheetDrawer=null; renderApp();" class="h-8 px-2.5 rounded-lg bg-[#14171f] hover:bg-[#232833] border border-[#2e3543] text-xs font-bold text-slate-200 hover:text-white inline-flex items-center gap-1 shrink-0" aria-label="Back to Characters">
+                <span aria-hidden="true">&larr;</span>
+                <span class="hidden sm:inline">Heroes</span>
+              </button>
+            `}
             <input id="sheet-avatar-file-input-${escHtml(ch.id)}" type="file" accept="image/*" onchange="handleSheetAvatarUpload('${safeChId}', this)" class="hidden" />
             <button type="button" onclick="toggleSheetDrawer('photo')" class="shrink-0 rounded-xl" title="Tap to change portrait">
               ${renderCharacterAvatarHtml(ch, 'w-10 h-10 sm:w-11 sm:h-11', 'text-sm sm:text-base')}
@@ -18654,10 +18717,12 @@ function renderCharacterSheetView(ch) {
           </div>
 
           <div class="flex items-center gap-1.5 shrink-0">
-            <button type="button" onclick="openSearchSidePanel()" class="h-8 px-2.5 rounded-lg bg-[#14171f] hover:bg-[#232833] border border-[#2e3543] text-xs font-bold text-slate-200 hover:text-white inline-flex items-center gap-1.5 transition-colors" title="Open Compendium (Ctrl+K)" aria-label="Open Compendium">
-              <svg class="w-3.5 h-3.5" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
-              <span class="hidden sm:inline">Compendium</span>
-            </button>
+            ${inDrawer ? '' : `
+              <button type="button" onclick="openSearchSidePanel()" class="h-8 px-2.5 rounded-lg bg-[#14171f] hover:bg-[#232833] border border-[#2e3543] text-xs font-bold text-slate-200 hover:text-white inline-flex items-center gap-1.5 transition-colors" title="Open Compendium (Ctrl+K)" aria-label="Open Compendium">
+                <svg class="w-3.5 h-3.5" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
+                <span class="hidden sm:inline">Compendium</span>
+              </button>
+            `}
             <button type="button" onclick="openShortRestDrawer('${safeChId}')" class="h-8 px-2.5 sm:px-3 rounded-lg border text-xs font-bold inline-flex items-center gap-1 transition-colors ${state.openSheetDrawer === 'shortRest' || state.openSheetDrawer === 'rest' ? 'bg-amber-500 text-black border-amber-300' : 'bg-[#232833] hover:bg-[#2e3543] border-[#384152] text-amber-300'}" title="Short &amp; Long Rest (${hdInfo.remaining}/${hdInfo.max} d${hdInfo.dieSides} Hit Dice)">
               <span>Rest</span>
             </button>
@@ -18760,6 +18825,7 @@ function renderCharacterSheetView(ch) {
 
       <!-- TIER 2: WORKSPACE NAVIGATION -->
       <!-- Desktop / Landscape Presets + On-Demand Customize Split -->
+      ${useDualView ? `
       <div class="dual-capable-flex items-center justify-between gap-2 sheet-pair-nav-bar">
         <div class="ui-seg mx-auto">
           ${[
@@ -18768,19 +18834,18 @@ function renderCharacterSheetView(ch) {
             { label: 'Combat', sub: 'Actions + Spells', a: 'actions', b: 'spells' },
             { label: 'Resting', sub: 'Inventory + Extras', a: 'inventory', b: 'creatures' }
           ].map(pair => {
-            const isActivePair = state.desktopDualView && ((state.sheetSection === pair.a && state.sheetSectionSecondary === pair.b) || (state.sheetSection === pair.b && state.sheetSectionSecondary === pair.a));
+            const isActivePair = useDualView && ((state.sheetSection === pair.a && state.sheetSectionSecondary === pair.b) || (state.sheetSection === pair.b && state.sheetSectionSecondary === pair.a));
             return `<button type="button" onclick="setDesktopPair('${pair.a}', '${pair.b}')" title="${pair.label}: ${pair.sub}" class="ui-seg-btn ${isActivePair ? 'active' : ''}">${pair.label}</button>`;
           }).join('')}
-          ${state.desktopDualView ? `
-            <button type="button" onclick="state.sheetCustomizeSplit=!state.sheetCustomizeSplit; renderApp();" class="ui-seg-btn ${state.sheetCustomizeSplit ? 'text-amber-300' : ''}" title="Customize Left &amp; Right Panels">
-              &#x21C4;
-            </button>
-          ` : ''}
+          <button type="button" onclick="state.sheetCustomizeSplit=!state.sheetCustomizeSplit; renderApp();" class="ui-seg-btn ${state.sheetCustomizeSplit ? 'text-amber-300' : ''}" title="Customize Left &amp; Right Panels">
+            &#x21C4;
+          </button>
         </div>
       </div>
+      ` : ''}
 
       <!-- Mobile Portrait & 1-Column Full Width Horizontal Pill Tabs -->
-      <div class="ui-pill-strip ${state.desktopDualView ? 'single-only-when-dual' : ''}" role="tablist" aria-label="Character Sheet Sections">
+      <div class="ui-pill-strip ${useDualView ? 'single-only-when-dual' : ''}" role="tablist" aria-label="Character Sheet Sections">
         ${SHEET_SECTIONS.map(sec => `
           <button type="button" role="tab" aria-selected="${state.sheetSection === sec.id}" onclick="state.sheetSection='${sec.id}'; state.openSheetDrawer=null; renderApp();" class="ui-pill ${state.sheetSection === sec.id ? 'active' : ''}">
             ${escHtml(sec.shortLabel)}
@@ -18788,7 +18853,7 @@ function renderCharacterSheetView(ch) {
         `).join('')}
       </div>
 
-      ${state.desktopDualView ? `
+      ${useDualView ? `
         <div class="space-y-2">
           ${state.sheetCustomizeSplit ? `
             <div class="dual-capable-grid-header items-center gap-1.5 sm:gap-2">
@@ -21297,13 +21362,14 @@ function buildFullSyncPayloadObject() {
 }
 
 function openSettingsSyncSection() {
-  state.activeTab = 'vault';
-  state.vaultSubTab = 'settings';
+  state.activeTab = 'settings';
   state.searchDrawerOpen = false;
+  state.sourcebooksModalOpen = false;
+  state.campaignDrawer = null;
   state.builder = null;
   if (!state.collapsedContainers) state.collapsedContainers = {};
   state.collapsedContainers['settings_sync'] = false;
-  updateMainNavHighlight('vault');
+  updateMainNavHighlight('settings');
   refreshStorageEstimate();
   renderApp();
   setTimeout(() => {
@@ -21315,8 +21381,8 @@ function openSettingsSyncSection() {
 }
 
 function renderSettingsTab() {
-  const _ht = document.getElementById('header-title'); if (_ht) _ht.textContent = 'App Settings & Sync';
-  const _hs = document.getElementById('header-subtitle'); if (_hs) _hs.textContent = 'Arcane Vault sync, themes & local browser storage';
+  const _ht = document.getElementById('header-title'); if (_ht) _ht.textContent = 'Settings';
+  const _hs = document.getElementById('header-subtitle'); if (_hs) _hs.textContent = 'Cross-device sync, themes & local storage';
 
   const t = Object.assign({}, DEFAULT_APP_THEME, state.theme || {});
 
@@ -21341,6 +21407,11 @@ function renderSettingsTab() {
 
   return `
     <div class="space-y-4">
+      ${renderTabIntroBannerHtml({
+        eyebrow: 'Sync, Theme & Storage',
+        title: 'Settings',
+        description: 'Pair devices with zero-server P2P sync or offline QR codes, customize your theme, and manage local browser storage.'
+      })}
       <!-- 1. ARCANE VAULT SYNC (SUMMARY-OPEN) -->
       <div id="settings-sync-section" class="ddb-card overflow-hidden">
         <button type="button" onclick="toggleContainerCollapse('settings_sync')" class="ui-disclosure-head ${syncCollapsed ? 'is-collapsed' : ''}" aria-expanded="${!syncCollapsed}">
@@ -21567,34 +21638,36 @@ function renderApp() {
   renderGlobalInlineDrawers();
   const main = document.getElementById('app-main');
   if (!main) return;
-  if (state.activeTab === 'vault' || state.activeTab === 'library' || state.activeTab === 'settings' || state.activeTab === 'sync') {
-    if (state.activeTab === 'library') state.vaultSubTab = 'compendium';
-    if (state.activeTab === 'settings' || state.activeTab === 'sync') state.vaultSubTab = 'settings';
-    state.activeTab = 'vault';
-    updateMainNavHighlight('vault');
-    main.innerHTML = renderVaultTab();
-    if (state.vaultSubTab === 'settings' && !isContainerCollapsed('settings_sync')) {
+  if (state.activeTab === 'settings' || state.activeTab === 'vault' || state.activeTab === 'sync') {
+    state.activeTab = 'settings';
+    updateMainNavHighlight('settings');
+    main.innerHTML = renderSettingsTab();
+    if (!isContainerCollapsed('settings_sync')) {
       if (typeof globalThis.__hesaviMountP2PPanel === 'function') {
         globalThis.__hesaviMountP2PPanel();
       }
     }
   } else if (state.activeTab === 'campaign') {
     updateMainNavHighlight('campaign');
-    main.innerHTML = `<div id="hesavi-campaign-root" class="space-y-4"><div class="ddb-card p-6 text-center text-xs text-slate-400">Loading Campaign Hub...</div></div>`;
-    if (typeof globalThis.__hesaviMountCampaignHub === 'function') {
-      globalThis.__hesaviMountCampaignHub();
+    const existingCampRoot = document.getElementById('hesavi-campaign-root');
+    if (!existingCampRoot || (main.innerHTML && !main.innerHTML.includes('hesavi-campaign-root'))) {
+      main.innerHTML = `<div id="hesavi-campaign-root" class="space-y-4"><div class="ddb-card p-6 text-center text-xs text-slate-400">Loading Campaign Hub...</div></div>`;
+      if (typeof globalThis.__hesaviMountCampaignHub === 'function') {
+        globalThis.__hesaviMountCampaignHub();
+      }
     }
-  } else if (state.activeTab === 'search' || state.activeTab === 'compendium' || state.activeTab === 'listings') {
+  } else if (state.activeTab === 'characters') {
+    updateMainNavHighlight('characters');
+    main.innerHTML = renderCharactersTab();
+  } else {
     state.activeTab = 'search';
     updateMainNavHighlight('search');
     main.innerHTML = renderSearchTab();
-  } else {
-    state.activeTab = 'characters';
-    updateMainNavHighlight('characters');
-    main.innerHTML = renderCharactersTab();
   }
   renderSearchSidePanel();
+  if (typeof renderCampaignSidePanel === 'function') renderCampaignSidePanel();
   if (typeof renderSheetEditModal === 'function') renderSheetEditModal();
+  if (typeof renderSourcebooksModal === 'function') renderSourcebooksModal();
   restoreActiveInputFocus(focusSnap);
   saveNavState();
   saveSessionViewState();
@@ -21624,9 +21697,6 @@ const MONSTER_TYPES_LIST = [
 
 function closeHomebrewDrawer() {
   state.homebrewDrawerOpen = false;
-  if (state.activeTab === 'vault' && state.vaultSubTab === 'compendium') {
-    renderApp();
-  }
   renderGlobalInlineDrawers();
 }
 
@@ -22105,24 +22175,10 @@ function renderHomebrewModal() {
   window._hbBodyHtml = body;
   window._hbIsEdit = isEdit;
   state.homebrewDrawerOpen = true;
-  if (state.activeTab === 'vault' && state.vaultSubTab === 'compendium') {
-    const libSlot = document.getElementById('lib-homebrew-inline-drawer');
-    if (libSlot) {
-      renderApp();
-    } else {
-      renderApp();
-    }
-    renderGlobalInlineDrawers();
-    const cardEl = document.getElementById('lib-homebrew-inline-drawer') || document.getElementById('lib-homebrew-workshop-card');
-    if (cardEl && cardEl.scrollIntoView) {
-      cardEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-    }
-  } else {
-    renderGlobalInlineDrawers();
-    const drawerEl = document.getElementById('global-inline-drawers');
-    if (drawerEl && drawerEl.scrollIntoView) {
-      drawerEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-    }
+  renderGlobalInlineDrawers();
+  const drawerEl = document.getElementById('global-inline-drawers');
+  if (drawerEl && typeof drawerEl.scrollIntoView === 'function') {
+    drawerEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   }
 }
 
@@ -22130,15 +22186,29 @@ function renderInlineHomebrewDrawerHtml() {
   if (!window._hbDraft) return '';
   const d = window._hbDraft;
   const isEdit = Boolean(window._hbIsEdit);
+  const totalHb = getTotalHomebrewCount();
   return `
     <div class="inline-drawer-panel overflow-hidden">
-      <div class="px-4 py-3 bg-[#151820] border-b border-[#2a303c] flex items-center justify-between">
+      <div class="px-4 py-3 bg-[#151820] border-b border-[#2a303c] flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h3 class="text-sm font-extrabold text-amber-400">${isEdit ? `Edit Homebrew ${escHtml(d.type.toUpperCase())}` : 'Homebrew Compendium Creator'}</h3>
-          <p class="text-[11px] text-slate-400">Inline collapsible workshop &bull; Saved locally to your Compendium &amp; included in Sync backups</p>
+          <h3 class="text-sm font-extrabold text-amber-400">${isEdit ? `Edit Homebrew ${escHtml(d.type.toUpperCase())}` : 'Homebrew Workshop'}</h3>
+          <p class="text-[11px] text-slate-400">Saved locally to your Compendium &amp; included in P2P Sync</p>
         </div>
-        <button type="button" onclick="closeHomebrewDrawer()" class="px-2.5 py-1 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-xs font-bold text-amber-400">Collapse &#x25B4;</button>
+        <div class="flex items-center gap-1.5 flex-wrap">
+          ${totalHb > 0 ? `<button type="button" onclick="filterGlobalSearchByBook('Homebrew'); closeHomebrewDrawer();" class="px-2.5 py-1 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-[11px] font-bold text-slate-200">Browse (${totalHb})</button>` : ''}
+          <button type="button" onclick="closeHomebrewDrawer()" class="px-2.5 py-1 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-xs font-bold text-amber-400">Collapse &#x25B4;</button>
+        </div>
       </div>
+      ${isEdit ? '' : `
+        <div class="px-4 pt-3 flex flex-wrap items-center gap-1.5">
+          ${[
+            { id: 'spell', label: '+ Spell' },
+            { id: 'item', label: '+ Item' },
+            { id: 'feat', label: '+ Feat' },
+            { id: 'monster', label: '+ Monster' }
+          ].map(hbBtn => `<button type="button" onclick="openHomebrewCreatorModal('${hbBtn.id}')" class="px-2.5 py-1 rounded-lg border text-xs font-bold transition-colors ${d.type === hbBtn.id ? 'bg-[#c53131] border-[#ef4444] text-white' : 'bg-[#232833] hover:bg-[#2c3340] border-[#384152] text-amber-300'}">${hbBtn.label}</button>`).join('')}
+        </div>
+      `}
       <div class="p-4">${window._hbBodyHtml || ''}</div>
       <div class="px-4 py-2.5 bg-[#151820] border-t border-[#2a303c] flex items-center justify-end gap-2">
         <button type="button" onclick="saveHomebrewModalEntry()" class="px-4 py-2 rounded-lg ddb-btn-primary text-xs font-extrabold shadow">${isEdit ? 'Save Homebrew Changes' : '+ Save to Homebrew Compendium'}</button>
@@ -22453,7 +22523,7 @@ function initMobileSwipeNavigation() {
     }
 
     // Otherwise (or when swiping on the top navigation bar), cycle main app tabs
-    const mainTabs = ['characters', 'search', 'campaign', 'vault'];
+    const mainTabs = ['search', 'characters', 'campaign', 'settings'];
     const curTabIdx = Math.max(0, mainTabs.indexOf(state.activeTab));
     const nextTabIdx = curTabIdx + dir;
     if (nextTabIdx >= 0 && nextTabIdx < mainTabs.length) {
@@ -23196,15 +23266,15 @@ let _navSaveDebounceTimer = null;
 let _scrollSaveTimer = null;
 let _navLifecycleListenersAttached = false;
 
-const VALID_MAIN_TABS = new Set(['characters', 'search', 'campaign', 'vault']);
+const VALID_MAIN_TABS = new Set(['search', 'characters', 'campaign', 'settings']);
 const VALID_SEARCH_CATS = new Set(['all', 'spells', 'items', 'monsters', 'classes', 'subclasses', 'races', 'feats', 'backgrounds', 'options']);
 const VALID_UPCAST_MODES = new Set(['base', 'all', 'slots']);
 
 function normalizeMainTabKey(raw) {
   const t = String(raw || '').trim().toLowerCase();
-  if (t === 'compendium' || t === 'listings') return 'search';
-  if (t === 'library' || t === 'settings' || t === 'sync') return 'vault';
-  return VALID_MAIN_TABS.has(t) ? t : 'characters';
+  if (t === 'compendium' || t === 'listings' || t === 'library') return 'search';
+  if (t === 'vault' || t === 'settings' || t === 'sync') return 'settings';
+  return VALID_MAIN_TABS.has(t) ? t : 'search';
 }
 
 
@@ -23337,17 +23407,12 @@ function loadNavState() {
       const parsed = JSON.parse(raw);
       if (isPlainObject(parsed)) {
         const rawTab = String(parsed.activeTab || '').trim().toLowerCase();
-        if (rawTab === 'library') {
-          state.activeTab = 'vault';
-          state.vaultSubTab = 'compendium';
-        } else if (rawTab === 'settings' || rawTab === 'sync') {
-          state.activeTab = 'vault';
-          state.vaultSubTab = 'settings';
+        if (rawTab === 'library' || rawTab === 'compendium' || rawTab === 'listings') {
+          state.activeTab = 'search';
+        } else if (rawTab === 'vault' || rawTab === 'settings' || rawTab === 'sync') {
+          state.activeTab = 'settings';
         } else {
           state.activeTab = normalizeMainTabKey(rawTab);
-          if (parsed.vaultSubTab === 'settings' || parsed.vaultSubTab === 'compendium') {
-            state.vaultSubTab = parsed.vaultSubTab;
-          }
         }
         state.activeCharacterId = typeof parsed.activeCharacterId === 'string' && parsed.activeCharacterId.trim()
           ? parsed.activeCharacterId.trim()
@@ -23587,8 +23652,7 @@ async function bootHesaviApp() {
       let consumedDeepLink = false;
       if (pairParam && pairParam.trim().length >= 4) {
         globalThis.__hesaviPendingPairCode = pairParam.trim().toLowerCase();
-        state.activeTab = 'vault';
-        state.vaultSubTab = 'settings';
+        state.activeTab = 'settings';
         if (state.collapsedContainers) state.collapsedContainers.settings_sync = false;
         consumedDeepLink = true;
       } else if (campaignParam && campaignParam.trim().length >= 4) {
@@ -23741,10 +23805,12 @@ const __HESAVI_GLOBALS = {
   clearSelectedCharacters,
   clearSelectedSourcebooks,
   cloneBoolMap,
+  closeCampaignDrawer,
   closeHomebrewDrawer,
   closeModal,
   closeSearchSidePanel,
   closeSheetEditModal,
+  closeSourcebooksModal,
   completeShortRest,
   compressVaultBytes,
   computeActiveMagicItemBenefits,
@@ -23942,6 +24008,8 @@ const __HESAVI_GLOBALS = {
   openHomebrewCreatorModal,
   openHpModal,
   openInventoryManagerModal,
+  openCampaignCharacterDrawer,
+  openCampaignMonsterDrawer,
   openListingsCategory,
   openModal,
   openSearchSidePanel,
@@ -23949,6 +24017,7 @@ const __HESAVI_GLOBALS = {
   openSettingsSyncSection,
   openSheetEditModal,
   openShortRestDrawer,
+  openSourcebooksModal,
   openSpellManagerModal,
   openSpellPickerWithQuery,
   openSubclassPickerModal,
@@ -24009,12 +24078,13 @@ const __HESAVI_GLOBALS = {
   renderInlineInventoryDrawers,
   renderInlineSheetTopDrawer,
   renderInlineSpellDetails,
-  renderLibraryTab,
   renderListingsItems,
   renderListingsTab,
   renderMagicItemSpellsSectionHtml,
   renderModalItemPickerRows,
   renderModalSpellPickerRows,
+  renderCampaignSidePanel,
+  renderMonsterStatblockHtml,
   renderSearchDidYouMeanBannerHtml,
   renderSearchSidePanel,
   renderSearchTab,
@@ -24022,6 +24092,8 @@ const __HESAVI_GLOBALS = {
   renderSettingsTab,
   renderSheetEditModal,
   renderSheetSpellsResultsListHtml,
+  renderSourcebooksModal,
+  renderTabIntroBannerHtml,
   renderSpellCombatActionButtonsHtml,
   renderSpellManagerModalBody,
   renderSpellProgressionBadgesForLevel,
@@ -24277,6 +24349,11 @@ globalThis.HesaviApp = {
   getEffectiveProfBonus,
   formatCharacterClassSummary,
   openCharacterSheet,
+  openCampaignCharacterDrawer,
+  openCampaignMonsterDrawer,
+  closeCampaignDrawer,
+  openSourcebooksModal,
+  closeSourcebooksModal,
   showMonsterModal,
   rollDiceExpr,
   getAllEffectiveFeats,

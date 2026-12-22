@@ -203,7 +203,7 @@ test('5. Production dist/ build outputs, SW precache manifest, and lazy chunk is
   assert.ok(assets.some((f) => f.startsWith('jsQR-')), 'jsQR fallback scanner must be split into its own lazy chunk');
 });
 
-test('6. Regression: __hesaviMountP2PPanel runs in renderApp vault branch and not openSearchSidePanel', () => {
+test('6. Regression: __hesaviMountP2PPanel runs in renderApp settings branch and not openSearchSidePanel', () => {
   const appSrc = fs.readFileSync(path.join(ROOT, 'src/legacy/compendium-app.js'), 'utf8');
 
   const searchStart = appSrc.indexOf('function openSearchSidePanel(');
@@ -213,9 +213,10 @@ test('6. Regression: __hesaviMountP2PPanel runs in renderApp vault branch and no
   assert.ok(!searchFn.includes('__hesaviMountP2PPanel'), 'openSearchSidePanel must NOT call __hesaviMountP2PPanel');
 
   const renderStart = appSrc.indexOf('function renderApp(');
-  const vaultBranch = appSrc.slice(renderStart, renderStart + 1500);
-  assert.ok(vaultBranch.includes("state.vaultSubTab === 'settings'"), 'renderApp should check settings vaultSubTab');
-  assert.ok(vaultBranch.includes('globalThis.__hesaviMountP2PPanel()'), 'renderApp vault branch must call __hesaviMountP2PPanel()');
+  const settingsBranch = appSrc.slice(renderStart, renderStart + 1500);
+  assert.ok(settingsBranch.includes("state.activeTab === 'settings'"), 'renderApp should check settings activeTab');
+  assert.ok(!settingsBranch.includes("state.vaultSubTab === 'settings'"), 'renderApp should not depend on removed vaultSubTab');
+  assert.ok(settingsBranch.includes('globalThis.__hesaviMountP2PPanel()'), 'renderApp settings branch must call __hesaviMountP2PPanel()');
 });
 
 test('7. Obsolete full-app JSON sync UI is removed and p2p-sync-panel stays out of entry bundle', () => {

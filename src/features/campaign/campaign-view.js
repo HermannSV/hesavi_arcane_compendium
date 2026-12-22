@@ -49,6 +49,7 @@ const viewState = {
   inviteOpen: false,
   offlineOpen: false,
   offlineMode: 'host',
+  heroMenuOpen: false,
   scanning: false,
   dmMonsterQuery: '',
   initMonsterQuery: '',
@@ -63,6 +64,7 @@ let _unsub = null;
 let _activeScanner = null;
 let _notesSaveTimer = null;
 let _currentApp = null;
+let _heroMenuListenersBound = false;
 
 function esc(str) {
   return String(str || '')
@@ -128,7 +130,7 @@ function renderLobbyHtml(app) {
 
   return `
     <div class="space-y-4">
-      <div class="ddb-card p-4 sm:p-5 bg-gradient-to-b from-[#26161b] via-[#1b1c24] to-[#151820] border border-[#323949]">
+      <div class="ui-tab-banner p-4 sm:p-5">
         <div class="text-[10px] font-extrabold uppercase tracking-[0.25em] text-amber-400">Zero-Server Party Hub</div>
         <h1 class="font-fantasy-title text-xl sm:text-2xl font-black text-white mt-1">Campaign Hub</h1>
         <p class="text-xs text-slate-300 mt-1 max-w-2xl leading-relaxed">
@@ -571,11 +573,55 @@ function renderActiveHubHtml(sess, app) {
 
         <div class="flex flex-wrap items-center gap-2 pt-2 border-t border-[#2a303c]">
           <span class="text-[11px] font-bold text-slate-400">Linked Hero:</span>
-          <select id="camp-linked-char" class="h-8 px-2 rounded-lg bg-[#0e0e11] border border-[#323949] text-xs text-white max-w-[210px]">
-            <option value="">None</option>
-            ${heroes.map((h) => `<option value="${esc(h.id)}" ${sess.record.linkedCharId === h.id ? 'selected' : ''}>${esc(h.name)} (Lvl ${h.level || 1})</option>`).join('')}
-          </select>
-          ${sess.record.linkedCharId ? `<button type="button" id="camp-open-sheet-btn" class="h-8 px-2.5 rounded-lg bg-[#232833] border border-[#384152] text-[11px] font-bold text-amber-300">Open Sheet</button>` : ''}
+          ${(() => {
+            const linkedHero = heroes.find((h) => h && h.id === sess.record.linkedCharId) || null;
+            const badge = (h, sz = 'w-6 h-6 text-[9px]') => {
+              const av = h ? safeAvatarUrl(h.avatarDataUrl) : '';
+              if (av) return `<img src="${esc(av)}" alt="" class="${sz} rounded-full object-cover border border-[#384152] shrink-0" />`;
+              const init = h ? esc(String(h.name || '?').slice(0, 2).toUpperCase()) : 'DM';
+              return `<span class="${sz} rounded-full bg-[#14171f] border border-[#384152] inline-flex items-center justify-center font-extrabold ${h ? 'text-amber-300' : 'text-slate-400'} shrink-0">${init}</span>`;
+            };
+            const summary = (h) => {
+              if (!h) return 'DM / Spectator';
+              const cls = typeof app.formatCharacterClassSummary === 'function' ? app.formatCharacterClassSummary(h) : '';
+              return cls ? `Lvl ${h.level || 1} ${cls}` : `Lvl ${h.level || 1}`;
+            };
+            return `
+              <div class="hesavi-hero-picker">
+                <button type="button" id="camp-hero-picker-trigger" class="hesavi-hero-trigger" aria-haspopup="listbox" aria-expanded="${Boolean(viewState.heroMenuOpen)}">
+                  ${badge(linkedHero, 'w-6 h-6 text-[9px]')}
+                  <span class="truncate min-w-0">${linkedHero ? `${esc(linkedHero.name)} <span class="text-slate-400 font-semibold">(Lvl ${linkedHero.level || 1})</span>` : 'None (DM / Spectator)'}</span>
+                  <svg class="w-3.5 h-3.5 text-slate-400 shrink-0 ml-auto" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></svg>
+                </button>
+                ${viewState.heroMenuOpen ? `
+                  <div class="hesavi-hero-menu space-y-0.5" role="listbox" aria-label="Select Linked Hero">
+                    <button type="button" role="option" aria-selected="${!linkedHero}" data-pick-hero="" class="hesavi-hero-option ${!linkedHero ? 'is-selected' : ''}">
+                      ${badge(null, 'w-7 h-7 text-[10px]')}
+                      <div class="min-w-0 flex-1">
+                        <div class="text-xs font-bold text-slate-200 truncate">None</div>
+                        <div class="text-[10px] text-slate-400 truncate">DM / Spectator</div>
+                      </div>
+                      ${!linkedHero ? '<span class="text-amber-300 text-xs font-extrabold shrink-0">&#10003;</span>' : ''}
+                    </button>
+                    ${heroes.map((h) => {
+                      const sel = linkedHero && linkedHero.id === h.id;
+                      return `
+                        <button type="button" role="option" aria-selected="${Boolean(sel)}" data-pick-hero="${esc(h.id)}" class="hesavi-hero-option ${sel ? 'is-selected' : ''}">
+                          ${badge(h, 'w-7 h-7 text-[10px]')}
+                          <div class="min-w-0 flex-1">
+                            <div class="text-xs font-extrabold text-white truncate">${esc(h.name)}</div>
+                            <div class="text-[10px] text-slate-400 truncate">${esc(summary(h))}</div>
+                          </div>
+                          ${sel ? '<span class="text-amber-300 text-xs font-extrabold shrink-0">&#10003;</span>' : ''}
+                        </button>
+                      `;
+                    }).join('')}
+                  </div>
+                ` : ''}
+              </div>
+            `;
+          })()}
+          ${sess.record.linkedCharId ? `<button type="button" id="camp-open-sheet-btn" class="h-8 px-2.5 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-[11px] font-bold text-amber-300">Open Sheet</button>` : ''}
           <span class="ml-auto text-[10px] font-mono text-slate-500">Room: ${esc(sess.record.roomCode)}</span>
         </div>
 
@@ -818,18 +864,33 @@ function bindActiveEvents(root, sess, app) {
     app.showStatusToast('Exported .hesavi-campaign snapshot!');
   });
 
-  root.querySelector('#camp-linked-char')?.addEventListener('change', (e) => {
-    setLinkedCharacter(e.target.value, app);
-    renderCampaignRoot(root, app);
+  const heroTrigger = root.querySelector('#camp-hero-picker-trigger');
+  if (heroTrigger) {
+    heroTrigger.addEventListener('click', (e) => {
+      e.stopPropagation();
+      viewState.heroMenuOpen = !viewState.heroMenuOpen;
+      renderCampaignRoot(root, app);
+    });
+  }
+  root.querySelectorAll('[data-pick-hero]').forEach((opt) => {
+    opt.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const heroId = opt.getAttribute('data-pick-hero') || '';
+      viewState.heroMenuOpen = false;
+      setLinkedCharacter(heroId, app);
+      renderCampaignRoot(root, app);
+    });
   });
   root.querySelector('#camp-open-sheet-btn')?.addEventListener('click', () => {
-    if (sess.record.linkedCharId && typeof app.openCharacterSheet === 'function') {
-      app.openCharacterSheet(sess.record.linkedCharId);
-    }
+    const id = sess.record.linkedCharId;
+    if (!id) return;
+    if (typeof app.openCampaignCharacterDrawer === 'function') app.openCampaignCharacterDrawer(id);
+    else if (typeof app.openCharacterSheet === 'function') app.openCharacterSheet(id);
   });
 
   root.querySelectorAll('[data-camp-subtab]').forEach((btn) => {
     btn.addEventListener('click', () => {
+      viewState.heroMenuOpen = false;
       sess.subTab = btn.getAttribute('data-camp-subtab') || 'overview';
       renderCampaignRoot(root, app);
     });
@@ -839,9 +900,9 @@ function bindActiveEvents(root, sess, app) {
   root.querySelectorAll('[data-roster-open-char]').forEach((el) => {
     el.addEventListener('click', () => {
       const charId = el.getAttribute('data-roster-open-char');
-      if (charId && typeof app.openCharacterSheet === 'function') {
-        app.openCharacterSheet(charId);
-      }
+      if (!charId) return;
+      if (typeof app.openCampaignCharacterDrawer === 'function') app.openCampaignCharacterDrawer(charId);
+      else if (typeof app.openCharacterSheet === 'function') app.openCharacterSheet(charId);
     });
   });
   const initMonSearch = root.querySelector('#camp-init-mon-search');
@@ -884,9 +945,9 @@ function bindActiveEvents(root, sess, app) {
   });
   root.querySelectorAll('[data-init-mon-stat]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      if (typeof app.showMonsterModal === 'function') {
-        app.showMonsterModal(btn.getAttribute('data-init-mon-stat'));
-      }
+      const name = btn.getAttribute('data-init-mon-stat');
+      if (typeof app.openCampaignMonsterDrawer === 'function') app.openCampaignMonsterDrawer(name);
+      else if (typeof app.showMonsterModal === 'function') app.showMonsterModal(name);
     });
   });
   root.querySelector('#camp-dm-priv-rolls')?.addEventListener('change', (e) => {
@@ -1018,7 +1079,9 @@ function bindActiveEvents(root, sess, app) {
     });
     root.querySelectorAll('[data-dm-mon-stat]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        if (typeof app.showMonsterModal === 'function') app.showMonsterModal(btn.getAttribute('data-dm-mon-stat'));
+        const name = btn.getAttribute('data-dm-mon-stat');
+        if (typeof app.openCampaignMonsterDrawer === 'function') app.openCampaignMonsterDrawer(name);
+        else if (typeof app.showMonsterModal === 'function') app.showMonsterModal(name);
       });
     });
     root.querySelectorAll('[data-dm-mon-del]').forEach((btn) => {
@@ -1046,6 +1109,21 @@ export async function mountCampaignHub(root, app) {
   _currentApp = app;
   if (!_unsub) {
     _unsub = subscribeSession(() => rerenderIfMounted());
+  }
+  if (!_heroMenuListenersBound && typeof document !== 'undefined') {
+    _heroMenuListenersBound = true;
+    document.addEventListener('click', (e) => {
+      if (!viewState.heroMenuOpen) return;
+      if (e.target && typeof e.target.closest === 'function' && e.target.closest('.hesavi-hero-picker')) return;
+      viewState.heroMenuOpen = false;
+      rerenderIfMounted();
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && viewState.heroMenuOpen) {
+        viewState.heroMenuOpen = false;
+        rerenderIfMounted();
+      }
+    });
   }
   if (!getActiveSession()) {
     const activeId = globalThis.localStorage && globalThis.localStorage.getItem(ACTIVE_CAMPAIGN_KEY);
