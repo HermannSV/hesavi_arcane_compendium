@@ -232,10 +232,11 @@ test('8. UI/UX redesign audit: zoomable viewport, focus-visible, reduced-motion,
   assert.ok(!workerSrc.includes('&#x1F512;'), '_worker.js lock screen should use SVG instead of raw lock emoji');
 });
 
-test('9. 3-tab Vault restructure and in-sheet Search side panel', () => {
-  assert.ok(indexHtml.includes('grid-cols-3'), 'Top nav should use 3-column grid');
+test('9. 4-tab layout with Campaign Hub, Vault restructure, and in-sheet Search side panel', () => {
+  assert.ok(indexHtml.includes('grid-cols-4'), 'Top nav should use 4-column grid');
   assert.ok(indexHtml.includes('id="nav-characters"'), 'nav-characters should exist');
   assert.ok(indexHtml.includes('id="nav-search"'), 'nav-search should exist');
+  assert.ok(indexHtml.includes('id="nav-campaign"'), 'nav-campaign should exist');
   assert.ok(indexHtml.includes('id="nav-vault"'), 'nav-vault should exist');
   assert.ok(!indexHtml.includes('id="nav-library"'), 'nav-library should be merged into Vault');
   assert.ok(!indexHtml.includes('id="nav-settings"'), 'nav-settings should be merged into Vault');
@@ -303,7 +304,7 @@ test('12. Live DOMContentLoaded boot smoke test renders Characters immediately w
   [
     'app-main', 'global-inline-drawers', 'search-side-panel-root',
     'game-log-count-badge', 'btn-game-log', 'btn-quick-dice',
-    'nav-characters', 'nav-search', 'nav-vault', 'header-title', 'header-subtitle'
+    'nav-characters', 'nav-search', 'nav-campaign', 'nav-vault', 'header-title', 'header-subtitle'
   ].forEach(makeEl);
 
   const storage = new Map();
@@ -402,7 +403,7 @@ test('14. Built-in Basic Rules source and .orcbrew class/weapon/armor parsing', 
   [
     'app-main', 'global-inline-drawers', 'search-side-panel-root',
     'game-log-count-badge', 'btn-game-log', 'btn-quick-dice',
-    'nav-characters', 'nav-search', 'nav-vault', 'header-title', 'header-subtitle'
+    'nav-characters', 'nav-search', 'nav-campaign', 'nav-vault', 'header-title', 'header-subtitle'
   ].forEach(makeEl);
 
   const storage = new Map();
@@ -523,7 +524,7 @@ test('15. Character sheet pop-up edit modals and SVG collapse/expand chevrons au
   [
     'app-main', 'global-inline-drawers', 'search-side-panel-root', 'sheet-edit-modal-root',
     'game-log-count-badge', 'btn-game-log', 'btn-quick-dice',
-    'nav-characters', 'nav-search', 'nav-vault', 'header-title', 'header-subtitle'
+    'nav-characters', 'nav-search', 'nav-campaign', 'nav-vault', 'header-title', 'header-subtitle'
   ].forEach(makeEl);
 
   const storage = new Map();
@@ -611,7 +612,7 @@ test('16. Mobile compact vitals default, clickable pills, and abbreviated intera
     [
       'app-main', 'global-inline-drawers', 'search-side-panel-root', 'sheet-edit-modal-root', 'ui-tag-tooltip',
       'game-log-count-badge', 'btn-game-log', 'btn-quick-dice',
-      'nav-characters', 'nav-search', 'nav-vault', 'header-title', 'header-subtitle'
+      'nav-characters', 'nav-search', 'nav-campaign', 'nav-vault', 'header-title', 'header-subtitle'
     ].forEach(makeEl);
     const storage = new Map();
     const sandbox = {
@@ -702,7 +703,7 @@ test('17. Multi-dice Custom Pool Roller, Crit toggle, Game Log & Reroll', async 
   [
     'app-main', 'global-inline-drawers', 'bottom-right-drawers', 'search-side-panel-root',
     'sheet-edit-modal-root', 'ui-tag-tooltip', 'game-log-count-badge', 'btn-game-log', 'btn-quick-dice',
-    'nav-characters', 'nav-search', 'nav-vault', 'header-title', 'header-subtitle',
+    'nav-characters', 'nav-search', 'nav-campaign', 'nav-vault', 'header-title', 'header-subtitle',
     'roll-toast', 'roll-toast-label', 'roll-toast-title', 'roll-toast-Formula', 'roll-toast-total', 'roll-toast-actions',
     'custom-dice-roll-btn-label', 'custom-dice-roll-btn', 'custom-dice-reset-btn', 'custom-dice-mod'
   ].forEach(makeEl);
@@ -849,7 +850,7 @@ test('18. Responsive Dice/Log drawers (mobile exclusive, desktop side-by-side) a
     [
       'app-main', 'global-inline-drawers', 'bottom-right-drawers', 'search-side-panel-root',
       'sheet-edit-modal-root', 'ui-tag-tooltip', 'game-log-count-badge', 'btn-game-log', 'btn-quick-dice',
-      'nav-characters', 'nav-search', 'nav-vault', 'header-title', 'header-subtitle',
+      'nav-characters', 'nav-search', 'nav-campaign', 'nav-vault', 'header-title', 'header-subtitle',
       'roll-toast', 'roll-toast-label', 'roll-toast-title', 'roll-toast-Formula', 'roll-toast-total', 'roll-toast-actions'
     ].forEach(makeEl);
     const storage = new Map();
@@ -966,7 +967,7 @@ test('19. Compendium tab rename, category summary grid, refresh & last-section p
     [
       'app-main', 'global-inline-drawers', 'bottom-right-drawers', 'search-side-panel-root',
       'sheet-edit-modal-root', 'ui-tag-tooltip', 'game-log-count-badge', 'btn-game-log', 'btn-quick-dice',
-      'nav-characters', 'nav-search', 'nav-vault', 'header-title', 'header-subtitle',
+      'nav-characters', 'nav-search', 'nav-campaign', 'nav-vault', 'header-title', 'header-subtitle',
       'compendium-category-summary', 'global-search-results', 'global-search-clear-btn'
     ].forEach(makeEl);
     const panelBody = { scrollTop: 0 };

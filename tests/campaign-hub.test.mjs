@@ -1,0 +1,402 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as Y from 'yjs';
+import { openCampaignDocs } from '../src/sync/crdt-store.js';
+import { connectP2PRoom } from '../src/sync/p2p-transport.js';
+import {
+  MAX_DICE_FEED,
+  MAX_ROSTER_AVATAR_BYTES,
+  addSharedListItem,
+  buildPartyCardSnapshot,
+  decodeCampaignSnapshot,
+  encodeCampaignSnapshot,
+  getDmPrivateNotes,
+  getHiddenMonsters,
+  getInitiativeState,
+  getPartyRoster,
+  getSharedDiceFeed,
+  getSharedList,
+  importCampaignSnapshotData,
+  removeSharedListItem,
+  revealHiddenMonster,
+  setDmPrivateNotes,
+  toggleQuestDone,
+  updateHiddenMonsterHp,
+  updateLootQty,
+  upsertHiddenMonster,
+  upsertInitiativeEntry
+} from '../src/features/campaign/campaign-model.js';
+import {
+  ACTIVE_CAMPAIGN_KEY,
+  CAMPAIGNS_LIST_KEY,
+  closeCampaignSession,
+  openCampaignSession
+} from '../src/features/campaign/campaign-session.js';
+
+function createMockP2PNetwork() {
+  const peers = new Map();
+
+  const makeTransportFactory = (peerId) => () => {
+    const entry = {
+      actions: new Map(),
+      joinHandlers: [],
+      leaveHandlers: [],
+      errHandlers: []
+    };
+    peers.set(peerId, entry);
+
+    return {
+      makeAction(ns) {
+        if (!entry.actions.has(ns)) entry.actions.set(ns, { handlers: [] });
+        const slot = entry.actions.get(ns);
+        return {
+          send: async (data, opts = {}) => {
+            const targets = opts && opts.target
+              ? (Array.isArray(opts.target) ? opts.target : [opts.target])
+              : Array.from(peers.keys()).filter((id) => id !== peerId);
+            for (const tid of targets) {
+              const dest = peers.get(tid);
+              const destSlot = dest && dest.actions.get(ns);
+              if (destSlot) {
+                for (const h of destSlot.handlers) {
+                  await h(data, { peerId, userId: peerId, metadata: opts && opts.metadata });
+                }
+              }
+            }
+          },
+          onMessage: (fn) => {
+            slot.handlers.push(fn);
+            return () => {
+              slot.handlers = slot.handlers.filter((x) => x !== fn);
+            };
+          }
+        };
+      },
+      onPeerJoin: (fn) => {
+        entry.joinHandlers.push(fn);
+        return () => { entry.joinHandlers = entry.joinHandlers.filter((x) => x !== fn); };
+      },
+      onPeerLeave: (fn) => {
+        entry.leaveHandlers.push(fn);
+        return () => { entry.leaveHandlers = entry.leaveHandlers.filter((x) => x !== fn); };
+      },
+      onError: (fn) => {
+        entry.errHandlers.push(fn);
+        return () => { entry.errHandlers = entry.errHandlers.filter((x) => x !== fn); };
+      },
+      leave: async () => {
+        peers.delete(peerId);
+        for (const other of peers.values()) {
+          other.leaveHandlers.forEach((fn) => fn({ peerId, userId: peerId }));
+        }
+      }
+    };
+  };
+
+  const connectAll = () => {
+    const ids = Array.from(peers.keys());
+    for (const a of ids) {
+      for (const b of ids) {
+        if (a === b) continue;
+        peers.get(a).joinHandlers.forEach((fn) => fn({ peerId: b, userId: b, roles: [] }));
+      }
+    }
+  };
+
+  return { makeTransportFactory, connectAll };
+}
+
+function withMockLocalStorage(fn) {
+  const prev = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  const map = new Map();
+  const mock = {
+    getItem: (k) => (map.has(k) ? map.get(k) : null),
+    setItem: (k, v) => map.set(k, String(v)),
+    removeItem: (k) => map.delete(k)
+  };
+  Object.defineProperty(globalThis, 'localStorage', { value: mock, configurable: true, writable: true });
+  return Promise.resolve()
+    .then(() => fn(map))
+    .finally(() => {
+      if (prev) Object.defineProperty(globalThis, 'localStorage', prev);
+      else delete globalThis.localStorage;
+    });
+}
+
+test('1. buildPartyCardSnapshot computes AC, Passive Perception (+5 Observant), vitals, and caps oversized avatars', () => {
+  const helpers = {
+    getMod: (score) => Math.floor((score - 10) / 2),
+    computeTotalAbilities: () => ({ STR: 10, DEX: 16, CON: 14, INT: 12, WIS: 14, CHA: 8 }),
+    getEffectiveProfBonus: () => 3,
+    computeArmorClass: (_ch, totals) => 12 + Math.floor((totals.DEX - 10) / 2) + 2,
+    getCharClassLevel: () => 0,
+    getSkillBonus: (_ch, skill, totals, prof) => (skill === 'Perception' ? Math.floor((totals.WIS - 10) / 2) + prof : 0),
+    getAllEffectiveFeats: () => [{ name: 'Observant' }],
+    formatCharacterClassSummary: () => 'Ranger 5'
+  };
+
+  const hugeAvatar = 'data:image/png;base64,' + 'A'.repeat(MAX_ROSTER_AVATAR_BYTES + 100);
+  const card = buildPartyCardSnapshot({
+    id: 'pc_lyra',
+    name: 'Lyra',
+    level: 5,
+    currentHp: 31,
+    maxHp: 44,
+    tempHp: 6,
+    conditions: ['Poisoned', 'Concentrating'],
+    inspiration: true,
+    avatarDataUrl: hugeAvatar,
+    updatedAt: 12345
+  }, helpers, 'Sam');
+
+  assert.equal(card.id, 'pc_lyra');
+  assert.equal(card.playerName, 'Sam');
+  assert.equal(card.classSummary, 'Ranger 5');
+  assert.equal(card.ac, 17);
+  // 10 + WIS(+2) + Prof(+3) + Observant(+5) = 20
+  assert.equal(card.passivePerception, 20);
+  assert.equal(card.hp, 31);
+  assert.equal(card.maxHp, 44);
+  assert.equal(card.tempHp, 6);
+  assert.deepEqual(card.conditions, ['Poisoned', 'Concentrating']);
+  assert.equal(card.inspiration, true);
+  assert.equal(card.avatarDataUrl, '', 'Oversized avatarDataUrl must be omitted from party roster card');
+
+  const smallAvatar = 'data:image/webp;base64,UklGR';
+  const cardSmall = buildPartyCardSnapshot({ id: 'pc_2', name: 'Toren', maxHp: 20, avatarDataUrl: smallAvatar }, {});
+  assert.equal(cardSmall.avatarDataUrl, smallAvatar, 'Small avatarDataUrl should be preserved');
+});
+
+test('2. Two-peer P2P Campaign Hub sync propagates roster HP edits, dice rolls, and auto-initiative', async () => {
+  await withMockLocalStorage(async (storage) => {
+    const net = createMockP2PNetwork();
+    const roomCode = 'hyland-ab23';
+
+    const dmDocs = openCampaignDocs(roomCode, { isDM: true, persist: false });
+    const dmRoom = connectP2PRoom({
+      roomId: `camp-${roomCode}`,
+      secret: roomCode,
+      doc: dmDocs.sharedDoc,
+      transportFactory: net.makeTransportFactory('dm')
+    });
+
+    const hero = {
+      id: 'c_emen',
+      name: 'Emen',
+      classKey: 'paladin',
+      level: 5,
+      currentHp: 42,
+      maxHp: 42,
+      tempHp: 0,
+      conditions: [],
+      updatedAt: 100
+    };
+    const playerApp = {
+      state: { characters: [hero] },
+      computeTotalAbilities: () => ({ STR: 16, DEX: 10, CON: 14, INT: 10, WIS: 12, CHA: 16 }),
+      computeArmorClass: () => 18,
+      getEffectiveProfBonus: () => 3,
+      getCharClassLevel: () => 0,
+      getSkillBonus: () => 1,
+      getAllEffectiveFeats: () => [],
+      formatCharacterClassSummary: () => 'Paladin 5'
+    };
+
+    await openCampaignSession(
+      { id: 'camp_1', roomCode, name: 'Hyland', role: 'player', linkedCharId: 'c_emen', playerName: 'Alex' },
+      playerApp,
+      { autoConnect: true, persist: false, transportFactory: net.makeTransportFactory('player') }
+    );
+    net.connectAll();
+    await new Promise((r) => setTimeout(r, 25));
+
+    assert.equal(storage.get(ACTIVE_CAMPAIGN_KEY), 'camp_1');
+    assert.equal(JSON.parse(storage.get(CAMPAIGNS_LIST_KEY)).length, 1);
+
+    // Initial roster sync
+    let dmRoster = getPartyRoster(dmDocs.sharedDoc);
+    assert.equal(dmRoster.length, 1);
+    assert.equal(dmRoster[0].hp, 42);
+    assert.equal(dmRoster[0].ac, 18);
+
+    // Player takes damage and saves -> DM sees updated HP
+    hero.currentHp = 27;
+    hero.tempHp = 5;
+    hero.conditions = ['Blessed'];
+    hero.updatedAt = 200;
+    globalThis.__hesaviOnCharactersSaved();
+    await new Promise((r) => setTimeout(r, 20));
+
+    dmRoster = getPartyRoster(dmDocs.sharedDoc);
+    assert.equal(dmRoster[0].hp, 27);
+    assert.equal(dmRoster[0].tempHp, 5);
+    assert.deepEqual(dmRoster[0].conditions, ['Blessed']);
+
+    // Player rolls an attack -> appears in DM diceFeed
+    globalThis.__hesaviOnLocalRoll({
+      id: 'r_atk',
+      charName: 'Emen',
+      title: 'Longsword Attack',
+      label: 'Attack',
+      formula: '1d20 (15) + 6',
+      total: 21,
+      tone: 'normal'
+    });
+    // Player rolls Initiative -> appears in diceFeed AND auto-inserts into Initiative Tracker
+    globalThis.__hesaviOnLocalRoll({
+      id: 'r_init',
+      charName: 'Emen',
+      title: 'Initiative Roll',
+      label: 'Initiative',
+      formula: '1d20 (17) + 0',
+      total: 17,
+      tone: 'normal'
+    });
+    upsertInitiativeEntry(dmDocs.sharedDoc, { id: 'npc_gob', name: 'Goblin', init: 12, hp: 7, maxHp: 7, ac: 15, type: 'npc' });
+    await new Promise((r) => setTimeout(r, 20));
+
+    const feed = getSharedDiceFeed(dmDocs.sharedDoc);
+    assert.equal(feed.length, 2);
+    assert.equal(feed[0].id, 'r_init');
+    assert.equal(feed[1].id, 'r_atk');
+    assert.ok(feed.length <= MAX_DICE_FEED);
+
+    const init = getInitiativeState(dmDocs.sharedDoc);
+    assert.deepEqual(init.entries.map((e) => [e.name, e.init]), [['Emen', 17], ['Goblin', 12]]);
+
+    await closeCampaignSession();
+    assert.equal(globalThis.__hesaviOnLocalRoll, null);
+    assert.equal(globalThis.__hesaviOnCharactersSaved, null);
+    await dmRoom.destroy();
+    await dmDocs.destroy();
+  });
+});
+
+test('3. DM Private Roll toggle emits zero sharedDoc updates and hides rolls from players', async () => {
+  await withMockLocalStorage(async () => {
+    const net = createMockP2PNetwork();
+    const roomCode = 'dm-secret-9x';
+
+    const playerDocs = openCampaignDocs(roomCode, { isDM: false, persist: false });
+    const playerRoom = connectP2PRoom({
+      roomId: `camp-${roomCode}`,
+      secret: roomCode,
+      doc: playerDocs.sharedDoc,
+      transportFactory: net.makeTransportFactory('player')
+    });
+
+    const dmSession = await openCampaignSession(
+      { id: 'camp_dm', roomCode, name: 'Secret Table', role: 'dm', dmPrivateRolls: true },
+      { state: { characters: [] } },
+      { autoConnect: true, persist: false, transportFactory: net.makeTransportFactory('dm') }
+    );
+    net.connectAll();
+    await new Promise((r) => setTimeout(r, 20));
+
+    let sharedEmits = 0;
+    dmSession.sharedDoc.on('update', () => { sharedEmits++; });
+
+    globalThis.__hesaviOnLocalRoll({
+      id: 'r_secret',
+      charName: 'DM',
+      title: 'Stealth Check',
+      label: 'Secret',
+      formula: '1d20 (18) + 5',
+      total: 23
+    });
+    await new Promise((r) => setTimeout(r, 20));
+
+    assert.equal(sharedEmits, 0, 'Private DM roll must emit 0 updates on sharedDoc');
+    assert.equal(getSharedDiceFeed(playerDocs.sharedDoc).length, 0, 'Player must never receive private DM roll');
+
+    await closeCampaignSession();
+    await playerRoom.destroy();
+    await playerDocs.destroy();
+  });
+});
+
+test('4. DM Hidden Monsters & Private Notes stay isolated until revealHiddenMonster strips privateNotes', async () => {
+  const dmDocs = openCampaignDocs('iso-room', { isDM: true, persist: false });
+  const playerDocs = openCampaignDocs('iso-room', { isDM: false, persist: false });
+
+  let sharedEmits = 0;
+  dmDocs.sharedDoc.on('update', (u) => {
+    sharedEmits++;
+    Y.applyUpdate(playerDocs.sharedDoc, u, 'remote');
+  });
+
+  setDmPrivateNotes(dmDocs.dmOnlyDoc, 'Trap triggers on lever 2.');
+  const hidden = upsertHiddenMonster(dmDocs.dmOnlyDoc, {
+    id: 'ambush_1',
+    name: 'Shadow Assassin',
+    cr: '8',
+    ac: 16,
+    hp: 78,
+    maxHp: 78,
+    init: 19,
+    privateNotes: 'Carries fake signet ring'
+  });
+  updateHiddenMonsterHp(dmDocs.dmOnlyDoc, hidden.id, -10);
+
+  assert.equal(sharedEmits, 0, 'DM notes and hidden monster writes must emit 0 sharedDoc updates');
+  assert.equal(getDmPrivateNotes(dmDocs.dmOnlyDoc), 'Trap triggers on lever 2.');
+  assert.equal(getHiddenMonsters(dmDocs.dmOnlyDoc)[0].hp, 68);
+  assert.equal(getInitiativeState(playerDocs.sharedDoc).entries.length, 0);
+
+  // Reveal strips privateNotes and deletes from hiddenMonsters
+  const revealed = revealHiddenMonster(dmDocs.dmOnlyDoc, dmDocs.sharedDoc, hidden.id);
+  assert.ok(revealed);
+  assert.equal(getHiddenMonsters(dmDocs.dmOnlyDoc).length, 0);
+  const playerInit = getInitiativeState(playerDocs.sharedDoc);
+  assert.equal(playerInit.entries.length, 1);
+  assert.equal(playerInit.entries[0].name, 'Shadow Assassin');
+  assert.equal(playerInit.entries[0].hp, 68);
+  assert.equal('privateNotes' in playerInit.entries[0], false, 'privateNotes must be stripped on reveal');
+
+  await dmDocs.destroy();
+  await playerDocs.destroy();
+});
+
+test('5. Shared Quests, Party Loot, Notes CRUD and .hesavi-campaign snapshot round-trip', async () => {
+  const srcDocs = openCampaignDocs('snap-src', { isDM: true, persist: false });
+  srcDocs.sharedDoc.getMap('meta').set('id', 'snap-src');
+  srcDocs.sharedDoc.getMap('meta').set('name', 'Storm King');
+
+  const q = addSharedListItem(srcDocs.sharedDoc, 'quests', { title: 'Rescue Baron', details: 'Check old mill' });
+  toggleQuestDone(srcDocs.sharedDoc, q.id);
+  assert.equal(getSharedList(srcDocs.sharedDoc, 'quests')[0].done, true);
+
+  const loot = addSharedListItem(srcDocs.sharedDoc, 'partyLoot', { name: 'Healing Potion', qty: 2 });
+  updateLootQty(srcDocs.sharedDoc, loot.id, 3);
+  assert.equal(getSharedList(srcDocs.sharedDoc, 'partyLoot')[0].qty, 5);
+
+  const note = addSharedListItem(srcDocs.sharedDoc, 'notes', { title: 'Tavern Rumor', body: 'Wolves east' });
+  const tempNote = addSharedListItem(srcDocs.sharedDoc, 'notes', { title: 'Delete me', body: 'temp' });
+  removeSharedListItem(srcDocs.sharedDoc, 'notes', tempNote.id);
+  assert.equal(getSharedList(srcDocs.sharedDoc, 'notes').length, 1);
+  assert.equal(getSharedList(srcDocs.sharedDoc, 'notes')[0].id, note.id);
+
+  // Add DM secret and verify snapshot never includes dmOnlyDoc data
+  setDmPrivateNotes(srcDocs.dmOnlyDoc, 'TOP SECRET');
+
+  const bytes = await encodeCampaignSnapshot(srcDocs.sharedDoc);
+  const env = await decodeCampaignSnapshot(bytes);
+  assert.equal(env.type, 'campaign');
+  assert.equal(JSON.stringify(env.data).includes('TOP SECRET'), false);
+
+  const destDocs = openCampaignDocs('snap-dest', { isDM: false, persist: false });
+  importCampaignSnapshotData(destDocs.sharedDoc, env.data);
+  assert.equal(destDocs.sharedDoc.getMap('meta').get('name'), 'Storm King');
+  assert.equal(getSharedList(destDocs.sharedDoc, 'quests')[0].done, true);
+  assert.equal(getSharedList(destDocs.sharedDoc, 'partyLoot')[0].qty, 5);
+  assert.equal(getSharedList(destDocs.sharedDoc, 'notes')[0].title, 'Tavern Rumor');
+
+  // Re-importing same snapshot should not duplicate list entries
+  importCampaignSnapshotData(destDocs.sharedDoc, env.data);
+  assert.equal(getSharedList(destDocs.sharedDoc, 'quests').length, 1);
+  assert.equal(getSharedList(destDocs.sharedDoc, 'partyLoot').length, 1);
+  assert.equal(getSharedList(destDocs.sharedDoc, 'notes').length, 1);
+
+  await srcDocs.destroy();
+  await destDocs.destroy();
+});

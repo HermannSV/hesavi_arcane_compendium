@@ -835,6 +835,9 @@ async function saveCharacters(skipVaultAutoSync) {
       }
     }
     try { localStorage.removeItem(STORAGE_KEY); } catch (e) {}
+    if (!skipVaultAutoSync && typeof globalThis.__hesaviOnCharactersSaved === 'function') {
+      try { globalThis.__hesaviOnCharactersSaved(validated); } catch (_) {}
+    }
   } catch (e) {
     // Ignore storage errors in restricted environments
   }
@@ -8739,6 +8742,9 @@ function recordRollLogEntry(entry) {
   }
   saveRollLog();
   updateGameLogBadge();
+  if (typeof globalThis.__hesaviOnLocalRoll === 'function') {
+    try { globalThis.__hesaviOnLocalRoll(item); } catch (_) {}
+  }
   if (state.gameLogDrawerOpen || state.diceDrawerOpen) {
     renderGlobalInlineDrawers();
   }
@@ -10074,7 +10080,7 @@ function isActiveSheetView() {
 }
 
 function updateMainNavHighlight(tabName) {
-  const tabs = ['characters', 'search', 'vault'];
+  const tabs = ['characters', 'search', 'campaign', 'vault'];
   tabs.forEach(t => {
     const btn = document.getElementById('nav-' + t);
     if (btn) {
@@ -10102,11 +10108,6 @@ function openSearchSidePanel(opts) {
   if (opts.book !== undefined) state.globalSearchBook = opts.book;
   if (opts.query !== undefined) state.globalSearchQuery = opts.query;
   state.searchDrawerOpen = true;
-  if (state.activeTab === 'vault' && state.vaultSubTab === 'settings' && !isContainerCollapsed('settings_sync')) {
-    if (typeof globalThis.__hesaviMountP2PPanel === 'function') {
-      globalThis.__hesaviMountP2PPanel();
-    }
-  }
   renderSearchSidePanel();
   saveNavState();
   saveSessionViewState();
@@ -21721,6 +21722,17 @@ function renderApp() {
     state.activeTab = 'vault';
     updateMainNavHighlight('vault');
     main.innerHTML = renderVaultTab();
+    if (state.vaultSubTab === 'settings' && !isContainerCollapsed('settings_sync')) {
+      if (typeof globalThis.__hesaviMountP2PPanel === 'function') {
+        globalThis.__hesaviMountP2PPanel();
+      }
+    }
+  } else if (state.activeTab === 'campaign') {
+    updateMainNavHighlight('campaign');
+    main.innerHTML = `<div id="hesavi-campaign-root" class="space-y-4"><div class="ddb-card p-6 text-center text-xs text-slate-400">Loading Campaign Hub...</div></div>`;
+    if (typeof globalThis.__hesaviMountCampaignHub === 'function') {
+      globalThis.__hesaviMountCampaignHub();
+    }
   } else if (state.activeTab === 'search' || state.activeTab === 'compendium' || state.activeTab === 'listings') {
     state.activeTab = 'search';
     updateMainNavHighlight('search');
@@ -22590,7 +22602,7 @@ function initMobileSwipeNavigation() {
     }
 
     // Otherwise (or when swiping on the top navigation bar), cycle main app tabs
-    const mainTabs = ['characters', 'search', 'vault'];
+    const mainTabs = ['characters', 'search', 'campaign', 'vault'];
     const curTabIdx = Math.max(0, mainTabs.indexOf(state.activeTab));
     const nextTabIdx = curTabIdx + dir;
     if (nextTabIdx >= 0 && nextTabIdx < mainTabs.length) {
@@ -23329,7 +23341,7 @@ let _navSaveDebounceTimer = null;
 let _scrollSaveTimer = null;
 let _navLifecycleListenersAttached = false;
 
-const VALID_MAIN_TABS = new Set(['characters', 'search', 'vault']);
+const VALID_MAIN_TABS = new Set(['characters', 'search', 'campaign', 'vault']);
 const VALID_SEARCH_CATS = new Set(['all', 'spells', 'items', 'monsters', 'classes', 'subclasses', 'races', 'feats', 'backgrounds', 'options']);
 const VALID_UPCAST_MODES = new Set(['base', 'all', 'slots']);
 
@@ -23714,12 +23726,17 @@ async function bootHesaviApp() {
   loadSessionViewState();
   try {
     if (typeof window !== 'undefined' && window.location && window.location.search) {
-      const pairParam = new URLSearchParams(window.location.search).get('pair');
+      const params = new URLSearchParams(window.location.search);
+      const pairParam = params.get('pair');
+      const campaignParam = params.get('campaign');
       if (pairParam && pairParam.trim().length >= 4) {
         globalThis.__hesaviPendingPairCode = pairParam.trim().toLowerCase();
         state.activeTab = 'vault';
         state.vaultSubTab = 'settings';
         if (state.collapsedContainers) state.collapsedContainers.settings_sync = false;
+      } else if (campaignParam && campaignParam.trim().length >= 4) {
+        globalThis.__hesaviPendingCampaignCode = campaignParam.trim().toLowerCase();
+        state.activeTab = 'campaign';
       }
     }
   } catch (_) {}
@@ -23754,6 +23771,16 @@ async function bootHesaviApp() {
       syncWithArcaneVaultNow({ pullOnly: true, forceBooks: false, silent: true });
     }, 400);
   }
+  try {
+    const activeCampId = (typeof localStorage !== 'undefined' && localStorage)
+      ? localStorage.getItem('dnd5e_companion_active_campaign_v1')
+      : '';
+    if (activeCampId && state.activeTab !== 'campaign' && typeof globalThis.__hesaviResumeCampaignBackground === 'function') {
+      setTimeout(() => {
+        globalThis.__hesaviResumeCampaignBackground();
+      }, 450);
+    }
+  } catch (_) {}
 }
 
 window.addEventListener('DOMContentLoaded', bootHesaviApp);
@@ -24309,6 +24336,30 @@ globalThis.__hesaviMountP2PPanel = () => {
     });
 };
 
+globalThis.__hesaviMountCampaignHub = () => {
+  const root = document.getElementById('hesavi-campaign-root');
+  if (!root) return;
+  import('../features/campaign/campaign-view.js')
+    .then((mod) => {
+      if (mod && typeof mod.mountCampaignHub === 'function') {
+        mod.mountCampaignHub(root, globalThis.HesaviApp);
+      }
+    })
+    .catch((err) => {
+      console.warn('Campaign Hub failed to load:', err);
+    });
+};
+
+globalThis.__hesaviResumeCampaignBackground = () => {
+  import('../features/campaign/campaign-session.js')
+    .then((mod) => {
+      if (mod && typeof mod.resumeActiveCampaignInBackground === 'function') {
+        mod.resumeActiveCampaignInBackground(globalThis.HesaviApp);
+      }
+    })
+    .catch(() => {});
+};
+
 globalThis.HesaviApp = {
   state,
   DB,
@@ -24329,7 +24380,18 @@ globalThis.HesaviApp = {
   sanitizeCharactersArray,
   validateHomebrewSchema,
   validateSourcebookPackSchema,
-  normalizeSourcebookName
+  normalizeSourcebookName,
+  computeTotalAbilities,
+  computeArmorClass,
+  getSkillBonus,
+  getEffectiveProfBonus,
+  formatCharacterClassSummary,
+  openCharacterSheet,
+  showMonsterModal,
+  rollDiceExpr,
+  getAllEffectiveFeats,
+  getCharClassLevel,
+  getMod
 };
 
 if (typeof document !== 'undefined' && (document.readyState === 'interactive' || document.readyState === 'complete')) {

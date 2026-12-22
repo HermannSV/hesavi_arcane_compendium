@@ -185,10 +185,11 @@ test('5. Production dist/ build outputs, SW precache manifest, and lazy chunk is
   const entryJsGz = zlib.gzipSync(Buffer.from(entryJsRaw)).byteLength;
   const entryCssGz = zlib.gzipSync(entryCssBuf).byteLength;
 
-  // Verify heavy Phase 2 libraries & embedded SRD data are NOT inside initial entry JS chunk
+  // Verify heavy Phase 2/3 libraries & embedded SRD data are NOT inside initial entry JS chunk
   assert.ok(!entryJsRaw.includes('y-indexeddb'), 'y-indexeddb must be lazy-loaded, not in entry JS');
   assert.ok(!entryJsRaw.includes('trystero'), 'trystero must be lazy-loaded, not in entry JS');
   assert.ok(!entryJsRaw.includes('jsQR'), 'jsQR must be lazy-loaded, not in entry JS');
+  assert.ok(!entryJsRaw.includes('DM Screen') && !entryJsRaw.includes('campaign-model'), 'Campaign Hub must be lazy-loaded, not in entry JS');
   assert.ok(!entryJsRaw.includes('Mindless Rage') && !entryJsRaw.includes('starting when you choose this path at 3rd level') && !entryJsRaw.includes('you can cause each creature in a 10-foot cube originating from you'), 'SRD supplements JSON must not be embedded in entry JS');
 
   // Verify initial transfer dropped well below the old 401 KB gzipped monolith
@@ -197,6 +198,22 @@ test('5. Production dist/ build outputs, SW precache manifest, and lazy chunk is
 
   const assets = fs.readdirSync(path.join(distDir, 'assets'));
   assert.ok(assets.some((f) => f.startsWith('p2p-sync-panel-')), 'p2p-sync-panel must be split into a lazy chunk');
+  assert.ok(assets.some((f) => f.startsWith('campaign-view-')), 'campaign-view must be split into a lazy chunk');
   assert.ok(assets.some((f) => f.startsWith('compendium.worker-')), 'compendium worker must be emitted');
   assert.ok(assets.some((f) => f.startsWith('jsQR-')), 'jsQR fallback scanner must be split into its own lazy chunk');
+});
+
+test('6. Regression: __hesaviMountP2PPanel runs in renderApp vault branch and not openSearchSidePanel', () => {
+  const appSrc = fs.readFileSync(path.join(ROOT, 'src/legacy/compendium-app.js'), 'utf8');
+
+  const searchStart = appSrc.indexOf('function openSearchSidePanel(');
+  const searchEnd = appSrc.indexOf('\nfunction ', searchStart + 10);
+  assert.ok(searchStart > 0 && searchEnd > searchStart, 'openSearchSidePanel function must exist');
+  const searchFn = appSrc.slice(searchStart, searchEnd);
+  assert.ok(!searchFn.includes('__hesaviMountP2PPanel'), 'openSearchSidePanel must NOT call __hesaviMountP2PPanel');
+
+  const renderStart = appSrc.indexOf('function renderApp(');
+  const vaultBranch = appSrc.slice(renderStart, renderStart + 1500);
+  assert.ok(vaultBranch.includes("state.vaultSubTab === 'settings'"), 'renderApp should check settings vaultSubTab');
+  assert.ok(vaultBranch.includes('globalThis.__hesaviMountP2PPanel()'), 'renderApp vault branch must call __hesaviMountP2PPanel()');
 });

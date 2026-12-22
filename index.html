@@ -23,7 +23,7 @@
   <!-- TOP HEADER NAVIGATION BAR -->
   <header class="sticky top-0 z-30 bg-[#151820]/98 backdrop-blur border-b border-[#2a303c]">
     <div class="sr-only"><span id="header-title">Hesavi's Arcane Compendium</span><span id="header-subtitle">D&amp;D 5e Offline Companion</span></div>
-    <nav class="max-w-3xl mx-auto grid grid-cols-3 h-14 sm:h-16">
+    <nav class="max-w-3xl mx-auto grid grid-cols-4 h-14 sm:h-16">
       <button id="nav-characters" type="button" onclick="switchMainTab('characters')" aria-current="page" class="nav-tab-btn is-active flex flex-col items-center justify-center gap-1 transition-colors">
         <svg class="w-5 h-5" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
         <span class="text-[11px] font-semibold">Characters</span>
@@ -31,6 +31,10 @@
       <button id="nav-search" type="button" onclick="switchMainTab('search')" class="nav-tab-btn flex flex-col items-center justify-center gap-1 text-slate-400 hover:text-white transition-colors">
         <svg class="w-5 h-5" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
         <span class="text-[11px] font-semibold">Compendium</span>
+      </button>
+      <button id="nav-campaign" type="button" onclick="switchMainTab('campaign')" class="nav-tab-btn flex flex-col items-center justify-center gap-1 text-slate-400 hover:text-white transition-colors">
+        <svg class="w-5 h-5" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+        <span class="text-[11px] font-semibold">Campaign</span>
       </button>
       <button id="nav-vault" type="button" onclick="switchMainTab('vault')" class="nav-tab-btn flex flex-col items-center justify-center gap-1 text-slate-400 hover:text-white transition-colors">
         <svg class="w-5 h-5" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><polyline points="21 8 21 21 3 21 3 8"/><rect x="1" y="3" width="22" height="5"/><line x1="10" y1="12" x2="14" y2="12"/></svg>
