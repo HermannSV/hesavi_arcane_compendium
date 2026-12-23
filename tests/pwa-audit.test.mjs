@@ -1371,3 +1371,127 @@ test('Wave 2 UI declutter, toast tones, sync status, statblocks, presets, VTT to
   assert.ok(!elements['app-main'].innerHTML.includes('id="sheet-manual-sync-btn"'), 'Pure-local hero sheet must not display misleading amber Sync button');
 });
 
+test('Wave 3 UI refinements: navigation, tokens, data bugs, modals, hierarchy, and polish', async () => {
+  const campJs = fs.readFileSync(new URL('../src/features/campaign/campaign-view.js', import.meta.url), 'utf8');
+  const vttJs = fs.readFileSync(new URL('../src/features/battlemap/battlemap-view.js', import.meta.url), 'utf8');
+  const p2pJs = fs.readFileSync(new URL('../src/ui/p2p-sync-panel.js', import.meta.url), 'utf8');
+
+  // F17: Header bar not shrunk on Sheet/Campaign outside compact phone-landscape; wide campaign layout intact
+  const landscapeMarker = appCss.indexOf('@media (orientation: landscape) and (max-height: 560px)');
+  assert.ok(landscapeMarker !== -1 && appCss.indexOf('body.in-character-sheet header nav') > landscapeMarker, 'Only compact phone-landscape header rule should remain');
+  assert.ok(!appCss.includes('body.in-campaign-hub header nav'), 'Campaign header height must match top nav');
+  assert.ok(appCss.includes('body.in-campaign-hub'), 'Campaign wide layout class should remain');
+
+  // F20: Hardcoded dark surfaces mapped to --ddb-* tokens
+  assert.ok(appCss.includes('var(--ddb-input-bg) !important'), 'Legacy dark surface classes should map to --ddb-input-bg token');
+  assert.ok(!p2pJs.includes('#131d1a') && !p2pJs.includes('#151820'), 'p2p-sync-panel should use --ddb-* CSS variables');
+
+  // F22: VTT ResizeObserver compensates cam.x / cam.y on container resize
+  assert.ok(vttJs.includes('lastWrapW') && vttJs.includes('cam.x += (nextW - lastWrapW) / 2'), 'VTT ResizeObserver must preserve viewport center');
+
+  // F23, F25, F26, F28, F29, F34, F36, F37, F38
+  assert.ok(!appSrc.includes("'All Items (${DB.items.length})'") && !appSrc.includes("'all ${DB.items.length}'"), 'No uninterpolated DB.items.length template literals');
+  assert.ok(appSrc.includes("replace(/^CHOICE_(\\d+)$/i, 'Any $1')"), 'CHOICE_* bonus keys should format cleanly');
+  assert.ok(/flex-wrap:\s*wrap;\s*gap:\s*0\.25rem;/.test(appCss), 'Rounded trait chips should add flex gap so inline spans never merge');
+  assert.ok(campJs.includes('id="camp-invite-close"'), 'Campaign Invite modal/panel should include explicit close control');
+  assert.ok(appCss.includes('.ui-vital-btn') && appCss.includes('.ui-vital-stat'), 'Sheet vitals should differentiate interactive vs static readouts');
+  assert.ok(appCss.includes('.ui-pill-strip') && appCss.includes('mask-image') && appSrc.includes('function scrollActivePillIntoView()'), 'Pill strip edge fade and auto-scroll helper required');
+  assert.ok(appCss.includes('.ui-p2p-actions'), 'P2P actions should use responsive 2x2 mobile grid');
+  assert.ok(appCss.includes('.text-\\[8px\\]') && appCss.includes('font-size: 0.6875rem'), 'Micro text below 11px must be clamped via floor rule');
+  assert.ok(!appSrc.includes('bg-[#c53131] hover:bg-[#df3b3b] text-[11px] font-bold text-white transition-colors">Copy to R20'), 'Copy to R20 buttons should be demoted to secondary styling');
+  assert.ok(appSrc.includes('Feature &amp; Trait Trackers') && appSrc.includes('Max Uses:'), 'Tracker labels streamlined');
+  assert.ok(!campJs.includes('Zero-Server Party Hub') && !appSrc.includes('Local Hero Vault') && !appSrc.includes('Offline 5e Library') && !appSrc.includes('Sync &amp; Appearance'), 'Decorative eyebrows removed');
+  assert.ok(!campJs.includes('>Party Roster</h3>') && appSrc.includes('Selectable Class &amp; Subclass Features, Options &amp; Domain Spells</h3>'), 'Heading hierarchy aligned cleanly');
+
+  // Boot sandbox for runtime checks (F17, F21, F27, F30, F31, F32, F34)
+  const elements = {};
+  const listeners = {};
+  const makeEl = (id) => {
+    if (!elements[id]) {
+      elements[id] = {
+        id, innerHTML: '', textContent: '', value: '', title: '', scrollTop: 0, style: { setProperty() {} }, className: '',
+        classList: {
+          _set: new Set(),
+          toggle(c, f) { if (f === undefined) { this._set.has(c) ? this._set.delete(c) : this._set.add(c); } else if (f) this._set.add(c); else this._set.delete(c); },
+          add(c) { this._set.add(c); }, remove(c) { this._set.delete(c); }, contains(c) { return this._set.has(c); }
+        },
+        setAttribute() {}, removeAttribute() {}, getAttribute() { return ''; }, addEventListener() {}, querySelector() { return null; }, querySelectorAll() { return []; }
+      };
+    }
+    return elements[id];
+  };
+  [
+    'app-main', 'global-inline-drawers', 'bottom-right-drawers', 'search-side-panel-root',
+    'campaign-side-panel-root', 'sourcebooks-modal-root', 'sheet-edit-modal-root', 'ui-tag-tooltip',
+    'game-log-count-badge', 'btn-game-log', 'btn-quick-dice',
+    'nav-search', 'nav-characters', 'nav-campaign', 'nav-settings', 'header-title', 'header-subtitle',
+    'roll-toast', 'roll-toast-label', 'roll-toast-title', 'roll-toast-Formula', 'roll-toast-total', 'roll-toast-actions'
+  ].forEach(makeEl);
+  const storage = new Map();
+  const sandbox = {
+    console, setTimeout: () => 0, clearTimeout: () => {}, setInterval: () => 0, clearInterval: () => {},
+    Promise, Map, Set, URL, Blob, TextEncoder, TextDecoder, crypto: globalThis.crypto,
+    localStorage: { getItem: (k) => (storage.has(k) ? storage.get(k) : null), setItem: (k, v) => storage.set(k, String(v)), removeItem: (k) => storage.delete(k) },
+    navigator: { storage: { estimate: async () => ({ usage: 1000, quota: 1000000 }) } },
+    document: {
+      documentElement: makeEl('html'), body: makeEl('body'), activeElement: null,
+      getElementById: (id) => elements[id] || null, querySelector: () => null, querySelectorAll: () => [],
+      addEventListener: (ev, fn) => { (listeners['doc:' + ev] ||= []).push(fn); }
+    },
+    window: null
+  };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  sandbox.window.location = { protocol: 'https:', hostname: 'example.workers.dev' };
+  sandbox.window.addEventListener = (ev, fn) => { (listeners['win:' + ev] ||= []).push(fn); };
+  sandbox.window.matchMedia = () => ({ matches: false });
+  vm.createContext(sandbox);
+  vm.runInContext(combinedRuntimeScript, sandbox);
+  await Promise.all((listeners['win:DOMContentLoaded'] || []).map((fn) => fn()));
+
+  // F30: Compendium summary totalEntries matches getTotalLoadedEntriesCount()
+  vm.runInContext(`DB.races = [{ key: 'elf', name: 'Elf', source: 'Basic Rules', subraces: [{ key: 'high', name: 'High Elf', source: 'Basic Rules' }] }]; DB.classes = [{ key: 'fighter', name: 'Fighter', source: 'Basic Rules', subclasses: [{ key: 'champ', name: 'Champion', source: 'Basic Rules' }] }];`, sandbox);
+  const loadedCount = sandbox.getTotalLoadedEntriesCount();
+  const catSummary = sandbox.getCompendiumCategorySummary();
+  assert.equal(catSummary.totalEntries, loadedCount, 'Compendium category summary total should match getTotalLoadedEntriesCount');
+
+  // F17: Switching top nav to Compendium while on Sheet switches main tab instead of hijacking to side drawer
+  vm.runInContext("state.characters = [validateCharacterSchema({ id: 'w3_hero', name: 'Lyra', classKey: 'fighter', raceKey: 'elf', level: 4 })];", sandbox);
+  sandbox.openCharacterSheet('w3_hero');
+  sandbox.switchMainTab('search');
+  assert.equal(vm.runInContext('state.activeTab', sandbox), 'search', 'Top-nav Compendium click should switch out of Sheet to full Compendium');
+  assert.equal(vm.runInContext('state.searchDrawerOpen', sandbox), false);
+
+  // F32: Help modal opens cleanly without Copy to R20 and closes on Escape
+  sandbox.openHelpModal();
+  assert.equal(vm.runInContext('Boolean(state.inlinePanel)', sandbox), true);
+  assert.ok(elements['global-inline-drawers'].innerHTML.includes('Shortcuts &amp; Quick Tips'));
+  assert.ok(!elements['global-inline-drawers'].innerHTML.includes('Copy to R20'));
+  for (const fn of listeners['doc:keydown'] || []) fn({ key: 'Escape', preventDefault() {} });
+  assert.equal(vm.runInContext('state.inlinePanel', sandbox), null);
+
+  // F31: Short Rest / Long Rest tabs in Sheet drawer
+  sandbox.openCharacterSheet('w3_hero');
+  sandbox.openShortRestDrawer('w3_hero');
+  assert.ok(elements['app-main'].innerHTML.includes('role="tablist" aria-label="Rest Type"'));
+  assert.ok(!elements['app-main'].innerHTML.includes('-1 Pool'), 'Duplicate pool buttons removed from Short Rest');
+  sandbox.setRestDrawerMode('long');
+  assert.ok(elements['app-main'].innerHTML.includes('Complete Long Rest'));
+
+  // F21: Sheet Edit Modal uses level stepper and searchable options
+  sandbox.openSheetEditModal('w3_hero', 'class_subclass');
+  assert.ok(elements['sheet-edit-modal-root'].innerHTML.includes('<select onchange="sheetModalSetLevel'));
+  sandbox.openSheetEditModal('w3_hero', 'proficiencies');
+  assert.ok(elements['sheet-edit-modal-root'].innerHTML.includes('id="sheet-edit-modal-search"'));
+  sandbox.closeSheetEditModal();
+
+  // F27: Builder validates blank character name cleanly on Save
+  sandbox.openCharacterBuilder();
+  vm.runInContext("state.builder.step = 6; state.builder.char.name = '   ';", sandbox);
+  const saveRes = sandbox.saveBuiltCharacter();
+  assert.equal(saveRes, undefined);
+  assert.equal(vm.runInContext('state.builder.step', sandbox), 1, 'Blank name should bounce user to Step 1');
+  assert.equal(vm.runInContext('state.builderNameError', sandbox), true, 'Builder should flag inline name validation error');
+});
+
+

@@ -3742,7 +3742,7 @@ function renderFeatureTrackersCard(ch, compactMode, actionEconomyFilter) {
         <div class="flex items-center gap-2">
           ${uiChevronSvg(!(collapsed))}
           <div>
-            <span class="text-xs font-extrabold uppercase tracking-wider text-white">Feature &amp; Trait Use Trackers (${trackers.length})</span>
+            <h3 class="text-xs font-extrabold uppercase tracking-wider text-white">Feature &amp; Trait Trackers (${trackers.length})</h3>
             <div class="text-[11px] text-slate-400">Auto-recharges on Short Rest / Long Rest${hiddenCount > 0 ? ` &bull; <span class="text-amber-300 font-semibold">${hiddenCount} hidden</span>` : ''}</div>
           </div>
         </div>
@@ -3786,7 +3786,7 @@ function renderFeatureTrackersCard(ch, compactMode, actionEconomyFilter) {
                       </label>
                       <div class="flex items-center gap-1.5 shrink-0 self-end sm:self-center">
                         <div class="flex items-center gap-1 bg-[#1b1f27] border border-[#2e3543] rounded px-1.5 py-0.5">
-                          <span class="text-[10px] text-slate-400 font-semibold">Uses:</span>
+                          <span class="text-[10px] text-slate-400 font-semibold">Max Uses:</span>
                           <input type="number" min="1" max="500" value="${tr.max}" onchange="updateTrackerCustomConfig('${ch.id}', '${tr.key}', 'max', this.value)" class="w-12 bg-transparent text-center font-extrabold text-amber-400 focus:outline-none text-xs" title="Max Uses / Pool" />
                         </div>
                         <select onchange="updateTrackerCustomConfig('${ch.id}', '${tr.key}', 'recharge', this.value)" class="px-2 py-1 rounded bg-[#1b1f27] border border-[#2e3543] text-[11px] font-bold text-slate-200 focus:outline-none">
@@ -4196,7 +4196,7 @@ function renderSelectableFeaturesEditorBlock(target) {
         <div class="flex items-center gap-2">
           ${uiChevronSvg(!(collapsed))}
           <div>
-            <h4 class="text-xs font-extrabold uppercase tracking-wider text-white">Selectable Class &amp; Subclass Features, Options &amp; Domain Spells</h4>
+            <h3 class="text-xs font-extrabold uppercase tracking-wider text-white">Selectable Class &amp; Subclass Features, Options &amp; Domain Spells</h3>
             <p class="text-[11px] text-slate-400">Customize your character's selectable traits, invocations, metamagic, maneuvers, runes, and always-prepared spells</p>
           </div>
         </div>
@@ -7948,6 +7948,11 @@ function openAdvDisInspectorModal(charId) {
   toggleSheetDrawer('advDis');
 }
 
+function setRestDrawerMode(mode) {
+  state.restDrawerMode = mode === 'long' ? 'long' : 'short';
+  renderApp();
+}
+
 function renderInlineSheetTopDrawer(ch, cls, sc, advEngine) {
   if (!state.openSheetDrawer) return '';
   const drawer = state.openSheetDrawer;
@@ -8003,8 +8008,12 @@ function renderInlineSheetTopDrawer(ch, cls, sc, advEngine) {
             <span>Adv / Dis Rules</span>
             <span class="text-slate-400">&rsaquo;</span>
           </button>
-          <button type="button" onclick="state.openSheetDrawer=null; openSettingsSyncSection();" class="h-9 px-3 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] font-bold text-sky-300 text-left flex items-center justify-between sm:col-span-3">
+          <button type="button" onclick="state.openSheetDrawer=null; openSettingsSyncSection();" class="h-9 px-3 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] font-bold text-sky-300 text-left flex items-center justify-between sm:col-span-2">
             <span>Device Sync &amp; Backups</span>
+            <span class="text-slate-400">&rsaquo;</span>
+          </button>
+          <button type="button" onclick="state.openSheetDrawer=null; openHelpModal();" class="h-9 px-3 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] font-bold text-slate-200 hover:text-white text-left flex items-center justify-between">
+            <span>? Help &amp; Shortcuts</span>
             <span class="text-slate-400">&rsaquo;</span>
           </button>
         </div>
@@ -8055,6 +8064,8 @@ function renderInlineSheetTopDrawer(ch, cls, sc, advEngine) {
   }
 
   if (drawer === 'shortRest' || drawer === 'rest') {
+    const safeId = escJsAttr(ch.id);
+    const restMode = state.restDrawerMode === 'long' ? 'long' : 'short';
     const hd = getHitDiceInfo(ch);
     const missingHp = Math.max(0, (Number(ch.maxHp) || 0) - (Number(ch.currentHp) || 0));
     const selectedDice = Math.max(0, Math.min(hd.remaining, Number(state.shortRestDiceCount) || 0));
@@ -8064,131 +8075,142 @@ function renderInlineSheetTopDrawer(ch, cls, sc, advEngine) {
     const totalConBonus = selectedDice * hd.conMod;
     const trackers = computeFeatureResourceTrackers(ch);
     const shortRestTrackers = trackers.filter(tr => tr.recharge === 'short');
+    const longRestTrackers = trackers.filter(tr => tr.recharge === 'short' || tr.recharge === 'long');
     const usedShortTrackers = shortRestTrackers.filter(tr => {
       const u = tr.isCustom && ch.customTrackers && ch.customTrackers[tr.customIdx]
         ? Number(ch.customTrackers[tr.customIdx].used || 0)
         : Number((ch.featureUses || {})[tr.key] || 0);
       return u > 0;
     });
-    const warlockSlotsUsed = ch.classKey === 'warlock' ? (ch.slotsUsed || []).reduce((a, b) => a + (Number(b) || 0), 0) : 0;
+    const usedLongTrackers = longRestTrackers.filter(tr => {
+      const u = tr.isCustom && ch.customTrackers && ch.customTrackers[tr.customIdx]
+        ? Number(ch.customTrackers[tr.customIdx].used || 0)
+        : Number((ch.featureUses || {})[tr.key] || 0);
+      return u > 0;
+    });
+    const totalSlotsUsed = (ch.slotsUsed || []).reduce((a, b) => a + (Number(b) || 0), 0);
+    const warlockSlotsUsed = ch.classKey === 'warlock' ? totalSlotsUsed : 0;
 
     return `
       <div class="inline-drawer-panel p-3.5 space-y-3 text-xs border-amber-500/50">
         <div class="flex flex-wrap items-center justify-between gap-2 border-b border-[#2a303c] pb-2">
-          <div>
-            <div class="flex items-center gap-2 flex-wrap">
-              <span class="font-extrabold uppercase tracking-wider text-amber-400">Short Rest &amp; Hit Dice Healing</span>
-              <span class="px-2 py-0.5 rounded bg-emerald-950/70 border border-emerald-600/50 text-emerald-300 font-bold">HP: ${ch.currentHp} / ${ch.maxHp}${missingHp > 0 ? ` (-${missingHp} HP)` : ' (Full)'}</span>
-              <span class="px-2 py-0.5 rounded bg-amber-950/70 border border-amber-500/50 text-amber-300 font-bold">Available Hit Dice: ${hd.remaining} / ${hd.max} (d${hd.dieSides})</span>
+          <div class="flex items-center gap-2 flex-wrap">
+            <div class="ui-seg" role="tablist" aria-label="Rest Type">
+              <button type="button" role="tab" aria-selected="${restMode === 'short'}" onclick="setRestDrawerMode('short')" class="ui-seg-btn ${restMode === 'short' ? 'active' : ''}">Short Rest</button>
+              <button type="button" role="tab" aria-selected="${restMode === 'long'}" onclick="setRestDrawerMode('long')" class="ui-seg-btn ${restMode === 'long' ? 'active' : ''}">Long Rest</button>
             </div>
-            <p class="text-[11px] text-slate-400 mt-0.5">Choose how many Hit Dice to spend (${hd.remaining} available) or roll 1 die at a time, then finish your Short Rest to recharge features.</p>
+            <span class="px-2 py-0.5 rounded bg-emerald-950/70 border border-emerald-600/50 text-emerald-300 font-bold ui-num">HP: ${ch.currentHp}/${ch.maxHp}${missingHp > 0 ? ` (-${missingHp})` : ' (Full)'}</span>
+            <span class="px-2 py-0.5 rounded bg-amber-950/70 border border-amber-500/50 text-amber-300 font-bold ui-num">Hit Dice: ${hd.remaining}/${hd.max} d${hd.dieSides}</span>
           </div>
-          <div class="flex items-center gap-1.5">
-            <button type="button" onclick="takeRest('${escJsAttr(ch.id)}', 'long')" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold shadow" title="Restore full HP, all Spell Slots, Short/Long Rest features, and up to +${hd.longRestRecovery} Hit Dice">Long Rest</button>
-            <button type="button" onclick="state.openSheetDrawer=null; renderApp();" class="px-2.5 py-1.5 rounded-lg bg-[#232833] text-slate-300 hover:text-white font-bold">Close</button>
-          </div>
+          <button type="button" onclick="state.openSheetDrawer=null; renderApp();" class="px-2.5 py-1.5 rounded-lg bg-[#232833] text-slate-300 hover:text-white font-bold">Close</button>
         </div>
 
-        <!-- Visual Hit Dice Pool Pips -->
-        <div class="ddb-card-alt p-3 space-y-2.5">
-          <div class="flex flex-wrap items-center justify-between gap-2">
+        ${restMode === 'long' ? `
+          <div class="ddb-card-alt p-3 space-y-2.5">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+              <div class="space-y-1 text-slate-300">
+                <div class="text-xs font-extrabold text-emerald-400">Long Rest Recovery Summary</div>
+                <div>&bull; Restore full Hit Points (${missingHp > 0 ? `<strong class="text-white">+${missingHp} HP</strong> to ${ch.maxHp}` : 'already at Max HP'}).</div>
+                <div>&bull; Recharge <strong class="text-white">${totalSlotsUsed}</strong> spent spell ${totalSlotsUsed === 1 ? 'slot' : 'slots'} and <strong class="text-white">${usedLongTrackers.length}</strong> used rest ${usedLongTrackers.length === 1 ? 'feature' : 'features'}.</div>
+                <div>&bull; Recover up to <strong class="text-emerald-400">+${hd.longRestRecovery} spent Hit ${hd.longRestRecovery === 1 ? 'Die' : 'Dice'}</strong> (half of ${hd.max}, min 1).</div>
+              </div>
+              <button type="button" onclick="takeRest('${safeId}', 'long')" class="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-extrabold text-white shadow-lg shrink-0">
+                Complete Long Rest
+              </button>
+            </div>
+          </div>
+        ` : `
+          <div class="ddb-card-alt p-3 space-y-2.5">
             <div class="flex items-center gap-1.5 flex-wrap">
               <span class="text-[11px] font-extrabold uppercase tracking-wider text-slate-300">Hit Dice Pool (${hd.remaining}/${hd.max} d${hd.dieSides}):</span>
               ${Array.from({ length: hd.max }, (_, idx) => {
                 const isAvailable = idx < hd.remaining;
                 const isQueued = isAvailable && idx < selectedDice;
                 return `
-                  <button type="button" onclick="setShortRestDiceCount('${ch.id}', ${isAvailable ? (idx + 1 === selectedDice ? idx : idx + 1) : selectedDice})" ${!isAvailable ? 'disabled' : ''} class="px-2 py-1 rounded-lg border text-[11px] font-extrabold transition-all ${!isAvailable ? 'bg-[#111318] border-[#252a34] text-slate-600 line-through cursor-not-allowed' : (isQueued ? 'bg-amber-500 text-black border-amber-300 shadow' : 'bg-[#14171f] border-[#323949] text-amber-300 hover:border-amber-400')}" title="${!isAvailable ? 'Spent Hit Die (Recovers on Long Rest)' : (isQueued ? `Queued to roll (${idx + 1}d${hd.dieSides})` : `Click to select ${idx + 1} Hit ${idx === 0 ? 'Die' : 'Dice'}`)}">
+                  <button type="button" onclick="setShortRestDiceCount('${safeId}', ${isAvailable ? (idx + 1 === selectedDice ? idx : idx + 1) : selectedDice})" ${!isAvailable ? 'disabled' : ''} class="px-2 py-1 rounded-lg border text-[11px] font-extrabold transition-all ${!isAvailable ? 'bg-[#111318] border-[#252a34] text-slate-600 line-through cursor-not-allowed' : (isQueued ? 'bg-amber-500 text-black border-amber-300 shadow' : 'bg-[#14171f] border-[#323949] text-amber-300 hover:border-amber-400')}" title="${!isAvailable ? 'Spent Hit Die (Recovers on Long Rest)' : (isQueued ? `Queued to roll (${idx + 1}d${hd.dieSides})` : `Click to select ${idx + 1} Hit ${idx === 0 ? 'Die' : 'Dice'}`)}">
                     d${hd.dieSides}
                   </button>
                 `;
               }).join('')}
             </div>
-            <div class="flex items-center gap-1 text-[11px]">
-              <button type="button" onclick="adjustHitDiceUsed('${ch.id}', 1)" ${hd.remaining <= 0 ? 'disabled' : ''} class="px-2 py-0.5 rounded bg-[#232833] hover:bg-[#2e3543] disabled:opacity-40 text-slate-300 font-semibold" title="Mark 1 die as spent without rolling">-1 Pool</button>
-              <button type="button" onclick="adjustHitDiceUsed('${ch.id}', -1)" ${hd.used <= 0 ? 'disabled' : ''} class="px-2 py-0.5 rounded bg-[#232833] hover:bg-[#2e3543] disabled:opacity-40 text-slate-300 font-semibold" title="Restore 1 spent die to pool">+1 Pool</button>
-            </div>
-          </div>
 
-          <!-- Amount of Hit Dice Selector Row -->
-          <div class="pt-2 border-t border-[#2a303c] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-            <div class="flex items-center gap-2 flex-wrap">
-              <span class="font-bold text-white">Hit Dice to Spend:</span>
-              <div class="flex items-center gap-1">
-                <button type="button" onclick="setShortRestDiceCount('${ch.id}', ${selectedDice - 1})" ${selectedDice <= 0 ? 'disabled' : ''} class="w-7 h-7 rounded-lg bg-[#232833] hover:bg-[#2e3543] disabled:opacity-40 text-white font-extrabold text-sm flex items-center justify-center">-</button>
-                <input id="short-rest-dice-input" type="number" min="0" max="${hd.remaining}" value="${selectedDice}" onchange="setShortRestDiceCount('${ch.id}', this.value)" class="w-14 px-2 py-1 rounded-lg bg-[#14171f] border border-[#323949] text-center text-sm font-extrabold text-amber-400" />
-                <button type="button" onclick="setShortRestDiceCount('${ch.id}', ${selectedDice + 1})" ${selectedDice >= hd.remaining ? 'disabled' : ''} class="w-7 h-7 rounded-lg bg-[#232833] hover:bg-[#2e3543] disabled:opacity-40 text-white font-extrabold text-sm flex items-center justify-center">+</button>
-              </div>
-              <div class="flex items-center gap-1 flex-wrap">
-                <button type="button" onclick="setShortRestDiceCount('${ch.id}', 0)" class="px-2 py-1 rounded text-[11px] font-bold border ${selectedDice === 0 ? 'bg-[#c53131] border-[#ef4444] text-white' : 'bg-[#14171f] border-[#2e3543] text-slate-300 hover:text-white'}">0 (No Dice)</button>
-                ${hd.remaining >= 1 ? `<button type="button" onclick="setShortRestDiceCount('${ch.id}', 1)" class="px-2 py-1 rounded text-[11px] font-bold border ${selectedDice === 1 ? 'bg-amber-500 border-amber-300 text-black' : 'bg-[#14171f] border-[#2e3543] text-slate-300 hover:text-white'}">1d${hd.dieSides}</button>` : ''}
-                ${hd.remaining >= 2 ? `<button type="button" onclick="setShortRestDiceCount('${ch.id}', 2)" class="px-2 py-1 rounded text-[11px] font-bold border ${selectedDice === 2 ? 'bg-amber-500 border-amber-300 text-black' : 'bg-[#14171f] border-[#2e3543] text-slate-300 hover:text-white'}">2d${hd.dieSides}</button>` : ''}
-                ${hd.remaining >= 3 ? `<button type="button" onclick="setShortRestDiceCount('${ch.id}', ${Math.ceil(hd.remaining / 2)})" class="px-2 py-1 rounded text-[11px] font-bold border ${selectedDice === Math.ceil(hd.remaining / 2) ? 'bg-amber-500 border-amber-300 text-black' : 'bg-[#14171f] border-[#2e3543] text-slate-300 hover:text-white'}">Half (${Math.ceil(hd.remaining / 2)})</button>` : ''}
-                ${hd.remaining >= 2 ? `<button type="button" onclick="setShortRestDiceCount('${ch.id}', ${hd.remaining})" class="px-2 py-1 rounded text-[11px] font-bold border ${selectedDice === hd.remaining ? 'bg-amber-500 border-amber-300 text-black' : 'bg-[#14171f] border-[#2e3543] text-slate-300 hover:text-white'}">All (${hd.remaining}d${hd.dieSides})</button>` : ''}
-              </div>
-            </div>
-
-            <div class="text-right">
-              ${selectedDice > 0 ? `
-                <div class="text-xs font-extrabold text-emerald-400">
-                  Roll Formula: ${selectedDice}d${hd.dieSides} ${totalConBonus >= 0 ? '+ ' + totalConBonus : '- ' + Math.abs(totalConBonus)} CON
-                  ${hd.songOfRestDie > 0 && state.shortRestUseSongOfRest ? ` + 1d${hd.songOfRestDie} (Song of Rest)` : ''}
-                  ${hd.hasChef && state.shortRestUseChef ? ` + 1d8 (Chef)` : ''}
-                  ${hd.hasPeriapt ? ` [x2 Periapt]` : ''}
+            <div class="pt-2 border-t border-[#2a303c] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+              <div class="flex items-center gap-2 flex-wrap">
+                <span class="font-bold text-white">Hit Dice to Spend:</span>
+                <div class="flex items-center gap-1">
+                  <button type="button" onclick="setShortRestDiceCount('${safeId}', ${selectedDice - 1})" ${selectedDice <= 0 ? 'disabled' : ''} class="w-7 h-7 rounded-lg bg-[#232833] hover:bg-[#2e3543] disabled:opacity-40 text-white font-extrabold text-sm flex items-center justify-center">&minus;</button>
+                  <input id="short-rest-dice-input" type="number" min="0" max="${hd.remaining}" value="${selectedDice}" onchange="setShortRestDiceCount('${safeId}', this.value)" class="w-14 px-2 py-1 rounded-lg bg-[#14171f] border border-[#323949] text-center text-sm font-extrabold text-amber-400 ui-num" aria-label="Hit dice to spend" />
+                  <button type="button" onclick="setShortRestDiceCount('${safeId}', ${selectedDice + 1})" ${selectedDice >= hd.remaining ? 'disabled' : ''} class="w-7 h-7 rounded-lg bg-[#232833] hover:bg-[#2e3543] disabled:opacity-40 text-white font-extrabold text-sm flex items-center justify-center">+</button>
                 </div>
-                <div class="text-[10px] text-slate-400">Est. Average Healing: ~<strong class="text-white">+${estAvgHeal} HP</strong>${hd.hasDurable ? ` (Durable Min ${hd.minPerDie}/die)` : ''}</div>
-              ` : `
-                <div class="text-xs font-bold text-slate-400">0 Hit Dice selected (Recharges Short Rest features only)</div>
-              `}
+                <div class="flex items-center gap-1 flex-wrap">
+                  <button type="button" onclick="setShortRestDiceCount('${safeId}', 0)" class="px-2 py-1 rounded text-[11px] font-bold border ${selectedDice === 0 ? 'bg-[#c53131] border-[#ef4444] text-white' : 'bg-[#14171f] border-[#2e3543] text-slate-300 hover:text-white'}">0</button>
+                  ${hd.remaining >= 1 ? `<button type="button" onclick="setShortRestDiceCount('${safeId}', 1)" class="px-2 py-1 rounded text-[11px] font-bold border ${selectedDice === 1 ? 'bg-amber-500 border-amber-300 text-black' : 'bg-[#14171f] border-[#2e3543] text-slate-300 hover:text-white'}">1d${hd.dieSides}</button>` : ''}
+                  ${hd.remaining >= 2 ? `<button type="button" onclick="setShortRestDiceCount('${safeId}', 2)" class="px-2 py-1 rounded text-[11px] font-bold border ${selectedDice === 2 ? 'bg-amber-500 border-amber-300 text-black' : 'bg-[#14171f] border-[#2e3543] text-slate-300 hover:text-white'}">2d${hd.dieSides}</button>` : ''}
+                  ${hd.remaining >= 3 ? `<button type="button" onclick="setShortRestDiceCount('${safeId}', ${Math.ceil(hd.remaining / 2)})" class="px-2 py-1 rounded text-[11px] font-bold border ${selectedDice === Math.ceil(hd.remaining / 2) ? 'bg-amber-500 border-amber-300 text-black' : 'bg-[#14171f] border-[#2e3543] text-slate-300 hover:text-white'}">Half (${Math.ceil(hd.remaining / 2)})</button>` : ''}
+                  ${hd.remaining >= 2 ? `<button type="button" onclick="setShortRestDiceCount('${safeId}', ${hd.remaining})" class="px-2 py-1 rounded text-[11px] font-bold border ${selectedDice === hd.remaining ? 'bg-amber-500 border-amber-300 text-black' : 'bg-[#14171f] border-[#2e3543] text-slate-300 hover:text-white'}">All (${hd.remaining})</button>` : ''}
+                </div>
+              </div>
+
+              <div class="text-right">
+                ${selectedDice > 0 ? `
+                  <div class="text-xs font-extrabold text-emerald-400">
+                    Roll Formula: ${selectedDice}d${hd.dieSides} ${totalConBonus >= 0 ? '+ ' + totalConBonus : '- ' + Math.abs(totalConBonus)} CON
+                    ${hd.songOfRestDie > 0 && state.shortRestUseSongOfRest ? ` + 1d${hd.songOfRestDie} (Song of Rest)` : ''}
+                    ${hd.hasChef && state.shortRestUseChef ? ` + 1d8 (Chef)` : ''}
+                    ${hd.hasPeriapt ? ` [x2 Periapt]` : ''}
+                  </div>
+                  <div class="text-[11px] text-slate-400">Est. Average Healing: ~<strong class="text-white">+${estAvgHeal} HP</strong>${hd.hasDurable ? ` (Durable Min ${hd.minPerDie}/die)` : ''}</div>
+                ` : `
+                  <div class="text-xs font-bold text-slate-400">0 Hit Dice selected (Recharges Short Rest features only)</div>
+                `}
+              </div>
+            </div>
+
+            ${(hd.hasDurable || hd.hasPeriapt || hd.isVerdan || hd.songOfRestDie > 0 || hd.hasChef) ? `
+              <div class="pt-2 border-t border-[#2a303c] flex flex-wrap items-center gap-2">
+                <span class="text-[11px] font-extrabold uppercase tracking-wider text-amber-400">Active Healing Modifiers:</span>
+                ${hd.hasDurable ? `<span class="px-2 py-0.5 rounded bg-emerald-950/60 border border-emerald-600/50 text-[11px] text-emerald-300 font-semibold">Durable Feat (Min ${hd.minPerDie} HP per die)</span>` : ''}
+                ${hd.hasPeriapt ? `<span class="px-2 py-0.5 rounded bg-amber-950/60 border border-amber-500/50 text-[11px] text-amber-300 font-semibold">Periapt of Wound Closure (2&times; Hit Die Healing)</span>` : ''}
+                ${hd.isVerdan ? `<span class="px-2 py-0.5 rounded bg-emerald-950/60 border border-emerald-600/50 text-[11px] text-emerald-300 font-semibold">Black Blood Healing (Auto-rerolls 1 &amp; 2)</span>` : ''}
+                ${hd.songOfRestDie > 0 ? `
+                  <label class="px-2 py-0.5 rounded bg-[#14171f] border border-amber-500/50 text-[11px] text-amber-300 font-semibold flex items-center gap-1.5 cursor-pointer">
+                    <input type="checkbox" ${state.shortRestUseSongOfRest ? 'checked' : ''} onchange="state.shortRestUseSongOfRest=this.checked; renderApp();" class="accent-amber-400" />
+                    <span>Song of Rest (+1d${hd.songOfRestDie} when spending &ge;1 Hit Die)</span>
+                  </label>
+                ` : ''}
+                ${hd.hasChef ? `
+                  <label class="px-2 py-0.5 rounded bg-[#14171f] border border-amber-500/50 text-[11px] text-amber-300 font-semibold flex items-center gap-1.5 cursor-pointer">
+                    <input type="checkbox" ${state.shortRestUseChef ? 'checked' : ''} onchange="state.shortRestUseChef=this.checked; renderApp();" class="accent-amber-400" />
+                    <span>Chef Feat Treats (+1d8 when spending &ge;1 Hit Die)</span>
+                  </label>
+                ` : ''}
+              </div>
+            ` : ''}
+          </div>
+
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-1">
+            <div class="text-[11px] text-slate-300">
+              <span class="font-bold text-slate-400">Recharges on Short Rest:</span>
+              ${usedShortTrackers.length > 0 || warlockSlotsUsed > 0 ? `
+                <span class="text-amber-300 font-semibold">
+                  ${[
+                    ...(warlockSlotsUsed > 0 ? [`Warlock Pact Slots (${warlockSlotsUsed} spent)`] : []),
+                    ...usedShortTrackers.map(t => t.name)
+                  ].join(', ')}
+                </span>
+              ` : `<span class="text-slate-400">All Short Rest features (${shortRestTrackers.length}) are currently ready</span>`}
+            </div>
+
+            <div class="flex items-center gap-2 shrink-0 flex-wrap">
+              <button type="button" onclick="spendSingleHitDieNow('${safeId}')" ${hd.remaining <= 0 ? 'disabled' : ''} class="px-3 py-2 rounded-xl bg-[#232833] hover:bg-[#2e3543] border border-amber-500/50 disabled:opacity-40 text-xs font-extrabold text-amber-300" title="Roll 1 Hit Die right now and stay in this drawer">
+                Roll 1d${hd.dieSides} Now
+              </button>
+              <button type="button" onclick="completeShortRest('${safeId}')" class="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-xs font-extrabold text-black shadow-lg">
+                Complete Short Rest ${selectedDice > 0 ? `(Spend ${selectedDice}d${hd.dieSides} & Heal)` : '(No Hit Dice)'}
+              </button>
             </div>
           </div>
-
-          ${(hd.hasDurable || hd.hasPeriapt || hd.isVerdan || hd.songOfRestDie > 0 || hd.hasChef) ? `
-            <div class="pt-2 border-t border-[#2a303c] flex flex-wrap items-center gap-2">
-              <span class="text-[10px] font-extrabold uppercase tracking-wider text-amber-400">Active Healing Modifiers:</span>
-              ${hd.hasDurable ? `<span class="px-2 py-0.5 rounded bg-emerald-950/60 border border-emerald-600/50 text-[11px] text-emerald-300 font-semibold">Durable Feat (Min ${hd.minPerDie} HP per die)</span>` : ''}
-              ${hd.hasPeriapt ? `<span class="px-2 py-0.5 rounded bg-amber-950/60 border border-amber-500/50 text-[11px] text-amber-300 font-semibold">Periapt of Wound Closure (2&times; Hit Die Healing)</span>` : ''}
-              ${hd.isVerdan ? `<span class="px-2 py-0.5 rounded bg-emerald-950/60 border border-emerald-600/50 text-[11px] text-emerald-300 font-semibold">Black Blood Healing (Auto-rerolls 1 &amp; 2)</span>` : ''}
-              ${hd.songOfRestDie > 0 ? `
-                <label class="px-2 py-0.5 rounded bg-[#14171f] border border-amber-500/50 text-[11px] text-amber-300 font-semibold flex items-center gap-1.5 cursor-pointer">
-                  <input type="checkbox" ${state.shortRestUseSongOfRest ? 'checked' : ''} onchange="state.shortRestUseSongOfRest=this.checked; renderApp();" class="accent-amber-400" />
-                  <span>Song of Rest (+1d${hd.songOfRestDie} when spending &ge;1 Hit Die)</span>
-                </label>
-              ` : ''}
-              ${hd.hasChef ? `
-                <label class="px-2 py-0.5 rounded bg-[#14171f] border border-amber-500/50 text-[11px] text-amber-300 font-semibold flex items-center gap-1.5 cursor-pointer">
-                  <input type="checkbox" ${state.shortRestUseChef ? 'checked' : ''} onchange="state.shortRestUseChef=this.checked; renderApp();" class="accent-amber-400" />
-                  <span>Chef Feat Treats (+1d8 when spending &ge;1 Hit Die)</span>
-                </label>
-              ` : ''}
-            </div>
-          ` : ''}
-        </div>
-
-        <!-- Short Rest Recharge Preview & Action Buttons -->
-        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-1">
-          <div class="text-[11px] text-slate-300">
-            <span class="font-bold text-slate-400">Recharges on Short Rest:</span>
-            ${usedShortTrackers.length > 0 || warlockSlotsUsed > 0 ? `
-              <span class="text-amber-300 font-semibold">
-                ${[
-                  ...(warlockSlotsUsed > 0 ? [`Warlock Pact Slots (${warlockSlotsUsed} spent)`] : []),
-                  ...usedShortTrackers.map(t => t.name)
-                ].join(', ')}
-              </span>
-            ` : `<span class="text-slate-400">All Short Rest features (${shortRestTrackers.length}) are currently ready</span>`}
-            <div class="text-[10px] text-slate-400 mt-0.5">Note: A Long Rest restores up to <strong class="text-emerald-400">+${hd.longRestRecovery} spent Hit ${hd.longRestRecovery === 1 ? 'Die' : 'Dice'}</strong> (half your total of ${hd.max}, minimum 1).</div>
-          </div>
-
-          <div class="flex items-center gap-2 shrink-0 flex-wrap">
-            <button type="button" onclick="spendSingleHitDieNow('${ch.id}')" ${hd.remaining <= 0 ? 'disabled' : ''} class="px-3 py-2 rounded-xl bg-[#232833] hover:bg-[#2e3543] border border-amber-500/50 disabled:opacity-40 text-xs font-extrabold text-amber-300" title="Roll 1 Hit Die right now and stay in this drawer so you can decide die-by-die">
-              Roll 1d${hd.dieSides} Now
-            </button>
-            <button type="button" onclick="completeShortRest('${ch.id}')" class="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-xs font-extrabold text-black shadow-lg">
-              Complete Short Rest ${selectedDice > 0 ? `(Spend ${selectedDice}d${hd.dieSides} & Heal)` : '(No Hit Dice)'}
-            </button>
-          </div>
-        </div>
+        `}
       </div>
     `;
   }
@@ -8291,7 +8313,7 @@ function renderInlineSheetTopDrawer(ch, cls, sc, advEngine) {
       <div class="inline-drawer-panel p-3.5 space-y-3 text-xs">
         <div class="flex items-center justify-between border-b border-[#2a303c] pb-2">
           <div>
-            <span class="font-extrabold uppercase tracking-wider text-amber-400">Choose ${escHtml(cls.subclassTitle)} (${(cls.subclasses || []).length} Options)</span>
+            <span class="font-extrabold uppercase tracking-wider text-amber-400">Choose ${escHtml(cls.subclassTitle)} (${(cls.subclasses || []).length} ${(cls.subclasses || []).length === 1 ? 'Option' : 'Options'})</span>
             <span class="ml-2 px-2 py-0.5 rounded text-[10px] font-bold ${isUnlocked ? 'bg-emerald-950 text-emerald-300' : 'bg-amber-950 text-amber-300'}">${isUnlocked ? 'Unlocked (Lvl ' + ch.level + ')' : 'Preview (Unlocks Lvl ' + scMinLevel + ')'}</span>
           </div>
           <button type="button" onclick="toggleSheetDrawer('subclass')" class="px-2.5 py-1 rounded bg-[#232833] text-slate-300 hover:text-white font-bold">Collapse &#x25B4;</button>
@@ -9412,6 +9434,26 @@ function sheetModalToggleOption(charId, optKey) {
   });
 }
 
+function filterSheetEditModalOptions(query) {
+  if (state.sheetEditModal) state.sheetEditModal.filter = String(query || '');
+  if (typeof document === 'undefined') return;
+  const root = document.getElementById('sheet-edit-modal-root');
+  if (!root) return;
+  const q = String(query || '').trim().toLowerCase();
+  let visibleCount = 0;
+  root.querySelectorAll('[data-modal-opt]').forEach(el => {
+    const label = String(el.getAttribute('data-modal-opt') || el.textContent || '').toLowerCase();
+    const match = !q || label.includes(q);
+    el.hidden = !match;
+    if (match) visibleCount++;
+  });
+  root.querySelectorAll('[data-modal-opt-group]').forEach(grp => {
+    grp.hidden = Boolean(q && !grp.querySelector('[data-modal-opt]:not([hidden])'));
+  });
+  const emptyEl = root.querySelector('#sheet-edit-modal-empty');
+  if (emptyEl) emptyEl.hidden = visibleCount > 0;
+}
+
 function renderSheetEditModal() {
   const root = document.getElementById('sheet-edit-modal-root');
   if (!root) return;
@@ -9443,7 +9485,7 @@ function renderSheetEditModal() {
     const renderChipGroup = (label, cat, opts, inheritedSet, customArr) => {
       const custSet = new Set((customArr || []).map(x => x.toLowerCase()));
       return `
-        <div class="space-y-2">
+        <div class="space-y-2" data-modal-opt-group>
           <div class="text-[11px] font-extrabold uppercase tracking-wider text-amber-400">${label}</div>
           <div class="flex flex-wrap gap-1.5">
             ${opts.map(opt => {
@@ -9451,9 +9493,9 @@ function renderSheetEditModal() {
               const isInh = inheritedSet.has(low);
               const isSel = custSet.has(low);
               if (isInh) {
-                return `<span class="ui-opt-chip is-inherited" title="Granted by class or race">${escHtml(opt)} &bull; Base</span>`;
+                return `<span data-modal-opt="${escHtml(opt)}" class="ui-opt-chip is-inherited" title="Granted by class or race">${escHtml(opt)} &bull; Base</span>`;
               }
-              return `<button type="button" onclick="sheetModalToggleCustomProf('${safeId}', '${cat}', '${escJsAttr(opt)}')" class="ui-opt-chip ${isSel ? 'is-selected' : ''}">${isSel ? '&check; ' : '+ '}${escHtml(opt)}</button>`;
+              return `<button type="button" data-modal-opt="${escHtml(opt)}" onclick="sheetModalToggleCustomProf('${safeId}', '${cat}', '${escJsAttr(opt)}')" class="ui-opt-chip ${isSel ? 'is-selected' : ''}">${isSel ? '&check; ' : '+ '}${escHtml(opt)}</button>`;
             }).join('')}
           </div>
         </div>
@@ -9534,10 +9576,11 @@ function renderSheetEditModal() {
     subtitle = 'Choose a character background';
     const bgs = DB.backgrounds || [];
     bodyHtml = `
-      <div class="flex flex-wrap gap-1.5">
+      <div class="flex flex-wrap gap-1.5" data-modal-opt-group>
         ${bgs.map(b => {
           const active = ch.backgroundKey === b.key;
-          return `<button type="button" onclick="sheetModalSetBackground('${safeId}', '${escJsAttr(b.key)}')" class="ui-opt-chip ${active ? 'is-selected' : ''}">${active ? '&check; ' : ''}${escHtml(formatCleanName(b.name))}</button>`;
+          const lbl = formatCleanName(b.name);
+          return `<button type="button" data-modal-opt="${escHtml(lbl)}" onclick="sheetModalSetBackground('${safeId}', '${escJsAttr(b.key)}')" class="ui-opt-chip ${active ? 'is-selected' : ''}">${active ? '&check; ' : ''}${escHtml(lbl)}</button>`;
         }).join('')}
       </div>
     `;
@@ -9545,13 +9588,13 @@ function renderSheetEditModal() {
     title = 'Skills Proficiency & Expertise';
     subtitle = 'Set None, Proficient, or Expertise per skill';
     bodyHtml = `
-      <div class="space-y-1.5">
+      <div class="space-y-1.5" data-modal-opt-group>
         ${SKILLS_LIST.map(sk => {
           const isExp = (ch.skillExpertise || []).includes(sk.name);
           const isProf = (ch.skillProfs || []).includes(sk.name);
           const curMode = isExp ? 'exp' : (isProf ? 'prof' : 'none');
           return `
-            <div class="ddb-card-alt px-3 py-2 flex items-center justify-between gap-2">
+            <div data-modal-opt="${escHtml(sk.name + ' ' + sk.ability)}" class="ddb-card-alt px-3 py-2 flex items-center justify-between gap-2">
               <div class="min-w-0">
                 <span class="text-xs font-bold text-white">${escHtml(sk.name)}</span>
                 <span class="text-[10px] text-slate-400 ml-1">(${sk.ability})</span>
@@ -9643,10 +9686,12 @@ function renderSheetEditModal() {
     bodyHtml = `
       <div class="space-y-2">
         <div class="text-[11px] font-extrabold uppercase tracking-wider text-amber-400">Character Level</div>
-        <div class="flex flex-wrap gap-1.5">
-          ${Array.from({ length: 20 }, (_, i) => i + 1).map(lvl => `
-            <button type="button" onclick="sheetModalSetLevel('${safeId}', ${lvl})" class="ui-opt-chip ui-num ${Number(ch.level) === lvl ? 'is-selected' : ''}">${lvl}</button>
-          `).join('')}
+        <div class="inline-flex items-center gap-1.5">
+          <button type="button" onclick="sheetModalSetLevel('${safeId}', ${Math.max(1, Number(ch.level) - 1)})" ${Number(ch.level) <= 1 ? 'disabled' : ''} class="w-8 h-8 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-sm font-bold text-white ${Number(ch.level) <= 1 ? 'opacity-40 cursor-not-allowed' : ''}" aria-label="Decrease level">&minus;</button>
+          <select onchange="sheetModalSetLevel('${safeId}', Number(this.value))" class="ddb-input rounded-lg px-3 py-1.5 text-xs font-extrabold ui-num" aria-label="Character Level">
+            ${Array.from({ length: 20 }, (_, i) => i + 1).map(lvl => `<option value="${lvl}" ${Number(ch.level) === lvl ? 'selected' : ''}>Level ${lvl}</option>`).join('')}
+          </select>
+          <button type="button" onclick="sheetModalSetLevel('${safeId}', ${Math.min(20, Number(ch.level) + 1)})" ${Number(ch.level) >= 20 ? 'disabled' : ''} class="w-8 h-8 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-sm font-bold text-white ${Number(ch.level) >= 20 ? 'opacity-40 cursor-not-allowed' : ''}" aria-label="Increase level">+</button>
         </div>
       </div>
       <div class="space-y-2">
@@ -9665,22 +9710,24 @@ function renderSheetEditModal() {
     subtitle = 'Choose race and subrace';
     const subraces = (race && race.subraces) || [];
     bodyHtml = `
-      <div class="space-y-2">
+      <div class="space-y-2" data-modal-opt-group>
         <div class="text-[11px] font-extrabold uppercase tracking-wider text-amber-400">Race</div>
         <div class="flex flex-wrap gap-1.5">
           ${(DB.races || []).map(r => {
             const active = ch.raceKey === r.key;
-            return `<button type="button" onclick="sheetModalSetRace('${safeId}', '${escJsAttr(r.key)}')" class="ui-opt-chip ${active ? 'is-selected' : ''}">${active ? '&check; ' : ''}${escHtml(formatCleanName(r.name))}</button>`;
+            const lbl = formatCleanName(r.name);
+            return `<button type="button" data-modal-opt="${escHtml(lbl)}" onclick="sheetModalSetRace('${safeId}', '${escJsAttr(r.key)}')" class="ui-opt-chip ${active ? 'is-selected' : ''}">${active ? '&check; ' : ''}${escHtml(lbl)}</button>`;
           }).join('')}
         </div>
       </div>
       ${subraces.length > 0 ? `
-        <div class="space-y-2">
+        <div class="space-y-2" data-modal-opt-group>
           <div class="text-[11px] font-extrabold uppercase tracking-wider text-amber-400">Subrace / Lineage</div>
           <div class="flex flex-wrap gap-1.5">
             ${subraces.map(srItem => {
               const active = ch.subraceKey === srItem.key;
-              return `<button type="button" onclick="sheetModalSetSubrace('${safeId}', '${escJsAttr(srItem.key)}')" class="ui-opt-chip ${active ? 'is-selected' : ''}">${active ? '&check; ' : ''}${escHtml(formatCleanName(srItem.name))}</button>`;
+              const lbl = formatCleanName(srItem.name);
+              return `<button type="button" data-modal-opt="${escHtml(lbl)}" onclick="sheetModalSetSubrace('${safeId}', '${escJsAttr(srItem.key)}')" class="ui-opt-chip ${active ? 'is-selected' : ''}">${active ? '&check; ' : ''}${escHtml(lbl)}</button>`;
             }).join('')}
           </div>
         </div>
@@ -9694,28 +9741,37 @@ function renderSheetEditModal() {
     const chFeats = ch.feats || [];
     const chOpts = ch.options || [];
     bodyHtml = `
-      <div class="space-y-2">
+      <div class="space-y-2" data-modal-opt-group>
         <div class="text-[11px] font-extrabold uppercase tracking-wider text-amber-400">Feats (${chFeats.length} selected)</div>
         <div class="flex flex-wrap gap-1.5">
           ${feats.length === 0 ? '<span class="text-xs text-slate-400">No feats loaded.</span>' : feats.map(f => {
             const active = chFeats.includes(f.key);
-            return `<button type="button" onclick="sheetModalToggleFeat('${safeId}', '${escJsAttr(f.key)}')" class="ui-opt-chip ${active ? 'is-selected' : ''}">${active ? '&check; ' : '+ '}${escHtml(formatCleanName(f.name))}</button>`;
+            const lbl = formatCleanName(f.name);
+            return `<button type="button" data-modal-opt="${escHtml(lbl)}" onclick="sheetModalToggleFeat('${safeId}', '${escJsAttr(f.key)}')" class="ui-opt-chip ${active ? 'is-selected' : ''}">${active ? '&check; ' : '+ '}${escHtml(lbl)}</button>`;
           }).join('')}
         </div>
       </div>
       ${opts.length > 0 ? `
-        <div class="space-y-2">
+        <div class="space-y-2" data-modal-opt-group>
           <div class="text-[11px] font-extrabold uppercase tracking-wider text-amber-400">Class Options (${chOpts.length} selected)</div>
           <div class="flex flex-wrap gap-1.5">
             ${opts.map(o => {
               const active = chOpts.includes(o.key);
-              return `<button type="button" onclick="sheetModalToggleOption('${safeId}', '${escJsAttr(o.key)}')" class="ui-opt-chip ${active ? 'is-selected' : ''}">${active ? '&check; ' : '+ '}${escHtml(formatCleanName(o.name))}</button>`;
+              const lbl = formatCleanName(o.name);
+              return `<button type="button" data-modal-opt="${escHtml(lbl)}" onclick="sheetModalToggleOption('${safeId}', '${escJsAttr(o.key)}')" class="ui-opt-chip ${active ? 'is-selected' : ''}">${active ? '&check; ' : '+ '}${escHtml(lbl)}</button>`;
             }).join('')}
           </div>
         </div>
       ` : ''}
     `;
   }
+
+  const isSearchable = sec === 'proficiencies' || sec === 'background' || sec === 'skills' || sec === 'race' || sec === 'feats_options';
+  const searchBarHtml = isSearchable ? `
+    <div class="sticky top-0 z-10 pb-2 mb-1" style="background:var(--ddb-card);">
+      <input id="sheet-edit-modal-search" type="search" value="${escHtml(modal.filter || '')}" oninput="filterSheetEditModalOptions(this.value)" placeholder="Filter options..." class="w-full ddb-input rounded-lg px-3 py-1.5 text-xs" aria-label="Filter modal options" />
+    </div>
+  ` : '';
 
   root.innerHTML = `
     <div class="ui-sheet-modal-backdrop" role="dialog" aria-modal="true" aria-label="${escHtml(title)}" onclick="if(event.target===this) closeSheetEditModal()">
@@ -9727,13 +9783,16 @@ function renderSheetEditModal() {
           </div>
           <button type="button" onclick="closeSheetEditModal()" class="w-8 h-8 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-slate-300 hover:text-white inline-flex items-center justify-center shrink-0" aria-label="Close modal">&times;</button>
         </div>
-        <div class="ui-sheet-modal-body">${bodyHtml}</div>
+        <div class="ui-sheet-modal-body">${searchBarHtml}${bodyHtml}${isSearchable ? '<div id="sheet-edit-modal-empty" hidden class="text-center text-xs text-slate-400 py-4">No matching options.</div>' : ''}</div>
         <div class="ui-sheet-modal-foot">
           <button type="button" onclick="closeSheetEditModal()" class="px-3.5 py-1.5 rounded-lg ddb-btn-primary text-xs font-extrabold">Done</button>
         </div>
       </div>
     </div>
   `;
+  if (isSearchable && modal.filter) {
+    filterSheetEditModalOptions(modal.filter);
+  }
 }
 
 function isContainerCollapsed(key) {
@@ -10484,6 +10543,10 @@ document.addEventListener('keydown', (e) => {
     closeHomebrewDrawer();
     return;
   }
+  if (e.key === 'Escape' && state && state.inlinePanel) {
+    closeModal();
+    return;
+  }
   if (e.key === 'Escape' && state && state.openSpellsPicker) {
     state.openSpellsPicker = false;
     renderApp();
@@ -10509,18 +10572,64 @@ document.addEventListener('keydown', (e) => {
     e.preventDefault();
     if (state.searchDrawerOpen) closeSearchSidePanel();
     else openSearchSidePanel();
+    return;
+  }
+  const _tgtTag = e.target && e.target.tagName ? e.target.tagName.toUpperCase() : '';
+  const _isTyping = _tgtTag === 'INPUT' || _tgtTag === 'TEXTAREA' || _tgtTag === 'SELECT' || Boolean(e.target && e.target.isContentEditable);
+  if (e.key === '?' && !e.ctrlKey && !e.metaKey && !e.altKey && !_isTyping) {
+    e.preventDefault();
+    openHelpModal();
   }
 });
 
+function openHelpModal() {
+  const shortcuts = [
+    ['Ctrl/Cmd + K', 'Toggle Compendium drawer while viewing a Character Sheet'],
+    ['?', 'Open this Shortcuts & Quick Tips dialog'],
+    ['Esc', 'Close active modals, sheets drawers, or side panels'],
+    ['Tab / Shift+Tab', 'Move keyboard focus inside open dialogs']
+  ];
+  const bodyHtml = `
+    <div class="space-y-3 text-xs">
+      <div>
+        <div class="text-[11px] font-extrabold uppercase tracking-wider text-amber-400 mb-1.5">Keyboard Shortcuts</div>
+        <div class="space-y-1.5">
+          ${shortcuts.map(([key, desc]) => `
+            <div class="flex items-center justify-between gap-3 bg-[#14171f] border border-[#2a303c] rounded-lg px-2.5 py-2">
+              <span class="text-slate-200">${escHtml(desc)}</span>
+              <kbd class="px-2 py-0.5 rounded bg-[#232833] border border-[#384152] text-[11px] font-mono font-bold text-amber-300 shrink-0">${escHtml(key)}</kbd>
+            </div>
+          `).join('')}
+        </div>
+      </div>
+      <div class="bg-[#14171f] border border-[#2a303c] rounded-lg p-3 space-y-1.5">
+        <div class="text-[11px] font-extrabold uppercase tracking-wider text-amber-400">Quick Tips</div>
+        <p class="text-slate-300"><strong class="text-white">Dice &amp; Roll20:</strong> Click any Weapon, Skill, or Save chip on a Character Sheet to roll locally or copy a Roll20 macro.</p>
+        <p class="text-slate-300"><strong class="text-white">Campaign &amp; Device Sync:</strong> Share a campaign code or QR from Campaign Hub to sync party HP, dice feed, and tactical battlemaps peer-to-peer.</p>
+        <p class="text-slate-300"><strong class="text-white">Offline Packs:</strong> Import 5e JSON packs or create Homebrew entries from Compendium &rarr; Sourcebooks.</p>
+      </div>
+    </div>
+  `;
+  state.inlinePanel = {
+    title: 'Shortcuts & Quick Tips',
+    subtitle: 'Keyboard controls & workflow guide',
+    bodyHtml,
+    footerHtml: '<button type="button" onclick="closeModal()" class="px-3.5 py-1.5 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-xs font-bold text-white">Done</button>',
+    r20Meta: null
+  };
+  renderApp();
+}
+
 function switchMainTab(tab) {
-  if ((tab === 'search' || tab === 'compendium') && isActiveSheetView()) {
-    openSearchSidePanel();
-    return;
-  }
   if (tab === 'listings' || tab === 'compendium' || tab === 'library') tab = 'search';
   if (tab === 'vault' || tab === 'settings' || tab === 'sync') tab = 'settings';
   state.searchDrawerOpen = false;
   state.sourcebooksModalOpen = false;
+  state.openSheetDrawer = null;
+  state.openTrackerDrawer = false;
+  state.openInvDrawer = null;
+  state.openSpellsPicker = false;
+  state.homebrewDrawerOpen = false;
   if (tab !== 'campaign') state.campaignDrawer = null;
   state.activeTab = tab;
   if (tab === 'settings') {
@@ -10830,7 +10939,7 @@ function renderSourcebooksModal() {
                 ${state.libraryManageBooks ? 'Done' : 'Manage'}
               </button>
             ` : ''}
-            <button type="button" onclick="closeSourcebooksModal()" class="h-8 px-2.5 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-xs font-bold text-slate-200 hover:text-white" aria-label="Close Sourcebooks Modal">&times; Close</button>
+            <button type="button" onclick="closeSourcebooksModal()" class="w-8 h-8 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-sm font-bold text-slate-200 hover:text-white inline-flex items-center justify-center" aria-label="Close Sourcebooks Modal">&times;</button>
           </div>
         </div>
 
@@ -10996,7 +11105,7 @@ function renderListingsTab() {
       <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
         ${itemCats.map(ic => `
           <button type="button" onclick="setListingsSubFilter('${ic}')" class="px-2.5 py-1 rounded-full text-xs font-bold shrink-0 ${state.listingsSubFilter === ic ? 'bg-[#c53131] text-white' : 'bg-[#232833] text-slate-300 hover:bg-[#2c3340]'}">
-            ${ic === 'all' ? 'All Items (${DB.items.length})' : ic}
+            ${ic === 'all' ? 'All Items (' + DB.items.length + ')' : ic}
           </button>
         `).join('')}
       </div>
@@ -11410,6 +11519,14 @@ function resolveListingsWithFuzzyFallback(q, exactList, pool, titleFn, secFn) {
   return { list: [], bannerHtml: '' };
 }
 
+function formatAbilityBonusesList(bonuses, fallback = '') {
+  const parts = Object.entries(bonuses || {}).map(([k, v]) => {
+    const label = String(k).replace(/^CHOICE_(\d+)$/i, 'Any $1').replace(/^CHOICE$/i, 'Any');
+    return `${label} ${v > 0 ? '+' + v : v}`;
+  });
+  return parts.join(', ') || fallback;
+}
+
 function renderListingsItems() {
   const q = (state.listingsFilter || '').toLowerCase().trim();
   const sub = state.listingsSubFilter;
@@ -11465,7 +11582,7 @@ function renderListingsItems() {
     const exactList = DB.races.filter(r => matchesMultiWord(q, r.name, r.source, r.size, (r.subraces || []).map(sr => sr.name)));
     const { list, bannerHtml } = resolveListingsWithFuzzyFallback(q, exactList, DB.races, r => r.name, r => (r.subraces || []).map(sr => sr.name));
     return bannerHtml + (list.map(r => {
-      const bonusStr = Object.entries(r.abilityBonuses || {}).map(([k, v]) => `${k} ${v > 0 ? '+'+v : v}`).join(', ') || 'Flexible';
+      const bonusStr = formatAbilityBonusesList(r.abilityBonuses, 'Flexible');
       return `
         <div onclick="showRaceModal('${r.key}')" class="ddb-card p-3.5 hover:border-[#c53131] cursor-pointer transition-all flex items-center justify-between gap-3">
           <div>
@@ -11647,10 +11764,24 @@ function resetGlobalSearchFilters() {
   state.searchItemSubType = 'all';
 }
 
+function scrollActivePillIntoView() {
+  if (typeof document === 'undefined') return;
+  const run = () => {
+    document.querySelectorAll('.ui-pill-strip .ui-pill.active').forEach(el => {
+      if (el && typeof el.scrollIntoView === 'function') {
+        el.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
+      }
+    });
+  };
+  if (typeof requestAnimationFrame === 'function') requestAnimationFrame(run);
+  else run();
+}
+
 function setGlobalSearchCat(catId) {
   state.globalSearchCat = catId;
   resetGlobalSearchFilters();
   renderApp();
+  scrollActivePillIntoView();
 }
 
 function setGlobalSearchSubFilter(subVal) {
@@ -11692,7 +11823,7 @@ function getCompendiumCategorySummary() {
     { id: 'monsters', label: 'Bestiary', shortLabel: 'Bestiary' },
     { id: 'classes', label: 'Classes', shortLabel: 'Classes' },
     { id: 'subclasses', label: 'Subclasses', shortLabel: 'Subclasses' },
-    { id: 'races', label: 'Races', shortLabel: 'Races' },
+    { id: 'races', label: 'Races & Subraces', shortLabel: 'Races' },
     { id: 'feats', label: 'Feats', shortLabel: 'Feats' },
     { id: 'backgrounds', label: 'Backgrounds', shortLabel: 'Backgrounds' },
     { id: 'options', label: 'Class Options', shortLabel: 'Options' }
@@ -11742,10 +11873,12 @@ function getCompendiumCategorySummary() {
   });
 
   (DB.races || []).forEach(r => {
-    if (!matchesBookFilter(r.source)) return;
-    countMap.races.total++;
+    const subraces = (r.subraces || []).filter(sr => matchesBookFilter(sr.source || r.source));
+    const raceInBook = matchesBookFilter(r.source);
+    if (!raceInBook && !subraces.length) return;
+    countMap.races.total += (raceInBook ? 1 : 0) + subraces.length;
     if (!hasQuery || matchesMultiWord(q, r.name, r.source, r.size, (r.subraces || []).map(sr => sr.name), 'race')) {
-      countMap.races.matches++;
+      if (raceInBook) countMap.races.matches++;
     }
   });
 
@@ -11888,16 +12021,7 @@ function renderCompendiumCategorySummaryHtml(inDrawer) {
 
 function renderSearchTab(opts) {
   const inDrawer = Boolean(opts && opts.inDrawer);
-  const totalSearchable =
-    (DB.spells || []).length +
-    (DB.items || []).length +
-    (DB.monsters || []).length +
-    (DB.classes || []).length +
-    (DB.classes || []).reduce((acc, c) => acc + ((c.subclasses || []).length), 0) +
-    (DB.races || []).length +
-    (DB.feats || []).length +
-    (DB.backgrounds || []).length +
-    (DB.options || []).length;
+  const totalSearchable = getTotalLoadedEntriesCount();
   if (!inDrawer) {
     const _ht = document.getElementById('header-title'); if (_ht) _ht.textContent = 'Compendium';
     const _hs = document.getElementById('header-subtitle'); if (_hs) _hs.textContent = `${totalSearchable.toLocaleString()} loaded 5e entries`;
@@ -12069,7 +12193,6 @@ function renderSearchTab(opts) {
   return `
     <div class="space-y-3.5">
       ${inDrawer ? '' : renderTabIntroBannerHtml({
-        eyebrow: 'Offline 5e Library',
         title: 'Hesavi&rsquo;s Arcane Compendium',
         allowHtmlTitle: true,
         titleClass: 'font-fantasy-title text-lg sm:text-2xl font-black text-amber-400 leading-tight',
@@ -13072,7 +13195,7 @@ function renderInlineCompendiumDetails(r) {
 
   if (kind === 'race') {
     const race = obj;
-    const bonusStr = Object.entries(race.abilityBonuses || {}).map(([k, v]) => `${k} ${v > 0 ? '+'+v : v}`).join(', ') || 'See Subrace / Traits';
+    const bonusStr = formatAbilityBonusesList(race.abilityBonuses, 'See Subrace / Traits');
     return `
       <div class="mt-3 pt-3 border-t border-[#2e3543] space-y-2.5 text-xs" onclick="event.stopPropagation()">
         <div class="grid grid-cols-3 gap-2">
@@ -13098,7 +13221,7 @@ function renderInlineCompendiumDetails(r) {
           <div class="space-y-1.5">
             <div class="text-[11px] font-bold uppercase tracking-wider text-amber-400">Subraces &amp; Variants (${race.subraces.length})</div>
             ${race.subraces.map(sr => {
-              const srBonus = Object.entries(sr.abilityBonuses || {}).map(([k, v]) => `${k} ${v > 0 ? '+'+v : v}`).join(', ');
+              const srBonus = formatAbilityBonusesList(sr.abilityBonuses);
               return `
                 <div class="bg-[#14171f] border border-[#2a303c] rounded-lg p-2.5">
                   <div class="flex items-center justify-between">
@@ -13134,7 +13257,7 @@ function renderInlineCompendiumDetails(r) {
         <div class="flex flex-wrap items-center justify-between gap-2 pt-0.5">
           <span class="text-[10px] text-slate-400">Source: ${escHtml(it.source)}</span>
           <div class="flex items-center gap-1.5 flex-wrap">
-            <button type="button" onclick="event.stopPropagation(); copyItemByNameToRoll20('${escJsAttr(it.name)}')" class="px-2.5 py-1 rounded bg-[#c53131] hover:bg-[#df3b3b] text-[11px] font-bold text-white transition-colors">Copy to R20</button>
+            <button type="button" onclick="event.stopPropagation(); copyItemByNameToRoll20('${escJsAttr(it.name)}')" class="px-2.5 py-1 rounded bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-[11px] font-bold text-slate-200 hover:text-white transition-colors">Copy to R20</button>
             ${it.isHomebrew ? `<button type="button" onclick="openHomebrewCreatorModal('item', '${escJsAttr(it.key)}')" class="px-2.5 py-1 rounded bg-[#232833] hover:bg-[#2e3543] border border-amber-500/50 text-[11px] font-bold text-amber-300">Edit Homebrew</button><button type="button" onclick="if(!armInlineConfirm(this))return; deleteHomebrewEntry('items', '${escJsAttr(it.key)}')" class="px-2.5 py-1 rounded bg-rose-950 hover:bg-rose-800 border border-rose-700 text-[11px] font-bold text-rose-200">Delete</button>` : ''}
             ${ch ? `<button type="button" onclick="addItemToChar('${escJsAttr(ch.id)}', '${escJsAttr(it.name)}')" class="px-3 py-1 rounded ddb-btn-primary text-[11px] font-bold">+ Add to ${escHtml(ch.name)}'s Inventory</button>` : ''}
           </div>
@@ -13152,7 +13275,7 @@ function renderInlineCompendiumDetails(r) {
         <div class="flex flex-wrap items-center justify-between gap-2 pt-0.5">
           <span class="text-[10px] text-slate-400">Source: ${escHtml(f.source)}</span>
           <div class="flex items-center gap-1.5 flex-wrap">
-            <button type="button" onclick="event.stopPropagation(); copyToRoll20(formatRoll20Macro('${escJsAttr(f.name)}', {'Description': '${escJsAttr(f.description)}'}, 'feature'))" class="px-2.5 py-1 rounded bg-[#c53131] hover:bg-[#df3b3b] text-[11px] font-bold text-white transition-colors">Copy to R20</button>
+            <button type="button" onclick="event.stopPropagation(); copyToRoll20(formatRoll20Macro('${escJsAttr(f.name)}', {'Description': '${escJsAttr(f.description)}'}, 'feature'))" class="px-2.5 py-1 rounded bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-[11px] font-bold text-slate-200 hover:text-white transition-colors">Copy to R20</button>
             ${f.isHomebrew ? `<button type="button" onclick="openHomebrewCreatorModal('feat', '${escJsAttr(f.key)}')" class="px-2.5 py-1 rounded bg-[#232833] hover:bg-[#2e3543] border border-amber-500/50 text-[11px] font-bold text-amber-300">Edit Homebrew</button><button type="button" onclick="if(!armInlineConfirm(this))return; deleteHomebrewEntry('feats', '${escJsAttr(f.key)}')" class="px-2.5 py-1 rounded bg-rose-950 hover:bg-rose-800 border border-rose-700 text-[11px] font-bold text-rose-200">Delete</button>` : ''}
             ${ch ? `<button type="button" onclick="addFeatToChar('${escJsAttr(ch.id)}', '${escJsAttr(f.key)}')" class="px-3 py-1 rounded ddb-btn-primary text-[11px] font-bold">+ Add Feat to ${escHtml(ch.name)}</button>` : ''}
           </div>
@@ -13183,7 +13306,7 @@ function renderInlineCompendiumDetails(r) {
         <div class="flex flex-wrap items-center justify-between gap-2 pt-0.5">
           <span class="text-[10px] text-slate-400">Category: ${escHtml(o.category)} &bull; Source: ${escHtml(o.source)}</span>
           <div class="flex items-center gap-1.5 flex-wrap">
-            <button type="button" onclick="event.stopPropagation(); copyToRoll20(formatRoll20Macro('${escJsAttr(o.name)}', {'Description': '${escJsAttr(o.description)}'}, 'feature'))" class="px-2.5 py-1 rounded bg-[#c53131] hover:bg-[#df3b3b] text-[11px] font-bold text-white transition-colors">Copy to R20</button>
+            <button type="button" onclick="event.stopPropagation(); copyToRoll20(formatRoll20Macro('${escJsAttr(o.name)}', {'Description': '${escJsAttr(o.description)}'}, 'feature'))" class="px-2.5 py-1 rounded bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-[11px] font-bold text-slate-200 hover:text-white transition-colors">Copy to R20</button>
             ${ch ? `<button type="button" onclick="addOptionToChar('${escJsAttr(ch.id)}', '${escJsAttr(o.key)}')" class="px-3 py-1 rounded ddb-btn-primary text-[11px] font-bold">+ Add to ${escHtml(ch.name)}</button>` : ''}
           </div>
         </div>
@@ -13288,7 +13411,7 @@ function renderGlobalSearchResults() {
   if (cat === 'all' || cat === 'races') {
     DB.races.forEach(r => {
       if (cat === 'races' && state.searchRaceSize && state.searchRaceSize !== 'all' && String(r.size || '').toLowerCase() !== state.searchRaceSize.toLowerCase()) return;
-      const bonusStr = Object.entries(r.abilityBonuses || {}).map(([k, v]) => `${k} ${v > 0 ? '+'+v : v}`).join(', ') || 'Flexible';
+      const bonusStr = formatAbilityBonusesList(r.abilityBonuses, 'Flexible');
       if (matchesBookFilter(r.source) && matchesMultiWord(q, r.name, r.source, r.size, (r.subraces || []).map(sr => sr.name), 'race')) {
         results.push({
           kind: 'race',
@@ -13474,7 +13597,7 @@ function renderGlobalSearchResults() {
     if (cat === 'all' || cat === 'races') {
       DB.races.forEach(r => {
         if (matchesBookFilter(r.source)) {
-          const bonusStr = Object.entries(r.abilityBonuses || {}).map(([k, v]) => `${k} ${v > 0 ? '+'+v : v}`).join(', ') || 'Flexible';
+          const bonusStr = formatAbilityBonusesList(r.abilityBonuses, 'Flexible');
           candidatePool.push({
             kind: 'race',
             key: r.key,
@@ -13560,11 +13683,12 @@ function renderGlobalSearchResults() {
 
   const maxLimit = cat === 'all' ? 120 : 250;
   const visibleSlice = results.slice(0, maxLimit);
+  const hasAnyExpanded = visibleSlice.some(r => r.spellObj ? isSpellExpanded(r.spellObj.key, 'search') : isCompendiumExpanded(r.kind, r.key || r.title));
   return `
     ${fuzzyBannerHtml}
     <div class="flex items-center justify-between text-xs text-slate-400 mb-1 px-1">
       <span class="ui-num">Showing ${visibleSlice.length} of ${results.length}</span>
-      <button type="button" onclick="state.expandedCompendium={}; state.expandedSpells={}; renderApp();" class="text-[11px] font-bold text-amber-400 hover:underline">Collapse All</button>
+      <button type="button" ${hasAnyExpanded ? '' : 'disabled aria-disabled="true"'} onclick="state.expandedCompendium={}; state.expandedSpells={}; renderApp();" class="text-[11px] font-bold ${hasAnyExpanded ? 'text-amber-400 hover:underline cursor-pointer' : 'text-slate-500 opacity-50 cursor-not-allowed'}">Collapse All</button>
     </div>
     ${visibleSlice.map(r => {
       if (r.spellObj) {
@@ -13671,7 +13795,7 @@ function showSubclassModal(classKey, subclassKey) {
 function showRaceModal(raceKey) {
   const r = getRaceObj(raceKey);
   if (!r) return;
-  const bonusStr = Object.entries(r.abilityBonuses || {}).map(([k, v]) => `${k} ${v > 0 ? '+'+v : v}`).join(', ') || 'See Subrace / Traits';
+  const bonusStr = formatAbilityBonusesList(r.abilityBonuses, 'See Subrace / Traits');
   const body = `
     <div class="space-y-3">
       <div class="grid grid-cols-3 gap-2">
@@ -13700,7 +13824,7 @@ function showRaceModal(raceKey) {
           <div class="text-xs font-bold uppercase tracking-wider text-amber-400 mb-1.5">Subraces &amp; Variants (${r.subraces.length})</div>
           <div class="space-y-2">
             ${r.subraces.map(sr => {
-              const srBonus = Object.entries(sr.abilityBonuses || {}).map(([k, v]) => `${k} ${v > 0 ? '+'+v : v}`).join(', ');
+              const srBonus = formatAbilityBonusesList(sr.abilityBonuses);
               return `
                 <div class="ddb-card-alt p-3">
                   <div class="flex items-center justify-between">
@@ -13829,7 +13953,7 @@ function renderInlineSpellDetails(sp, opts) {
       <div class="flex flex-wrap items-center justify-between gap-2 pt-0.5">
         ${(opts.ctx === 'sheet' || opts.ctx === 'builder' || opts.ctx === 'modal') ? '<span></span>' : `<span class="text-[10px] text-slate-400">Source: ${escHtml(sp.source)}</span>`}
         <div class="flex items-center gap-1.5 flex-wrap">
-          <button type="button" onclick="event.stopPropagation(); copySpellByKeyToRoll20('${escJsAttr(baseKey)}', ${castLvl})" class="px-2.5 py-1 rounded bg-[#c53131] hover:bg-[#df3b3b] text-[11px] font-bold text-white transition-colors">Copy to R20</button>
+          <button type="button" onclick="event.stopPropagation(); copySpellByKeyToRoll20('${escJsAttr(baseKey)}', ${castLvl})" class="px-2.5 py-1 rounded bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-[11px] font-bold text-slate-200 hover:text-white transition-colors">Copy to R20</button>
           ${opts.inSearch && ch ? `
             <button type="button" onclick="event.stopPropagation(); addSpellToChar('${ch.id}', '${baseKey}')" class="px-2.5 py-1 rounded text-[11px] font-bold ${hasSpell ? 'bg-emerald-800/70 text-emerald-200' : 'ddb-btn-primary'}">
               ${hasSpell ? 'Known by ' + escHtml(ch.name) : '+ Add to ' + escHtml(ch.name)}
@@ -14347,7 +14471,6 @@ function renderCharactersTab() {
   return `
     <div class="space-y-3.5">
       ${renderTabIntroBannerHtml({
-        eyebrow: 'Local Hero Vault',
         title: `Characters <span class="ui-chip-muted ui-num align-middle ml-1">${state.characters.length}</span>`,
         allowHtmlTitle: true,
         description: 'Build, level up, and track D&amp;D 5e characters offline — ready for solo play or live Campaign Hub sync.',
@@ -14424,10 +14547,10 @@ function renderCharactersTab() {
 
       ${getAllSourcebooks().length === 0 ? `
         <div class="ddb-card-alt px-3 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-          <span class="text-slate-300">No sourcebooks loaded yet &mdash; upload packs or sync your Arcane Vault.</span>
+          <span class="text-slate-300">No sourcebooks loaded yet &mdash; upload packs or sync from another device.</span>
           <div class="flex items-center gap-1.5 shrink-0">
             <button type="button" onclick="openVaultCompendiumSection()" class="px-2.5 py-1 rounded-lg ddb-btn-primary text-xs font-bold">Upload Packs</button>
-            <button type="button" onclick="openSettingsSyncSection()" class="px-2.5 py-1 rounded-lg bg-[#232833] border border-[#384152] text-xs font-bold text-amber-300">Sync Vault</button>
+            <button type="button" onclick="openSettingsSyncSection()" class="px-2.5 py-1 rounded-lg bg-[#232833] border border-[#384152] text-xs font-bold text-amber-300">Device Sync</button>
           </div>
         </div>
       ` : ''}
@@ -14661,7 +14784,7 @@ function renderCharacterListCards() {
                 </button>
                 <button type="button" onclick="openCharacterSheet('${safeChId}')" class="ui-roster-stat ui-roster-stat-hp">
                   <span class="text-[9px] leading-none text-slate-400 uppercase font-bold">HP</span>
-                  <span class="ui-num text-xs font-extrabold text-emerald-400 mt-0.5 whitespace-nowrap">${curHp}/${maxHp}</span>
+                  <span class="ui-num text-xs font-extrabold ${hpPct > 50 ? 'text-emerald-400' : (hpPct > 25 ? 'text-amber-400' : 'text-rose-400')} mt-0.5 whitespace-nowrap">${curHp}/${maxHp}</span>
                   <div class="ui-hp-track"><div class="ui-hp-fill ${hpBarColor}" style="width:${hpPct}%"></div></div>
                 </button>
                 <button type="button" onclick="state.openCharCardMenuId = (state.openCharCardMenuId === '${safeChId}' ? null : '${safeChId}'); state.confirmDeleteCharId=null; renderApp();" class="w-8 h-11 rounded-lg bg-[#14171f] hover:bg-[#232833] border border-[#2a303c] text-slate-300 hover:text-white inline-flex items-center justify-center font-bold" aria-label="Character actions for ${escHtml(ch.name)}" aria-expanded="${menuOpen}">
@@ -14952,9 +15075,10 @@ function renderBuilderView() {
   let stepContent = '';
 
   if (b.step === 1) {
+    const showNameErr = Boolean(state.builderNameError && (!ch.name || !ch.name.trim()));
     stepContent = `
       <div class="ddb-card p-4 space-y-4">
-        <h3 class="text-sm font-bold text-white uppercase tracking-wider">Step 1: Character Identity &amp; Level</h3>
+        <h2 class="text-sm font-bold text-white uppercase tracking-wider">Step 1: Character Identity &amp; Level</h2>
         <div class="ddb-card-alt p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div class="flex items-center gap-3 min-w-0">
             ${renderCharacterAvatarHtml(ch, 'w-14 h-14 sm:w-16 sm:h-16', 'text-xl sm:text-2xl')}
@@ -14978,7 +15102,8 @@ function renderBuilderView() {
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <label for="builder-char-name-input" class="text-xs font-semibold text-slate-300">Character Name *</label>
-            <input id="builder-char-name-input" name="characterName" type="text" value="${escHtml(ch.name)}" oninput="state.builder.char.name=this.value" placeholder="e.g. Kylian, Emen Bron..." class="w-full mt-1 px-3 py-2 rounded-lg bg-[#14171f] border border-[#323949] focus:border-[#c53131] focus:outline-none text-sm text-white" />
+            <input id="builder-char-name-input" name="characterName" type="text" required aria-invalid="${showNameErr ? 'true' : 'false'}" value="${escHtml(ch.name)}" oninput="state.builder.char.name=this.value; if(this.value.trim()){state.builderNameError=false; this.style.borderColor='';}" placeholder="e.g. Kylian, Emen Bron..." class="w-full mt-1 px-3 py-2 rounded-lg bg-[#14171f] border ${showNameErr ? 'border-rose-500' : 'border-[#323949]'} focus:border-[#c53131] focus:outline-none text-sm text-white" />
+            ${showNameErr ? `<p class="text-[11px] text-rose-400 font-semibold mt-1">Please enter a character name.</p>` : ''}
           </div>
           <div>
             <label for="builder-char-level-select" class="text-xs font-semibold text-slate-300">Character Level (1–20)</label>
@@ -15007,9 +15132,12 @@ function renderBuilderView() {
     const race = getRaceObj(ch.raceKey);
     const subrace = getSubraceObj(race, ch.subraceKey);
     const needsChoice2 = (race.abilityBonuses && race.abilityBonuses.CHOICE_2) || (subrace && subrace.abilityBonuses && subrace.abilityBonuses.CHOICE_2);
+    const seenTraitNames = new Set((race.traits || []).map(t => String(t.name || '').trim().toLowerCase()));
+    const dedupSubTraits = subrace ? (subrace.traits || []).filter(t => !seenTraitNames.has(String(t.name || '').trim().toLowerCase())) : [];
+    const totalTraits = (race.traits || []).length + dedupSubTraits.length;
     stepContent = `
       <div class="ddb-card p-4 space-y-4">
-        <h3 class="text-sm font-bold text-white uppercase tracking-wider">Step 2: Choose Race &amp; Subrace (${DB.races.length} Races Available)</h3>
+        <h2 class="text-sm font-bold text-white uppercase tracking-wider">Step 2: Choose Race &amp; Subrace (${DB.races.length} Races Available)</h2>
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <label class="text-xs font-semibold text-slate-300">Race</label>
@@ -15050,7 +15178,6 @@ function renderBuilderView() {
             <span>Languages: <strong class="text-white">${escHtml((race.languages || ['Common']).join(', '))}</strong></span>
           </div>
           ${(() => {
-            const totalTraits = (race.traits || []).length + (subrace ? (subrace.traits || []).length : 0);
             if (totalTraits === 0) return '';
             const traitsCollapsed = isContainerCollapsed('builder_race_traits');
             return `
@@ -15062,7 +15189,7 @@ function renderBuilderView() {
                 ${traitsCollapsed ? '' : `
                   <div class="space-y-1.5 pt-2">
                     ${(race.traits || []).map(t => `<div><strong class="text-amber-400">${escHtml(t.name)}:</strong> <span class="text-slate-300">${escHtml(t.description)}</span></div>`).join('')}
-                    ${subrace && (subrace.traits || []).map(t => `<div><strong class="text-emerald-400">[${escHtml(subrace.name)}] ${escHtml(t.name)}:</strong> <span class="text-slate-300">${escHtml(t.description)}</span></div>`).join('')}
+                    ${subrace && dedupSubTraits.map(t => `<div><strong class="text-emerald-400">[${escHtml(subrace.name)}] ${escHtml(t.name)}:</strong> <span class="text-slate-300">${escHtml(t.description)}</span></div>`).join('')}
                   </div>
                 `}
               </div>
@@ -15086,7 +15213,7 @@ function renderBuilderView() {
       <div class="ddb-card p-4 space-y-4">
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div>
-            <h3 class="text-sm font-bold text-white uppercase tracking-wider">Step 3: Choose Class, Subclass &amp; Fighting Style</h3>
+            <h2 class="text-sm font-bold text-white uppercase tracking-wider">Step 3: Choose Class, Subclass &amp; Fighting Style</h2>
             <p class="text-[11px] text-slate-400 mt-0.5">Total Character Level: <strong class="text-amber-400">Level ${ch.level}</strong> (Proficiency +${getProfBonus(ch.level)}) &bull; ${escHtml(formatCharacterClassSummary(ch))}</p>
           </div>
           <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold inline-flex items-center justify-center text-center leading-tight ${isScUnlocked ? 'bg-emerald-950/80 border border-emerald-600/60 text-emerald-300' : 'bg-amber-950/80 border border-amber-600/60 text-amber-300'}">
@@ -15142,7 +15269,7 @@ function renderBuilderView() {
             ` : ''}
             <div>
               <div class="flex items-center justify-between">
-                <label class="text-xs font-semibold text-slate-300">Subclass (${(cls.subclasses || []).length} Options)</label>
+                <label class="text-xs font-semibold text-slate-300">Subclass (${(cls.subclasses || []).length} Option${(cls.subclasses || []).length === 1 ? '' : 's'})</label>
                 ${sc ? `<button type="button" onclick="showSubclassModal('${cls.key}', '${sc.key}')" class="text-[11px] font-bold text-amber-400 hover:underline">Inspect All Features &rarr;</button>` : ''}
               </div>
               <select onchange="state.builder.char.subclassKey=this.value; pruneBuilderInvalidSelections(state.builder.char); renderApp();" class="w-full mt-1 px-3 py-2 rounded-lg bg-[#14171f] border border-[#323949] text-sm text-white">
@@ -15212,7 +15339,7 @@ function renderBuilderView() {
                     </div>
                     <div>
                       <div class="flex items-center justify-between">
-                        <label class="text-xs font-semibold text-slate-300">Subclass (${(sCls && sCls.subclasses || []).length} Options)</label>
+                        <label class="text-xs font-semibold text-slate-300">Subclass (${(sCls && sCls.subclasses || []).length} Option${(sCls && sCls.subclasses || []).length === 1 ? '' : 's'})</label>
                         ${sSc ? `<button type="button" onclick="showSubclassModal('${sCls.key}', '${sSc.key}')" class="text-[11px] font-bold text-amber-400 hover:underline">Inspect &rarr;</button>` : ''}
                       </div>
                       <select onchange="updateBuilderSecondaryClass(${sIdx}, 'subclassKey', this.value)" class="w-full mt-1 px-3 py-2 rounded-lg bg-[#14171f] border border-[#323949] text-sm text-white">
@@ -15295,7 +15422,7 @@ function renderBuilderView() {
       <div class="ddb-card p-4 space-y-4">
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div>
-            <h3 class="text-sm font-bold text-white uppercase tracking-wider">Step 4: Ability Scores &amp; Hit Points</h3>
+            <h2 class="text-sm font-bold text-white uppercase tracking-wider">Step 4: Ability Scores &amp; Hit Points</h2>
             <p class="text-[11px] text-slate-400 mt-0.5">
               ${isLocked
                 ? 'Locked to Standard Array (15, 14, 13, 12, 10, 8) — each score is allotted to one ability (selecting a used score swaps them).'
@@ -15363,9 +15490,13 @@ function renderBuilderView() {
   } else if (b.step === 5) {
     const bg = getBackgroundObj(ch.backgroundKey);
     const cls = getClassObj(ch.classKey);
+    const bgSkillSet = new Set((bg && bg.skills) || []);
+    const clsSkillArr = (cls && cls.skillChoices && cls.skillChoices.options) || [];
+    const clsAllSkills = clsSkillArr.includes('any');
+    const clsSkillSet = new Set(clsSkillArr);
     stepContent = `
       <div class="ddb-card p-4 space-y-4">
-        <h3 class="text-sm font-bold text-white uppercase tracking-wider">Step 5: Background, Skill Proficiencies &amp; Feats</h3>
+        <h2 class="text-sm font-bold text-white uppercase tracking-wider">Step 5: Background, Skill Proficiencies &amp; Feats</h2>
         <div>
           <label class="text-xs font-semibold text-slate-300">Background (${DB.backgrounds.length} Available)</label>
           <select onchange="onBuilderBackgroundChange(this.value)" class="w-full mt-1 px-3 py-2 rounded-lg bg-[#14171f] border border-[#323949] text-sm text-white">
@@ -15377,7 +15508,7 @@ function renderBuilderView() {
         </div>
 
         <div>
-          <div class="flex items-center justify-between mb-1.5">
+          <div class="flex items-center justify-between gap-2 flex-wrap mb-1.5">
             <span class="text-xs font-extrabold uppercase tracking-wider text-white">Skill Proficiencies (Selected: ${(ch.skillProfs || []).length})</span>
             <span class="text-[11px] text-slate-400">${escHtml(cls.name)} recommends ${cls.skillChoices ? cls.skillChoices.choose : 2} class skills + background skills</span>
           </div>
@@ -15385,15 +15516,21 @@ function renderBuilderView() {
             ${SKILLS_LIST.map(sk => {
               const isProf = (ch.skillProfs || []).includes(sk.name);
               const isExp = (ch.skillExpertise || []).includes(sk.name);
+              const fromBg = bgSkillSet.has(sk.name);
+              const fromCls = clsAllSkills || clsSkillSet.has(sk.name);
               return `
-                <div class="ddb-card-alt p-2 flex items-center justify-between gap-2">
-                  <label class="flex items-center gap-2 text-xs text-white cursor-pointer truncate">
-                    <input type="checkbox" ${isProf ? 'checked' : ''} onchange="toggleBuilderSkill('${sk.name}')" class="accent-[#c53131]" />
-                    <span class="truncate">${escHtml(sk.name)} <span class="text-[10px] text-slate-400">(${sk.ability})</span></span>
+                <div class="ddb-card-alt p-2 flex items-center justify-between gap-1.5">
+                  <label class="flex items-center gap-2 text-xs text-white cursor-pointer min-w-0 flex-1">
+                    <input type="checkbox" ${isProf ? 'checked' : ''} onchange="toggleBuilderSkill('${sk.name}')" class="accent-[#c53131] shrink-0" />
+                    <span class="truncate">${escHtml(sk.name)} <span class="text-[11px] text-slate-400">(${sk.ability})</span></span>
                   </label>
-                  ${isProf ? `
-                    <button type="button" onclick="toggleBuilderExpertise('${sk.name}')" class="px-1.5 py-0.5 rounded text-[10px] font-bold ${isExp ? 'bg-amber-500 text-black' : 'bg-[#14171f] text-slate-400'}" title="Toggle Expertise (2x Proficiency)">Exp</button>
-                  ` : ''}
+                  <div class="flex items-center gap-1 shrink-0">
+                    ${fromBg ? `<span class="px-1 rounded bg-emerald-950 border border-emerald-500/40 text-[11px] font-bold text-emerald-300" title="Background skill">BG</span>` : ''}
+                    ${fromCls ? `<span class="px-1 rounded bg-amber-950 border border-amber-500/40 text-[11px] font-bold text-amber-300" title="Class option">Class</span>` : ''}
+                    ${isProf ? `
+                      <button type="button" onclick="toggleBuilderExpertise('${sk.name}')" class="px-1.5 py-0.5 rounded text-[11px] font-bold ${isExp ? 'bg-amber-500 text-black' : 'bg-[#14171f] text-slate-400'}" title="Toggle Expertise (2x Proficiency)">Exp</button>
+                    ` : ''}
+                  </div>
                 </div>
               `;
             }).join('')}
@@ -15439,7 +15576,7 @@ function renderBuilderView() {
         <div class="ddb-card p-4 space-y-3">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h3 class="text-sm font-bold text-white uppercase tracking-wider">Starting, Compendium &amp; Custom Equipment (${(ch.inventory || []).length} Selected)</h3>
+              <h2 class="text-sm font-bold text-white uppercase tracking-wider">Starting, Compendium &amp; Custom Equipment (${(ch.inventory || []).length} Selected)</h2>
               <div class="text-[11px] text-slate-400 mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
                 <span class="text-amber-400 font-bold">Gold: ${ch.currency ? ch.currency.gp : 100} gp</span>
                 <span>&bull;</span>
@@ -15494,7 +15631,7 @@ function renderBuilderView() {
           </div>
 
           <div class="relative">
-            <input id="builder-item-search-input" type="text" value="${escHtml(b.itemSearch)}" oninput="updateBuilderItemSearch(this.value)" placeholder="Search ${b.showAllItems ? 'all ${DB.items.length}' : 'proficient'} weapons, armor, packs & magic items to add..." class="w-full px-3 py-2 rounded-lg bg-[#14171f] border border-[#323949] focus:border-[#c53131] focus:outline-none text-xs text-white" />
+            <input id="builder-item-search-input" type="text" value="${escHtml(b.itemSearch)}" oninput="updateBuilderItemSearch(this.value)" placeholder="Search ${b.showAllItems ? `all ${DB.items.length}` : 'proficient'} weapons, armor, packs & magic items to add..." class="w-full px-3 py-2 rounded-lg bg-[#14171f] border border-[#323949] focus:border-[#c53131] focus:outline-none text-xs text-white" />
           </div>
           <div id="builder-item-search-results" class="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-44 overflow-y-auto pr-1">
             ${renderBuilderItemSearchResults(matchingItems)}
@@ -15505,7 +15642,7 @@ function renderBuilderView() {
           <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <div>
               <div class="flex flex-wrap items-center gap-2">
-                <h3 class="text-sm font-bold text-white uppercase tracking-wider">Known / Prepared Spells (${(ch.spells || []).length} Selected)</h3>
+                <h2 class="text-sm font-bold text-white uppercase tracking-wider">Known / Prepared Spells (${(ch.spells || []).length} Selected)</h2>
                 ${spellLimits.canCast && spellLimits.maxLeveledTotal > 0 ? `
                   <span class="px-2 py-0.5 rounded-md text-[11px] border ${spellLimits.currentLeveled >= spellLimits.maxLeveledTotal ? 'bg-emerald-950/60 border-emerald-600/40 text-emerald-300 font-bold' : 'bg-amber-500/10 border-amber-500/30 text-amber-300 font-semibold'}">
                     Total ${escHtml(spellLimits.modeLabel)}: ${spellLimits.currentLeveled}/${spellLimits.maxLeveledTotal}
@@ -15527,7 +15664,7 @@ function renderBuilderView() {
                 const sp = DB.spells.find(x => x.key === sk);
                 return sp ? `
                   <span class="px-2.5 py-1 rounded-lg bg-[#232833] border border-[#384152] text-xs text-white flex items-center gap-1.5">
-                    <span>${escHtml(sp.name)} <span class="text-[10px] text-amber-400">(${sp.level === 0 ? 'C' : 'L'+sp.level})</span></span>
+                    <span>${escHtml(sp.name)} <span class="text-[11px] text-amber-400">(${sp.level === 0 ? 'C' : 'L'+sp.level})</span></span>
                     <button type="button" onclick="builderToggleSpell('${sk}')" class="text-rose-400 font-bold" title="Remove spell">&times;</button>
                   </span>
                 ` : '';
@@ -15537,7 +15674,7 @@ function renderBuilderView() {
 
           ${spellLimits.canCast ? `
             <div class="flex items-center justify-between gap-2 bg-[#14171f] border border-[#2a303c] rounded-lg px-2.5 py-1.5">
-              <label class="text-[10px] font-extrabold uppercase tracking-wider text-white shrink-0">Spell Level</label>
+              <label class="text-[11px] font-extrabold uppercase tracking-wider text-white shrink-0">Spell Level</label>
               <div class="flex items-center gap-1.5 flex-1 sm:flex-initial justify-end">
                 <select onchange="state.builder.spellLevelFilter=this.value; renderApp();" class="w-full sm:w-auto h-8 px-2.5 rounded-lg bg-[#1b1f27] border ${bSpellLvl !== 'all' ? 'border-[#c53131] text-white' : 'border-[#323949] text-slate-200'} text-xs font-bold focus:outline-none">
                   <option value="all" ${bSpellLvl === 'all' ? 'selected' : ''}>All Unlocked (${(ch.spells || []).length}/${spellLimits.maxCantrips + spellLimits.maxLeveledTotal})</option>
@@ -15548,7 +15685,7 @@ function renderBuilderView() {
                     return `<option value="${l}" ${bSpellLvl === l ? 'selected' : ''}>${l === '0' ? 'Cantrips' : 'Level ' + l} (${cur}/${cap} Selected)</option>`;
                   }).join('')}
                 </select>
-                ${bSpellLvl !== 'all' ? `<button type="button" onclick="state.builder.spellLevelFilter='all'; renderApp();" class="h-8 px-2 rounded bg-[#232833] text-[10px] font-bold text-slate-300 shrink-0">Reset</button>` : ''}
+                ${bSpellLvl !== 'all' ? `<button type="button" onclick="state.builder.spellLevelFilter='all'; renderApp();" class="h-8 px-2 rounded bg-[#232833] text-[11px] font-bold text-slate-300 shrink-0">Reset</button>` : ''}
               </div>
             </div>
           ` : ''}
@@ -15564,6 +15701,10 @@ function renderBuilderView() {
 
   return `
     <div class="space-y-4">
+      <div class="flex items-center justify-between gap-2">
+        <h1 class="font-fantasy-title text-lg sm:text-2xl font-black text-white">${b.isEdit ? `Edit: ${escHtml(ch.name || 'Character')}` : 'Character Creator'}</h1>
+        <span class="ui-chip-muted ui-num">Step ${b.step} of 6</span>
+      </div>
       <div class="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
         ${steps.map(s => `
           <button type="button" onclick="state.builder.step=${s.n}; renderApp();" class="h-9 px-2 sm:px-3 rounded-lg text-xs font-bold inline-flex items-center justify-center truncate ${b.step === s.n ? 'bg-[#c53131] text-white shadow' : 'bg-[#1b1f27] border border-[#2e3543] text-slate-300 hover:text-white'}">
@@ -15582,7 +15723,7 @@ function renderBuilderView() {
         </div>
         <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
           ${b.step > 1 ? `<button type="button" onclick="state.builder.step--; renderApp();" class="h-9 px-3 sm:px-4 rounded-xl bg-[#232833] hover:bg-[#2e3543] border border-[#323949] text-xs font-bold text-white"><span class="sm:hidden">&larr; Prev</span><span class="hidden sm:inline">&larr; Previous</span></button>` : ''}
-          ${b.step < 6 ? `<button type="button" onclick="state.builder.step++; renderApp();" class="h-9 px-3.5 sm:px-5 rounded-xl ddb-btn-primary text-xs font-bold"><span class="sm:hidden">Next &rarr;</span><span class="hidden sm:inline">Next Step &rarr;</span></button>` : ''}
+          ${b.step < 6 ? `<button type="button" onclick="stepBuilderTo(${b.step + 1})" class="h-9 px-3.5 sm:px-5 rounded-xl ddb-btn-primary text-xs font-bold"><span class="sm:hidden">Next &rarr;</span><span class="hidden sm:inline">Next Step &rarr;</span></button>` : ''}
           <button type="button" onclick="saveBuiltCharacter()" class="h-9 px-3.5 sm:px-5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-extrabold text-white shadow whitespace-nowrap"><span class="sm:hidden">${b.isEdit ? 'Save' : 'Create'}</span><span class="hidden sm:inline">${b.isEdit ? 'Save Changes' : 'Finish & Create'}</span></button>
         </div>
       </div>
@@ -16570,7 +16711,7 @@ function renderBuilderSpellSearchResults(precomputedList) {
   }
   const matchingSpells = precomputedList || getBuilderMatchingSpells();
   if (matchingSpells.length === 0) {
-    return `<div class="col-span-2 p-4 text-center text-xs text-slate-400">No spells match your filter for unlocked spell levels. ${filterByClass ? 'Tap "Show All" above to search off-class spells.' : ''}</div>`;
+    return `<div class="col-span-2 p-4 text-center text-xs text-slate-400">No spells match your filter for unlocked spell levels. ${filterByClass ? 'Tap the "Class Filter" button above to search off-class spells.' : ''}</div>`;
   }
   let bannerHtml = '';
   if (sq && !matchingSpells.some(s => matchesExactMultiWord(sq, s.name, s.school))) {
@@ -16831,13 +16972,34 @@ function cancelCharacterBuilder() {
   renderApp();
 }
 
+function stepBuilderTo(nextStep) {
+  const b = state.builder;
+  if (!b) return;
+  if (b.step === 1 && nextStep > 1 && (!b.char || !b.char.name || !b.char.name.trim())) {
+    state.builderNameError = true;
+    showStatusToast('Enter a character name before continuing.', { isError: true });
+    renderApp();
+    setTimeout(() => { document.getElementById('builder-char-name-input')?.focus(); }, 20);
+    return;
+  }
+  state.builderNameError = false;
+  b.step = Math.max(1, Math.min(6, Number(nextStep) || 1));
+  renderApp();
+}
+
 function saveBuiltCharacter() {
   const b = state.builder;
   if (!b) return;
   const ch = b.char;
   if (!ch.name || !ch.name.trim()) {
-    ch.name = 'Unnamed Adventurer';
+    state.builderNameError = true;
+    b.step = 1;
+    showStatusToast('Enter a character name before saving.', { isError: true });
+    renderApp();
+    setTimeout(() => { document.getElementById('builder-char-name-input')?.focus(); }, 20);
+    return;
   }
+  state.builderNameError = false;
   ch.updatedAt = Date.now();
   if (state.vaultSync && state.vaultSync.nickname) ch.updatedBy = state.vaultSync.nickname;
   const idx = state.characters.findIndex(x => x.id === ch.id);
@@ -16845,7 +17007,7 @@ function saveBuiltCharacter() {
     state.characters[idx] = ch;
   } else {
     if (state.characters.length >= GUARDRAIL_CONFIG.MAX_CHARACTERS) {
-      showStatusToast(`Cannot save new character: maximum limit of ${GUARDRAIL_CONFIG.MAX_CHARACTERS} characters reached.`);
+      showStatusToast(`Cannot save new character: maximum limit of ${GUARDRAIL_CONFIG.MAX_CHARACTERS} characters reached.`, { isError: true });
       return;
     }
     state.characters.push(ch);
@@ -17711,10 +17873,12 @@ function getSheetNonCombatSubclassFeatures(sc, ch) {
 
 function getSheetAllRaceTraits(race, sr) {
   const result = [];
+  const seen = new Set();
   if (race && Array.isArray(race.traits)) {
     race.traits.forEach(t => {
       const norm = (t.name || '').trim().toLowerCase().replace(/\.$/, '');
-      if (!SHEET_BUILDER_META_PLACEHOLDERS.has(norm)) {
+      if (norm && !SHEET_BUILDER_META_PLACEHOLDERS.has(norm) && !seen.has(norm)) {
+        seen.add(norm);
         result.push({
           name: t.name,
           description: t.description,
@@ -17728,7 +17892,8 @@ function getSheetAllRaceTraits(race, sr) {
   if (sr && Array.isArray(sr.traits)) {
     sr.traits.forEach(t => {
       const norm = (t.name || '').trim().toLowerCase().replace(/\.$/, '');
-      if (!SHEET_BUILDER_META_PLACEHOLDERS.has(norm)) {
+      if (norm && !SHEET_BUILDER_META_PLACEHOLDERS.has(norm) && !seen.has(norm)) {
+        seen.add(norm);
         result.push({
           name: t.name,
           description: t.description,
@@ -17785,7 +17950,7 @@ function renderCollapsibleFeatureCard(itemKey, titleHtml, subtitleHtml, descript
         <div class="px-3 pb-3 pt-2 border-t border-[#2a303c] space-y-2">
           <div class="text-xs text-slate-300 leading-relaxed whitespace-pre-line">${escHtml(description)}</div>
           <div class="flex justify-end">
-            <button type="button" onclick="event.stopPropagation(); copyToRoll20(formatRoll20Macro('${cleanTitle}', {'Description': '${cleanDesc}'}, 'feature'))" class="px-2.5 py-1 rounded bg-[#c53131] hover:bg-[#df3b3b] text-[10px] font-bold text-white transition-colors">Copy to R20</button>
+            <button type="button" onclick="event.stopPropagation(); copyToRoll20(formatRoll20Macro('${cleanTitle}', {'Description': '${cleanDesc}'}, 'feature'))" class="px-2.5 py-1 rounded bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-[11px] font-bold text-slate-200 hover:text-white transition-colors">Copy to R20</button>
           </div>
         </div>
       ` : ""}
@@ -17940,25 +18105,25 @@ function renderCharacterSheetView(ch, opts) {
               return `
                 <div class="ddb-card-alt p-2 sm:p-2.5 flex flex-col sm:flex-row items-center sm:justify-between text-center sm:text-left gap-1">
                   <div class="min-w-0">
-                    <div class="text-[9.5px] font-bold uppercase tracking-wider text-slate-400 leading-none">Passive</div>
+                    <div class="text-[11px] font-bold uppercase tracking-wider text-slate-400 leading-none">Passive</div>
                     <div class="text-[11px] sm:text-xs font-bold text-slate-200 mt-0.5"><span class="sm:hidden">Perc.</span><span class="hidden sm:inline">Perception</span></div>
-                    ${pMod !== 0 || obsBonus ? `<div class="text-[9px] sm:text-[10px] text-amber-400 font-semibold">${pMod > 0 ? '+5 Adv' : (pMod < 0 ? '-5 Dis' : '')}${obsBonus ? ' +5 Obs' : ''}</div>` : ''}
+                    ${pMod !== 0 || obsBonus ? `<div class="text-[11px] text-amber-400 font-semibold">${pMod > 0 ? '+5 Adv' : (pMod < 0 ? '-5 Dis' : '')}${obsBonus ? ' +5 Obs' : ''}</div>` : ''}
                   </div>
                   <span class="text-base sm:text-lg font-extrabold text-white shrink-0">${10 + percBonus + pMod + obsBonus}</span>
                 </div>
                 <div class="ddb-card-alt p-2 sm:p-2.5 flex flex-col sm:flex-row items-center sm:justify-between text-center sm:text-left gap-1">
                   <div class="min-w-0">
-                    <div class="text-[9.5px] font-bold uppercase tracking-wider text-slate-400 leading-none">Passive</div>
+                    <div class="text-[11px] font-bold uppercase tracking-wider text-slate-400 leading-none">Passive</div>
                     <div class="text-[11px] sm:text-xs font-bold text-slate-200 mt-0.5"><span class="sm:hidden">Inv.</span><span class="hidden sm:inline">Investigation</span></div>
-                    ${iMod !== 0 || obsBonus ? `<div class="text-[9px] sm:text-[10px] text-amber-400 font-semibold">${iMod > 0 ? '+5 Adv' : (iMod < 0 ? '-5 Dis' : '')}${obsBonus ? ' +5 Obs' : ''}</div>` : ''}
+                    ${iMod !== 0 || obsBonus ? `<div class="text-[11px] text-amber-400 font-semibold">${iMod > 0 ? '+5 Adv' : (iMod < 0 ? '-5 Dis' : '')}${obsBonus ? ' +5 Obs' : ''}</div>` : ''}
                   </div>
                   <span class="text-base sm:text-lg font-extrabold text-white shrink-0">${10 + invBonus + iMod + obsBonus}</span>
                 </div>
                 <div class="ddb-card-alt p-2 sm:p-2.5 flex flex-col sm:flex-row items-center sm:justify-between text-center sm:text-left gap-1">
                   <div class="min-w-0">
-                    <div class="text-[9.5px] font-bold uppercase tracking-wider text-slate-400 leading-none">Passive</div>
+                    <div class="text-[11px] font-bold uppercase tracking-wider text-slate-400 leading-none">Passive</div>
                     <div class="text-[11px] sm:text-xs font-bold text-slate-200 mt-0.5"><span class="sm:hidden">Ins.</span><span class="hidden sm:inline">Insight</span></div>
-                    ${insMod !== 0 ? `<div class="text-[9px] sm:text-[10px] text-amber-400 font-semibold">${insMod > 0 ? '+5 Adv' : '-5 Dis'}</div>` : ''}
+                    ${insMod !== 0 ? `<div class="text-[11px] text-amber-400 font-semibold">${insMod > 0 ? '+5 Adv' : '-5 Dis'}</div>` : ''}
                   </div>
                   <span class="text-base sm:text-lg font-extrabold text-white shrink-0">${10 + insBonus + insMod}</span>
                 </div>
@@ -18249,16 +18414,20 @@ function renderCharacterSheetView(ch, opts) {
 
         ${showWeaponsSection ? `
         <div class="ddb-card p-3 sm:p-4 space-y-2.5">
-          <div onclick="toggleContainerCollapse('sec_weapon_attacks')" class="flex items-center justify-between gap-2 border-b border-[#2a303c] pb-2 collapsible-header" role="button" tabindex="0">
+          <div onclick="toggleContainerCollapse('sec_weapon_attacks')" class="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 sm:gap-2 border-b border-[#2a303c] pb-2 collapsible-header" role="button" tabindex="0">
             <div class="flex items-center gap-1.5 sm:gap-2 min-w-0">
               <span class="text-xs font-extrabold uppercase tracking-wider text-white truncate">${activeFilter === 'Bonus Action' ? 'Off-Hand &amp; Martial Arts' : 'Weapon Attacks'}</span>
               ${renderActionTypeBadge(activeFilter === 'Bonus Action' ? 'Bonus Action' : 'Action')}
             </div>
-            <div class="flex items-center gap-1.5 shrink-0">
-              <span id="crit-damage-status-badge" role="button" tabindex="0" onclick="toggleCritDamageActive(event)" title="Auto-activates on Natural 20 in rollDiceExpr (click to toggle manually)" class="${state.critDamageActive ? 'px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-500/60 text-[10px] font-extrabold text-emerald-300 uppercase tracking-wider cursor-pointer transition-colors' : 'px-2 py-0.5 rounded bg-[#14171f] hover:bg-[#232833] border border-[#323949] text-[10px] font-bold text-slate-400 uppercase tracking-wider cursor-pointer transition-colors'}">${state.critDamageActive ? 'Crit Damage: ON (Nat 20)' : 'Crit Damage: Auto'}</span>
-              <span class="text-[11px] sm:text-xs font-bold text-amber-400 shrink-0"><span class="sm:hidden">${attacksPerAction} Atk</span><span class="hidden sm:inline">${attacksPerAction} Atk/Act</span></span>
-              ${uiSheetEditBtn(ch.id, 'combat', 'Combat Options')}
-              ${uiChevronSvg(!isContainerCollapsed('sec_weapon_attacks'))}
+            <div class="flex items-center justify-between sm:justify-end gap-1.5 shrink-0">
+              <div class="flex items-center gap-1.5">
+                <span id="crit-damage-status-badge" role="button" tabindex="0" onclick="toggleCritDamageActive(event)" title="Auto-activates on Natural 20 in rollDiceExpr (click to toggle manually)" class="${state.critDamageActive ? 'px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-500/60 text-[11px] font-extrabold text-emerald-300 uppercase tracking-wider cursor-pointer transition-colors' : 'px-2 py-0.5 rounded bg-[#14171f] hover:bg-[#232833] border border-[#323949] text-[11px] font-bold text-slate-400 uppercase tracking-wider cursor-pointer transition-colors'}">${state.critDamageActive ? 'Crit Damage: ON (Nat 20)' : 'Crit Damage: Auto'}</span>
+                <span class="text-[11px] sm:text-xs font-bold text-amber-400 shrink-0"><span class="sm:hidden">${attacksPerAction} Atk</span><span class="hidden sm:inline">${attacksPerAction} Atk/Act</span></span>
+              </div>
+              <div class="flex items-center gap-1.5 shrink-0">
+                ${uiSheetEditBtn(ch.id, 'combat', 'Combat Options')}
+                ${uiChevronSvg(!isContainerCollapsed('sec_weapon_attacks'))}
+              </div>
             </div>
           </div>
           ${isContainerCollapsed('sec_weapon_attacks') ? '' : `
@@ -18416,7 +18585,7 @@ function renderCharacterSheetView(ch, opts) {
                         </div>
                       ` : ''}
                       <div class="flex justify-end">
-                        <button type="button" onclick="copyToRoll20(formatRoll20Macro('${escJsAttr(w.name)}', {'Attack': '${fmtMod(toHit)}', 'Damage': '${escJsAttr(dmgDie + modSign + ' ' + dmgType)}'}, 'attack'))" class="px-2.5 py-1 rounded bg-[#c53131] hover:bg-[#df3b3b] text-[10px] font-bold text-white">Copy to R20</button>
+                        <button type="button" onclick="copyToRoll20(formatRoll20Macro('${escJsAttr(w.name)}', {'Attack': '${fmtMod(toHit)}', 'Damage': '${escJsAttr(dmgDie + modSign + ' ' + dmgType)}'}, 'attack'))" class="px-2.5 py-1 rounded bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-[11px] font-bold text-slate-200 hover:text-white transition-colors">Copy to R20</button>
                       </div>
                     </div>
                   ` : ''}
@@ -18557,7 +18726,7 @@ function renderCharacterSheetView(ch, opts) {
           </div>
           ${isContainerCollapsed('sec_equipment') ? '' : `
           <div class="divide-y divide-[#262b36]">
-            ${(ch.inventory || []).length === 0 ? `<div class="p-6 text-center text-xs text-slate-400">Inventory is empty. Tap "+ Compendium" or "+ Custom Item" to add gear.</div>` : (ch.inventory || []).map((inv, idx) => {
+            ${(ch.inventory || []).length === 0 ? `<div class="p-6 text-center text-xs text-slate-400">Inventory is empty. Tap "+ Compendium Item" or "+ Custom Item" above to add gear.</div>` : (ch.inventory || []).map((inv, idx) => {
               const comp = DB.items.find(x => x.name.toLowerCase() === (inv.name || '').toLowerCase()) || {};
               const mech = parseItemMechanics(inv, comp);
               const dmg = inv.damage || comp.damage;
@@ -19028,7 +19197,7 @@ function renderCharacterSheetView(ch, opts) {
             <div class="space-y-2">
               ${(ch.journalEntries || []).length === 0 ? `
                 <div class="p-3 rounded-lg bg-[#14171f]/60 border border-[#262c3a] text-[11px] text-slate-400 text-center">
-                  No saved journal entries yet. Write your session notes above and click <strong class="text-amber-300">Save</strong> to track them by date.
+                  No saved journal entries yet. Tap <strong class="text-amber-300">+ New Entry</strong> above to write session notes by date.
                 </div>
               ` : `
                 <div class="space-y-2">
@@ -19099,7 +19268,7 @@ function renderCharacterSheetView(ch, opts) {
           </div>
           ${isContainerCollapsed('sec_creatures') ? '' : `
             <div class="space-y-2.5">
-              ${(ch.creatures || []).length === 0 ? `<div class="ddb-card-alt p-5 text-center text-xs text-slate-400">No creatures attached yet. Browse Monsters in Search and click "+ Attach to Character".</div>` : (ch.creatures || []).map((cName, idx) => {
+              ${(ch.creatures || []).length === 0 ? `<div class="ddb-card-alt p-5 text-center text-xs text-slate-400">No creatures attached yet. Tap "+ Browse Bestiary" above and choose "+ Attach to Character (Extras)".</div>` : (ch.creatures || []).map((cName, idx) => {
                 const m = DB.monsters.find(x => x.name.toLowerCase() === cName.toLowerCase()) || {
                   name: cName,
                   size: 'Medium',
@@ -19239,33 +19408,33 @@ function renderCharacterSheetView(ch, opts) {
         ` : `
           <!-- 5 FUNDAMENTAL VITALS -->
           <div class="grid grid-cols-5 gap-1.5 sm:gap-2 text-center items-stretch">
-            <button type="button" onclick="openHpModal('${safeChId}')" class="ddb-card-alt p-1.5 sm:p-2 min-h-[3.6rem] hover:border-emerald-500 flex flex-col items-center justify-between">
-              <span class="text-[9px] text-slate-400 font-extrabold uppercase tracking-wider">HP</span>
-              <span class="ui-num text-xs sm:text-base font-extrabold text-emerald-400 leading-tight truncate w-full">${curHpVal}/${maxHpVal}${ch.tempHp ? `+${ch.tempHp}` : ''}</span>
+            <button type="button" onclick="openHpModal('${safeChId}')" class="ddb-card-alt p-1.5 sm:p-2 min-h-[3.6rem] border-emerald-500/40 hover:border-emerald-400 flex flex-col items-center justify-between cursor-pointer">
+              <span class="text-[11px] text-slate-400 font-extrabold uppercase tracking-wider">HP</span>
+              <span class="ui-num text-xs sm:text-base font-extrabold ${hpPctVal > 50 ? 'text-emerald-400' : (hpPctVal > 25 ? 'text-amber-400' : 'text-rose-400')} leading-tight truncate w-full">${curHpVal}/${maxHpVal}${ch.tempHp ? `+${ch.tempHp}` : ''}</span>
               <div class="ui-hp-track"><div class="ui-hp-fill ${hpBarColor}" style="width:${hpPctVal}%"></div></div>
             </button>
-            <div class="ddb-card-alt p-1.5 sm:p-2 min-h-[3.6rem] flex flex-col items-center justify-between">
-              <span class="text-[9px] text-slate-400 font-extrabold uppercase tracking-wider">AC</span>
+            <div class="p-1.5 sm:p-2 min-h-[3.6rem] rounded-lg bg-[#14171f]/80 border border-[#262c3a] flex flex-col items-center justify-between">
+              <span class="text-[11px] text-slate-400 font-extrabold uppercase tracking-wider">AC</span>
               <span class="ui-num text-base sm:text-lg font-extrabold text-white leading-tight">${ac}</span>
-              <span class="text-[9px] text-slate-500 leading-none">Armor</span>
+              <span class="text-[11px] text-slate-400 leading-none">Armor</span>
             </div>
-            <button type="button" onclick="rollDiceExpr('Initiative', 'Initiative', 20, 1, ${initBonus}, '${advEngine.initiative.state}', '${escJsAttr(advEngine.initiative.state === 'adv' ? advEngine.initiative.adv.join(', ') : advEngine.initiative.dis.join(', '))}')" class="ddb-card-alt p-1.5 sm:p-2 min-h-[3.6rem] hover:border-[#c53131] flex flex-col items-center justify-between">
-              <span class="text-[9px] text-slate-400 font-extrabold uppercase tracking-wider">INIT</span>
+            <button type="button" onclick="rollDiceExpr('Initiative', 'Initiative', 20, 1, ${initBonus}, '${advEngine.initiative.state}', '${escJsAttr(advEngine.initiative.state === 'adv' ? advEngine.initiative.adv.join(', ') : advEngine.initiative.dis.join(', '))}')" class="ddb-card-alt p-1.5 sm:p-2 min-h-[3.6rem] border-amber-500/40 hover:border-[#c53131] flex flex-col items-center justify-between cursor-pointer">
+              <span class="text-[11px] text-slate-400 font-extrabold uppercase tracking-wider">INIT</span>
               <div class="flex items-center justify-center gap-0.5">
                 <span class="ui-num text-base sm:text-lg font-extrabold text-amber-400 leading-tight">${fmtMod(initBonus)}</span>
                 ${renderAdvDisBadge(advEngine.initiative, true)}
               </div>
-              <span class="text-[9px] text-slate-500 leading-none">Roll</span>
+              <span class="text-[11px] text-amber-300 leading-none">Roll</span>
             </button>
-            <div class="ddb-card-alt p-1.5 sm:p-2 min-h-[3.6rem] flex flex-col items-center justify-between">
-              <span class="text-[9px] text-slate-400 font-extrabold uppercase tracking-wider">SPD</span>
+            <div class="p-1.5 sm:p-2 min-h-[3.6rem] rounded-lg bg-[#14171f]/80 border border-[#262c3a] flex flex-col items-center justify-between">
+              <span class="text-[11px] text-slate-400 font-extrabold uppercase tracking-wider">SPD</span>
               <span class="ui-num text-sm sm:text-base font-extrabold text-white leading-tight">${(ch.customSpeeds && ch.customSpeeds.walk !== null && ch.customSpeeds.walk !== undefined) ? ch.customSpeeds.walk : race.speed}ft</span>
-              <span class="text-[9px] text-slate-500 leading-none">Walk</span>
+              <span class="text-[11px] text-slate-400 leading-none">Walk</span>
             </div>
-            <button type="button" onclick="toggleCharInspiration('${safeChId}')" class="ddb-card-alt p-1.5 sm:p-2 min-h-[3.6rem] hover:border-amber-400 flex flex-col items-center justify-between ${ch.inspiration ? 'border-amber-400 bg-amber-950/20' : ''}">
-              <span class="text-[9px] text-slate-400 font-extrabold uppercase tracking-wider">INSP</span>
-              <span class="text-xs sm:text-sm font-extrabold ${ch.inspiration ? 'text-amber-400' : 'text-slate-500'} leading-tight">${ch.inspiration ? 'ON' : 'OFF'}</span>
-              <span class="text-[9px] text-slate-500 leading-none">Heroic</span>
+            <button type="button" onclick="toggleCharInspiration('${safeChId}')" class="ddb-card-alt p-1.5 sm:p-2 min-h-[3.6rem] hover:border-amber-400 flex flex-col items-center justify-between cursor-pointer ${ch.inspiration ? 'border-amber-400 bg-amber-950/20' : ''}">
+              <span class="text-[11px] text-slate-400 font-extrabold uppercase tracking-wider">INSP</span>
+              <span class="text-xs sm:text-sm font-extrabold ${ch.inspiration ? 'text-amber-400' : 'text-slate-400'} leading-tight">${ch.inspiration ? 'ON' : 'OFF'}</span>
+              <span class="text-[11px] text-amber-300 leading-none">Toggle</span>
             </button>
           </div>
         `}
@@ -19328,7 +19497,7 @@ function renderCharacterSheetView(ch, opts) {
       <!-- Mobile Portrait & 1-Column Full Width Horizontal Pill Tabs -->
       <div class="ui-pill-strip ${useDualView ? 'single-only-when-dual' : ''}" role="tablist" aria-label="Character Sheet Sections">
         ${SHEET_SECTIONS.map(sec => `
-          <button type="button" role="tab" aria-selected="${state.sheetSection === sec.id}" onclick="state.sheetSection='${sec.id}'; state.openSheetDrawer=null; renderApp();" class="ui-pill ${state.sheetSection === sec.id ? 'active' : ''}">
+          <button type="button" role="tab" aria-selected="${state.sheetSection === sec.id}" onclick="state.sheetSection='${sec.id}'; state.openSheetDrawer=null; renderApp(); scrollActivePillIntoView();" class="ui-pill ${state.sheetSection === sec.id ? 'active' : ''}">
             ${escHtml(sec.shortLabel)}
           </button>
         `).join('')}
@@ -19901,7 +20070,7 @@ function renderInlineCharInvDetails(ch, inv, comp, idx) {
           ` : ''}
         </div>
         <div class="flex items-center gap-1.5 flex-wrap">
-          <button type="button" onclick="copyCharInvItemToRoll20('${escJsAttr(ch.id)}', ${idx})" class="px-2.5 py-1 rounded bg-[#c53131] hover:bg-[#df3b3b] font-bold text-white transition-colors">Copy to R20</button>
+          <button type="button" onclick="copyCharInvItemToRoll20('${escJsAttr(ch.id)}', ${idx})" class="px-2.5 py-1 rounded bg-[#232833] hover:bg-[#2e3543] border border-[#384152] font-bold text-slate-200 hover:text-white transition-colors">Copy to R20</button>
           <button type="button" onclick="openCustomItemModal('${escJsAttr(ch.id)}', ${idx})" class="px-2.5 py-1 rounded bg-[#232833] hover:bg-[#2e3543] border border-[#384152] font-bold text-amber-300">Edit</button>
           <button type="button" onclick="removeCharItem('${escJsAttr(ch.id)}', ${idx})" class="px-2.5 py-1 rounded bg-rose-950/70 hover:bg-rose-900 border border-rose-700/50 font-bold text-rose-200">Remove</button>
         </div>
@@ -20559,7 +20728,7 @@ function renderSheetSpellsResultsListHtml(ch) {
   return `
     ${sheetFuzzyBannerHtml}
     ${renderMagicItemSpellsSectionHtml(ch, filteredItemSpells, magicBenefits, spellDc, spellAttack)}
-    ${(Object.keys(groupedByLevel).length === 0 && filteredItemSpells.length === 0) ? `<div class="ddb-card p-6 text-center text-xs text-slate-400">No spells in this view. Equip/attune a spellcasting Magic Item (such as Ring of Animal Influence) or tap "Manage Spells" to add spells from the Compendium.</div>` : Object.keys(groupedByLevel).sort((a,b)=>Number(a)-Number(b)).map(lvlStr => {
+    ${(Object.keys(groupedByLevel).length === 0 && filteredItemSpells.length === 0) ? `<div class="ddb-card p-6 text-center text-xs text-slate-400">No spells in this view. Equip/attune a spellcasting Magic Item or tap "+ Spells" / "Manage Spells" above to add spells from the Compendium.</div>` : Object.keys(groupedByLevel).sort((a,b)=>Number(a)-Number(b)).map(lvlStr => {
       const lvl = Number(lvlStr);
       const spList = groupedByLevel[lvlStr];
       const baseCount = spList.filter(x => !x.isUpcast).length;
@@ -21072,7 +21241,7 @@ function renderInlineCustomItemFormHtml() {
     <div class="inline-drawer-panel p-4 space-y-3">
       <div class="flex items-center justify-between border-b border-[#2a303c] pb-2">
         <div>
-          <h4 class="text-sm font-extrabold text-amber-400">${isEdit ? `Edit Item: ${escHtml(item.name || 'Equipment')}` : 'Interactive Custom Item Creator'}</h4>
+          <h3 class="text-sm font-extrabold text-amber-400">${isEdit ? `Edit Item: ${escHtml(item.name || 'Equipment')}` : 'Interactive Custom Item Creator'}</h3>
           <p class="text-[11px] text-slate-400">Configure weapon dice, armor AC, magical bonuses &amp; properties inline</p>
         </div>
         <button type="button" onclick="state.openInvDrawer=null; state.openBuilderCustomItem=false; renderApp();" class="px-2.5 py-1 rounded bg-[#232833] text-xs font-bold text-slate-300 hover:text-white">Collapse &#x25B4;</button>
@@ -21918,9 +22087,9 @@ function renderSettingsTab() {
   return `
     <div class="space-y-4">
       ${renderTabIntroBannerHtml({
-        eyebrow: 'Sync & Appearance',
         title: 'Settings',
-        description: 'Pair devices with zero-server P2P sync or offline QR codes, and customize your app theme.'
+        description: 'Pair devices with zero-server P2P sync or offline QR codes, and customize your app theme.',
+        actionsHtml: `<button type="button" onclick="openHelpModal()" class="h-8 sm:h-9 px-3 rounded-lg bg-[#14171f] hover:bg-[#232833] border border-[#323949] text-xs font-bold text-amber-300 inline-flex items-center gap-1.5" title="Keyboard shortcuts &amp; quick guide (?)" aria-label="Help and shortcuts"><span>? Help</span></button>`
       })}
       <!-- 1. ARCANE VAULT SYNC (SUMMARY-OPEN) -->
       <div id="settings-sync-section" class="ddb-card overflow-hidden">
@@ -24688,9 +24857,14 @@ const __HESAVI_GLOBALS = {
   setGroupFeaturesExpanded,
   setListingsSubFilter,
   setModalSpellLevelFilter,
+  setRestDrawerMode,
   setSearchFilterField,
   setSheetSpellLevelFilter,
   setShortRestDiceCount,
+  filterSheetEditModalOptions,
+  openHelpModal,
+  scrollActivePillIntoView,
+  stepBuilderTo,
   sheetModalSetBackground,
   sheetModalSetExtraAttacks,
   sheetModalSetFightingStyle,

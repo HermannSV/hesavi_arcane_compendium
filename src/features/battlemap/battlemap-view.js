@@ -1709,9 +1709,21 @@ export function mountBattlemapView(container, initialSess, app) {
   canvasEl?.addEventListener('wheel', onWheel, { passive: false });
   document.addEventListener('keydown', onKeyDown);
 
+  let lastWrapW = wrapEl ? wrapEl.clientWidth : 0;
+  let lastWrapH = wrapEl ? wrapEl.clientHeight : 0;
   let resizeObserver = null;
   if (typeof ResizeObserver === 'function' && wrapEl) {
-    resizeObserver = new ResizeObserver(() => scheduleDraw());
+    resizeObserver = new ResizeObserver(() => {
+      const nextW = wrapEl ? wrapEl.clientWidth : 0;
+      const nextH = wrapEl ? wrapEl.clientHeight : 0;
+      if (cam.initializedForMapId && lastWrapW >= 20 && lastWrapH >= 20 && nextW >= 20 && nextH >= 20) {
+        cam.x += (nextW - lastWrapW) / 2;
+        cam.y += (nextH - lastWrapH) / 2;
+      }
+      lastWrapW = nextW;
+      lastWrapH = nextH;
+      scheduleDraw();
+    });
     resizeObserver.observe(wrapEl);
   }
 

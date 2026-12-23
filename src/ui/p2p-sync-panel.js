@@ -481,11 +481,11 @@ function renderPanel(root, app) {
         : '';
 
   root.innerHTML = `
-    <div class="ddb-card-alt p-4 border-2 border-emerald-500/40 bg-gradient-to-b from-[#131d1a] to-[#151820] space-y-3">
+    <div class="ddb-card-alt p-4 border-2 border-emerald-500/40 space-y-3" style="background: linear-gradient(180deg, color-mix(in srgb, #10b981 10%, var(--ddb-card-alt)) 0%, var(--ddb-card) 100%);">
       <div class="flex flex-wrap items-start justify-between gap-2">
         <div class="space-y-0.5">
           <div class="flex items-center gap-2 flex-wrap">
-            <span class="px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-500/40 text-[10px] font-extrabold uppercase tracking-wider text-emerald-300">P2P &bull; No Account</span>
+            <span class="px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-500/40 text-[11px] font-extrabold uppercase tracking-wider text-emerald-300">P2P &bull; No Account</span>
             <h3 class="text-sm font-extrabold text-white">Live Device-to-Device Sync</h3>
           </div>
           <p class="text-xs text-slate-300 leading-relaxed">
@@ -519,14 +519,14 @@ function renderPanel(root, app) {
         </div>
       ` : ''}
 
-      <div class="pt-2 border-t border-[#2a303c] flex flex-wrap items-center gap-2">
+      <div class="pt-2 border-t border-[#2a303c] ui-p2p-actions">
         <button type="button" id="hesavi-offline-toggle-btn" class="px-3 py-1.5 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-[11px] font-bold text-sky-300">Offline Local Wi-Fi / QR</button>
         <button type="button" id="hesavi-snap-export-btn" class="px-3 py-1.5 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-[11px] font-bold text-slate-200">Export Backup (.hesavi-sync)</button>
-        <label class="px-3 py-1.5 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-[11px] font-bold text-slate-200 cursor-pointer">
+        <label class="px-3 py-1.5 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-[11px] font-bold text-slate-200 cursor-pointer inline-flex items-center">
           Import Backup
           <input id="hesavi-snap-import-input" type="file" accept=".hesavi-sync,.hesavi-campaign,.gz" class="sr-only" />
         </label>
-        <button type="button" id="hesavi-turn-toggle-btn" class="ml-auto px-2.5 py-1.5 rounded-lg bg-[#1b1f27] border border-[#323949] text-[11px] font-semibold text-slate-400 hover:text-white">Network (TURN)</button>
+        <button type="button" id="hesavi-turn-toggle-btn" class="ui-p2p-actions-end px-2.5 py-1.5 rounded-lg bg-[#1b1f27] border border-[#323949] text-[11px] font-semibold text-slate-400 hover:text-white">Network (TURN)</button>
       </div>
 
       ${uiState.offlineOpen ? `
