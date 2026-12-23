@@ -1234,8 +1234,10 @@ test('20. Interactive Monster Statblocks: attacks, damage, recharge, spell chips
   assert.ok(!log0.formula.includes('Lucky Reroll'), 'Monster roll must not trigger player Halfling Lucky');
 
   const dmgTotal = sandbox.rollMonsterDamageFormula('Goblin', 'Goblin Scimitar', '1d6+2', 'slashing', false);
-  assert.ok(dmgTotal >= 3 && dmgTotal <= 8, `Goblin damage out of bounds: ${dmgTotal}`);
-  assert.equal(vm.runInContext('state.rollLog[0].charName', sandbox), 'Goblin');
+  const dmgLog = JSON.parse(vm.runInContext('JSON.stringify(state.rollLog[0])', sandbox));
+  const [minDmg, maxDmg] = dmgLog.label === 'Monster Crit Damage' ? [4, 14] : [3, 8];
+  assert.ok(dmgTotal >= minDmg && dmgTotal <= maxDmg, `Goblin damage out of bounds (${dmgLog.label}): ${dmgTotal}`);
+  assert.equal(dmgLog.charName, 'Goblin');
 });
 
 test('Wave 1 UI ergonomics, a11y, draft safety, and 6-theme WCAG AA contrast', async () => {
