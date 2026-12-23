@@ -92,15 +92,63 @@ export function getCampaignMeta(sharedDoc) {
   };
 }
 
+function sameJson(a, b) {
+  try {
+    return JSON.stringify(a) === JSON.stringify(b);
+  } catch (_) {
+    return false;
+  }
+}
+
+export function syncCharacterVitalsToInitiative(sharedDoc, card) {
+  if (!sharedDoc || !card || !card.id) return false;
+  const initMap = sharedDoc.getMap('initiative');
+  const cur = getInitiativeState(sharedDoc);
+  let changed = false;
+  const nextList = cur.entries.map((e) => {
+    if (!e.charId || e.charId !== card.id) return e;
+    if (e.name === card.name && e.hp === card.hp && e.maxHp === card.maxHp && e.ac === card.ac) {
+      return e;
+    }
+    changed = true;
+    return Object.assign({}, e, {
+      name: card.name,
+      hp: card.hp,
+      maxHp: card.maxHp,
+      ac: card.ac
+    });
+  });
+  if (changed) initMap.set('entries', nextList);
+  return changed;
+}
+
 export function upsertPartyRosterCard(sharedDoc, card) {
   if (!card || !card.id) return;
   const roster = sharedDoc.getMap('roster');
   const existing = roster.get(card.id);
   if (existing && Number(existing.updatedAt || 0) > Number(card.updatedAt || 0)) return;
+  const changed = !existing || !sameJson(existing, card);
   sharedDoc.transact(() => {
-    roster.set(card.id, card);
-    sharedDoc.getMap('meta').set('updatedAt', Date.now());
+    if (changed) {
+      roster.set(card.id, card);
+      sharedDoc.getMap('meta').set('updatedAt', Date.now());
+    }
+    syncCharacterVitalsToInitiative(sharedDoc, card);
   });
+}
+
+export function updatePartyRosterHp(sharedDoc, charId, delta) {
+  if (!sharedDoc || !charId) return null;
+  const cur = sharedDoc.getMap('roster').get(String(charId));
+  if (!cur) return null;
+  const maxHp = Math.max(1, Number(cur.maxHp || 9999));
+  const nextHp = Math.max(0, Math.min(maxHp, Number(cur.hp || 0) + Number(delta || 0)));
+  const updated = Object.assign({}, cur, {
+    hp: nextHp,
+    updatedAt: Math.max(Date.now(), Number(cur.updatedAt || 0) + 1)
+  });
+  upsertPartyRosterCard(sharedDoc, updated);
+  return updated;
 }
 
 export function removePartyRosterCard(sharedDoc, charId) {

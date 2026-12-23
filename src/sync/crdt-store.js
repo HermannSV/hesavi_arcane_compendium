@@ -76,16 +76,43 @@ function sameJson(a, b) {
   }
 }
 
+export function hasNewYjsOps(existingUpdate, incomingUpdate) {
+  if (!incomingUpdate || incomingUpdate.byteLength <= 2) return false;
+  if (!existingUpdate || existingUpdate.byteLength <= 2) return true;
+  const diff = Y.diffUpdate(incomingUpdate, Y.encodeStateVectorFromUpdate(existingUpdate));
+  return diff.byteLength > 2 || (diff.byteLength === 2 && (diff[0] !== 0 || diff[1] !== 0));
+}
+
+export function mergeCampaignDocIntoPersonalDoc(personalDoc, roomCode, updateBytes) {
+  if (!personalDoc || !roomCode || !updateBytes) return false;
+  const cleanRoom = String(roomCode).trim().toLowerCase().replace(/[^a-z0-9_-]+/g, '-');
+  if (!cleanRoom) return false;
+  const bytes = updateBytes instanceof Uint8Array
+    ? updateBytes
+    : new Uint8Array(updateBytes.buffer || updateBytes, updateBytes.byteOffset || 0, updateBytes.byteLength);
+  const yDocs = personalDoc.getMap('campaignDocs');
+  const rawExisting = yDocs.get(cleanRoom);
+  const existing = rawExisting instanceof Uint8Array
+    ? rawExisting
+    : (ArrayBuffer.isView(rawExisting) ? new Uint8Array(rawExisting.buffer, rawExisting.byteOffset, rawExisting.byteLength) : null);
+  if (!hasNewYjsOps(existing, bytes)) return false;
+  const merged = existing && existing.byteLength > 2 ? Y.mergeUpdates([existing, bytes]) : bytes;
+  personalDoc.transact(() => {
+    yDocs.set(cleanRoom, merged);
+  }, 'local-seed');
+  return true;
+}
+
 /**
- * Populates a Y.Doc with local personal data (characters, homebrew, theme, tombstones, optional books)
+ * Populates a Y.Doc with local personal data (characters, campaigns, homebrew, theme, tombstones, optional books)
  * using updatedAt + tombstone semantics so concurrent edits across devices merge cleanly
  * without emitting redundant CRDT updates for unchanged entries.
  */
 export function seedPersonalSyncDoc(doc, localState = {}, { includeBooks = false } = {}) {
-  const tombs = localState.tombstones || { chars: {}, homebrew: {}, books: {} };
+  const tombs = localState.tombstones || { chars: {}, homebrew: {}, books: {}, campaigns: {} };
   doc.transact(() => {
     const yTombs = doc.getMap('tombstones');
-    ['chars', 'homebrew', 'books'].forEach((cat) => {
+    ['chars', 'homebrew', 'books', 'campaigns'].forEach((cat) => {
       const catObj = tombs[cat] || {};
       Object.keys(catObj).forEach((k) => {
         const key = `${cat}:${k}`;
@@ -108,6 +135,24 @@ export function seedPersonalSyncDoc(doc, localState = {}, { includeBooks = false
       const exTs = existing ? Number(existing.updatedAt || 0) : 0;
       if (!existing || chTs > exTs || (chTs === exTs && !sameJson(existing, ch))) {
         yChars.set(ch.id, JSON.parse(JSON.stringify(ch)));
+      }
+    });
+
+    const yCampaigns = doc.getMap('campaigns');
+    yCampaigns.forEach((existing, id) => {
+      const delTs = Number(yTombs.get(`campaigns:${id}`) || 0);
+      const exTs = existing ? Number(existing.updatedAt || existing.lastOpenedAt || existing.createdAt || 0) : 0;
+      if (existing && delTs > exTs) yCampaigns.delete(id);
+    });
+    (localState.campaigns || []).forEach((camp) => {
+      if (!camp || !camp.id || !camp.roomCode) return;
+      const delTs = Number(yTombs.get(`campaigns:${camp.id}`) || 0);
+      const cTs = Number(camp.updatedAt || camp.lastOpenedAt || camp.createdAt || 1);
+      if (delTs > cTs) return;
+      const existing = yCampaigns.get(camp.id);
+      const exTs = existing ? Number(existing.updatedAt || existing.lastOpenedAt || existing.createdAt || 0) : 0;
+      if (!existing || cTs > exTs || (cTs === exTs && !sameJson(existing, camp))) {
+        yCampaigns.set(camp.id, JSON.parse(JSON.stringify(camp)));
       }
     });
 
@@ -184,7 +229,7 @@ export function seedPersonalSyncDoc(doc, localState = {}, { includeBooks = false
 }
 
 export function extractPersonalSyncState(doc) {
-  const tombstones = { chars: {}, homebrew: {}, books: {} };
+  const tombstones = { chars: {}, homebrew: {}, books: {}, campaigns: {} };
   const yTombs = doc.getMap('tombstones');
   yTombs.forEach((ts, compositeKey) => {
     const idx = String(compositeKey).indexOf(':');
@@ -200,6 +245,15 @@ export function extractPersonalSyncState(doc) {
     const delTs = Number(tombstones.chars[ch.id] || 0);
     if (delTs > Number(ch.updatedAt || 0)) return;
     characters.push(ch);
+  });
+
+  const campaigns = [];
+  doc.getMap('campaigns').forEach((camp) => {
+    if (!camp || !camp.id || !camp.roomCode) return;
+    const delTs = Number(tombstones.campaigns[camp.id] || 0);
+    const cTs = Number(camp.updatedAt || camp.lastOpenedAt || camp.createdAt || 0);
+    if (delTs > cTs) return;
+    campaigns.push(camp);
   });
 
   const homebrew = { spells: [], items: [], feats: [], monsters: [] };
@@ -235,6 +289,7 @@ export function extractPersonalSyncState(doc) {
 
   return {
     characters,
+    campaigns,
     homebrew,
     removedSourcebooks,
     uploadedSourcebooks,

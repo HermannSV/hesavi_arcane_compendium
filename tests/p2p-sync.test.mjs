@@ -2,10 +2,17 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as Y from 'yjs';
 import {
+  applyDocUpdate,
   createPersonalSyncDoc,
+  encodeDocState,
   extractPersonalSyncState,
+  mergeCampaignDocIntoPersonalDoc,
   openCampaignDocs
 } from '../src/sync/crdt-store.js';
+import {
+  CAMPAIGNS_LIST_KEY,
+  mergeRemoteCampaignRecords
+} from '../src/features/campaign/campaign-session.js';
 import { connectP2PRoom } from '../src/sync/p2p-transport.js';
 import { bindDataChannelToDoc, compressSdp, decompressSdp, renderQrSvg } from '../src/sync/offline-qr-transport.js';
 import { decodeSnapshotBytes, encodeSnapshotBytes } from '../src/sync/snapshot-file.js';
@@ -398,4 +405,110 @@ test('8. bindDataChannelToDoc supports ephemeral pings and multi-chunk (>14KB) S
   unbindB();
   docA.destroy();
   docB.destroy();
+});
+
+test('9. Two-peer personal sync merges distinct campaigns, preserves per-device linkedCharId, respects tombstones, and merges campaignDocs', async () => {
+  const prevStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  const map = new Map();
+  Object.defineProperty(globalThis, 'localStorage', {
+    value: {
+      getItem: (k) => (map.has(k) ? map.get(k) : null),
+      setItem: (k, v) => map.set(k, String(v)),
+      removeItem: (k) => map.delete(k)
+    },
+    configurable: true,
+    writable: true
+  });
+
+  try {
+    const net = createMockP2PNetwork();
+    const docDesktop = createPersonalSyncDoc({
+      characters: [{ id: 'c_emen', name: 'Emen', currentHp: 40, updatedAt: 100 }],
+      campaigns: [
+        { id: 'dm_testaroo', roomCode: 'testaroo-1111', name: 'Testaroo', role: 'dm', linkedCharId: '', updatedAt: 200 },
+        { id: 'dm_old', roomCode: 'old-9999', name: 'Deleted Camp', role: 'dm', linkedCharId: '', updatedAt: 50 }
+      ],
+      homebrew: { spells: [], items: [], feats: [], monsters: [] },
+      tombstones: { chars: {}, homebrew: {}, books: {}, campaigns: { dm_old: 300 } }
+    });
+    const docPhone = createPersonalSyncDoc({
+      characters: [{ id: 'c_emen', name: 'Emen', currentHp: 40, updatedAt: 100 }],
+      campaigns: [
+        { id: 'dm_gnomies', roomCode: 'gnomies-2222', name: 'Gnomies', role: 'dm', linkedCharId: 'c_emen', updatedAt: 250 },
+        { id: 'dm_old', roomCode: 'old-9999', name: 'Deleted Camp', role: 'dm', linkedCharId: '', updatedAt: 50 }
+      ],
+      homebrew: { spells: [], items: [], feats: [], monsters: [] },
+      tombstones: { chars: {}, homebrew: {}, books: {}, campaigns: {} }
+    });
+
+    const roomA = connectP2PRoom({ roomId: 'camp-sync-room', secret: 'camp-sync-room', doc: docDesktop, transportFactory: net.makeTransportFactory('desktop') });
+    const roomB = connectP2PRoom({ roomId: 'camp-sync-room', secret: 'camp-sync-room', doc: docPhone, transportFactory: net.makeTransportFactory('phone') });
+    net.connectAll();
+    await new Promise((r) => setTimeout(r, 25));
+
+    const desktopExtracted = extractPersonalSyncState(docDesktop);
+    const phoneExtracted = extractPersonalSyncState(docPhone);
+    assert.deepEqual(desktopExtracted.campaigns.map((c) => c.id).sort(), ['dm_gnomies', 'dm_testaroo']);
+    assert.deepEqual(phoneExtracted.campaigns.map((c) => c.id).sort(), ['dm_gnomies', 'dm_testaroo']);
+    assert.ok(!phoneExtracted.campaigns.some((c) => c.id === 'dm_old'), 'Campaign deletion tombstone must suppress stale campaign');
+
+    // Existing local linkedCharId must be preserved when newer remote metadata arrives
+    map.set(CAMPAIGNS_LIST_KEY, JSON.stringify([
+      { id: 'dm_gnomies', roomCode: 'gnomies-2222', name: 'Gnomies', role: 'dm', linkedCharId: '', updatedAt: 100 }
+    ]));
+    const changed = mergeRemoteCampaignRecords([
+      { id: 'dm_gnomies', roomCode: 'gnomies-2222', name: 'Gnomies Renamed', role: 'dm', linkedCharId: 'c_emen', updatedAt: 500 },
+      { id: 'dm_testaroo', roomCode: 'testaroo-1111', name: 'Testaroo', role: 'dm', linkedCharId: '', updatedAt: 200 }
+    ], { dm_old: 300 });
+    assert.equal(changed, true);
+    const saved = JSON.parse(map.get(CAMPAIGNS_LIST_KEY));
+    const gnomies = saved.find((c) => c.id === 'dm_gnomies');
+    assert.equal(gnomies.name, 'Gnomies Renamed');
+    assert.equal(gnomies.linkedCharId, '', 'Local linkedCharId must stay preserved when remote campaign updates');
+    assert.ok(saved.some((c) => c.id === 'dm_testaroo'), 'Missing remote campaign should be added locally');
+
+    // Conflict-free campaignDocs merge via Y.mergeUpdates / mergeCampaignDocIntoPersonalDoc
+    const campA = new Y.Doc();
+    campA.getArray('quests').insert(0, [{ id: 'q1', title: 'Find Ruby', done: false }]);
+    const campB = new Y.Doc();
+    campB.getArray('quests').insert(0, [{ id: 'q2', title: 'Slay Dragon', done: false }]);
+
+    const mergeHost = new Y.Doc();
+    assert.equal(mergeCampaignDocIntoPersonalDoc(mergeHost, 'gnomies-2222', encodeDocState(campA)), true);
+    assert.equal(mergeCampaignDocIntoPersonalDoc(mergeHost, 'gnomies-2222', encodeDocState(campA)), false, 'Identical campaignDoc update must be a no-op');
+    assert.equal(mergeCampaignDocIntoPersonalDoc(mergeHost, 'gnomies-2222', encodeDocState(campB)), true);
+    assert.equal(mergeCampaignDocIntoPersonalDoc(mergeHost, 'gnomies-2222', encodeDocState(campB)), false, 'Re-merging already included update must be a no-op');
+
+    const merged = new Y.Doc();
+    applyDocUpdate(merged, mergeHost.getMap('campaignDocs').get('gnomies-2222'));
+    assert.deepEqual(
+      merged.getArray('quests').toArray().map((q) => q.id).sort(),
+      ['q1', 'q2'],
+      'Merged campaignDocs update must retain concurrent quests from both devices'
+    );
+
+    // Confirm campaignDocs binary propagates across personal P2P rooms
+    assert.equal(mergeCampaignDocIntoPersonalDoc(docDesktop, 'gnomies-2222', encodeDocState(merged)), true);
+    await new Promise((r) => setTimeout(r, 25));
+    const syncedOnPhone = new Y.Doc();
+    applyDocUpdate(syncedOnPhone, docPhone.getMap('campaignDocs').get('gnomies-2222'));
+    assert.deepEqual(
+      syncedOnPhone.getArray('quests').toArray().map((q) => q.id).sort(),
+      ['q1', 'q2'],
+      'Merged campaignDoc must sync across personal P2P rooms'
+    );
+
+    campA.destroy();
+    campB.destroy();
+    mergeHost.destroy();
+    syncedOnPhone.destroy();
+    merged.destroy();
+    await roomA.destroy();
+    await roomB.destroy();
+    docDesktop.destroy();
+    docPhone.destroy();
+  } finally {
+    if (prevStorage) Object.defineProperty(globalThis, 'localStorage', prevStorage);
+    else delete globalThis.localStorage;
+  }
 });

@@ -258,6 +258,8 @@ const state = {
   editingJournalId: null,
   diceDrawerOpen: false,
   gameLogDrawerOpen: false,
+  gameLogMode: 'party', // 'party' | 'local' (used when a campaign session is active)
+  confirmClearPartyDice: false,
   lastOpenedBottomDrawer: null, // 'dice' | 'log' | null
   rollLog: [],
   critDamageActive: false,
@@ -443,7 +445,7 @@ function validateCharacterSchema(ch) {
     campaign: typeof ch.campaign === 'string' ? ch.campaign : '',
     baseAbilities,
     maxHp: Math.max(1, Math.min(9999, parseInt(ch.maxHp, 10) || 10)),
-    currentHp: Math.max(0, Math.min(9999, parseInt(ch.currentHp !== undefined ? ch.currentHp : ch.maxHp, 10) || 10)),
+    currentHp: (() => { const n = parseInt(ch.currentHp !== undefined ? ch.currentHp : ch.maxHp, 10); return Math.max(0, Math.min(9999, Number.isNaN(n) ? 10 : n)); })(),
     tempHp: Math.max(0, Math.min(9999, parseInt(ch.tempHp, 10) || 0)),
     skillProfs: Array.isArray(ch.skillProfs) ? ch.skillProfs.filter(x => typeof x === 'string') : [],
     skillExpertise: Array.isArray(ch.skillExpertise) ? ch.skillExpertise.filter(x => typeof x === 'string') : [],
@@ -818,15 +820,15 @@ function emitLocalDataChanged(kind) {
   }
 }
 
-async function saveCharacters(skipVaultAutoSync) {
+async function saveCharacters(skipVaultAutoSync, editedCharId) {
   try {
     const lastVaultTs = (state.vaultSync && Number(state.vaultSync.lastSyncAt)) || 0;
     const nowTs = Math.max(Date.now(), lastVaultTs + 1);
     const nick = (state.vaultSync && state.vaultSync.nickname) ? state.vaultSync.nickname : '';
-    const activeId = (state.builder && state.builder.char && state.builder.char.id) || state.activeCharacterId;
+    const targetId = editedCharId || (state.builder && state.builder.char && state.builder.char.id) || state.activeCharacterId;
     const validated = sanitizeCharactersArray(state.characters || []).map(ch => {
       if (!ch.updatedAt) ch.updatedAt = nowTs;
-      if (!skipVaultAutoSync && activeId && activeId === ch.id) {
+      if (!skipVaultAutoSync && targetId && targetId === ch.id) {
         ch.updatedAt = Math.max(nowTs, Number(ch.updatedAt || 0) + 1);
         if (nick) ch.updatedBy = nick;
       }
@@ -840,8 +842,8 @@ async function saveCharacters(skipVaultAutoSync) {
       if (!state.vaultSync.dirtyCharIds || typeof state.vaultSync.dirtyCharIds !== 'object') {
         state.vaultSync.dirtyCharIds = {};
       }
-      if (activeId) {
-        state.vaultSync.dirtyCharIds[activeId] = nowTs;
+      if (targetId) {
+        state.vaultSync.dirtyCharIds[targetId] = nowTs;
       }
       if (typeof saveVaultSyncConfig === 'function') saveVaultSyncConfig();
       if (typeof updateVaultStatusDomBadge === 'function') updateVaultStatusDomBadge();
@@ -8707,7 +8709,10 @@ function saveRollLog() {
 }
 
 function updateGameLogBadge() {
-  const count = Array.isArray(state.rollLog) ? state.rollLog.length : 0;
+  const bridge = globalThis.__hesaviCampaignDiceBridge || null;
+  const partyCount = bridge && typeof bridge.getFeed === 'function' ? bridge.getFeed().length : 0;
+  const localCount = Array.isArray(state.rollLog) ? state.rollLog.length : 0;
+  const count = (bridge && state.gameLogMode !== 'local') ? partyCount : localCount;
   const badge = document.getElementById('game-log-count-badge');
   if (badge) {
     badge.textContent = String(count);
@@ -8716,6 +8721,7 @@ function updateGameLogBadge() {
   if (btn) {
     const isOpen = Boolean(state.gameLogDrawerOpen);
     btn.classList.toggle('is-active', isOpen);
+    btn.classList.toggle('is-live-feed', Boolean(bridge));
     btn.setAttribute('aria-expanded', String(isOpen));
   }
   const diceBtn = document.getElementById('btn-quick-dice');
@@ -8776,6 +8782,57 @@ function clearRollLog() {
   updateGameLogBadge();
   renderGlobalInlineDrawers();
   showStatusToast('Cleared Game Log dice roll history.');
+}
+
+let _clearPartyDiceTimer = null;
+function setGameLogMode(mode) {
+  state.gameLogMode = mode === 'local' ? 'local' : 'party';
+  state.confirmClearPartyDice = false;
+  clearTimeout(_clearPartyDiceTimer);
+  updateGameLogBadge();
+  renderGlobalInlineDrawers();
+}
+
+function toggleCampaignDmPrivateRolls(enabled) {
+  const bridge = globalThis.__hesaviCampaignDiceBridge || null;
+  if (bridge && typeof bridge.setDmPrivateRolls === 'function') {
+    bridge.setDmPrivateRolls(Boolean(enabled));
+  }
+}
+
+function requestClearPartyDiceFeed() {
+  state.confirmClearPartyDice = true;
+  clearTimeout(_clearPartyDiceTimer);
+  _clearPartyDiceTimer = setTimeout(() => {
+    state.confirmClearPartyDice = false;
+    if (state.gameLogDrawerOpen) renderGlobalInlineDrawers();
+  }, 4500);
+  renderGlobalInlineDrawers();
+}
+
+function cancelClearPartyDiceFeed() {
+  clearTimeout(_clearPartyDiceTimer);
+  state.confirmClearPartyDice = false;
+  renderGlobalInlineDrawers();
+}
+
+function confirmClearPartyDiceFeed() {
+  clearTimeout(_clearPartyDiceTimer);
+  state.confirmClearPartyDice = false;
+  const bridge = globalThis.__hesaviCampaignDiceBridge || null;
+  if (bridge && typeof bridge.clearFeed === 'function') {
+    bridge.clearFeed();
+  }
+  showStatusToast('Cleared live dice feed.');
+  updateGameLogBadge();
+  renderGlobalInlineDrawers();
+}
+
+function onCampaignDiceFeedUpdated() {
+  updateGameLogBadge();
+  if (state.gameLogDrawerOpen) {
+    renderGlobalInlineDrawers();
+  }
 }
 
 function rerollFromLog(rollId) {
@@ -9986,38 +10043,70 @@ function renderGlobalInlineDrawers() {
   }
 
   if (state.gameLogDrawerOpen) {
-    const logItems = Array.isArray(state.rollLog) ? state.rollLog.slice(0, MAX_ROLL_LOG) : [];
+    const bridge = globalThis.__hesaviCampaignDiceBridge || null;
+    const localItems = Array.isArray(state.rollLog) ? state.rollLog.slice(0, MAX_ROLL_LOG) : [];
+    const partyItems = bridge && typeof bridge.getFeed === 'function' ? bridge.getFeed() : [];
+    const isParty = Boolean(bridge && state.gameLogMode !== 'local');
+    const localById = isParty ? new Map(localItems.map(it => [it.id, it])) : null;
+    const logItems = isParty ? partyItems : localItems;
+    const maxCount = isParty ? 50 : MAX_ROLL_LOG;
+    const isDM = Boolean(bridge && typeof bridge.isDM === 'function' && bridge.isDM());
+    const privRolls = Boolean(bridge && typeof bridge.getDmPrivateRolls === 'function' && bridge.getDmPrivateRolls());
+    const campName = bridge && typeof bridge.getCampaignName === 'function' ? String(bridge.getCampaignName() || 'Campaign') : '';
+
     bottomRightBlocks.push(`
-      <div id="game-log-drawer-panel" class="ui-drawer-panel w-72 sm:w-80 max-w-[calc(100vw-1.5rem)] bg-[#181c24] border-2 border-[#c53131] rounded-2xl shadow-2xl p-3 space-y-2 origin-bottom-right">
+      <div id="game-log-drawer-panel" class="ui-drawer-panel w-72 sm:w-80 max-w-[calc(100vw-1.5rem)] bg-[#181c24] border-2 ${isParty ? 'border-emerald-500/60' : 'border-[#c53131]'} rounded-2xl shadow-2xl p-3 space-y-2 origin-bottom-right">
         <div class="flex items-center justify-between gap-2 border-b border-[#2a303c] pb-2 shrink-0">
           <div class="min-w-0">
             <div class="flex items-center gap-2 flex-wrap">
-              <h3 class="text-sm font-extrabold text-white">Game Log</h3>
-              <span class="px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/40 text-[10px] font-extrabold text-amber-300 inline-flex items-center justify-center text-center leading-tight">${logItems.length} / ${MAX_ROLL_LOG}</span>
+              <h3 class="text-sm font-extrabold text-white">${isParty ? 'Live Dice' : 'Game Log'}</h3>
+              <span class="px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/40 text-[10px] font-extrabold text-amber-300 inline-flex items-center justify-center text-center leading-tight">${logItems.length} / ${maxCount}</span>
             </div>
-            <p class="text-[10px] text-slate-400 truncate">Last ${MAX_ROLL_LOG} dice rolls</p>
+            <p class="text-[10px] text-slate-400 truncate">${isParty ? `${escHtml(campName)} &bull; Party feed` : `Last ${MAX_ROLL_LOG} dice rolls`}</p>
           </div>
           <div class="flex items-center gap-1.5 shrink-0">
-            ${logItems.length > 0 ? `
+            ${!isParty && localItems.length > 0 ? `
               <button type="button" onclick="clearRollLog()" class="px-2 py-1 rounded-lg bg-rose-950/60 hover:bg-rose-900/70 border border-rose-700/50 text-[10px] font-bold text-rose-300">Clear</button>
             ` : ''}
             <button type="button" onclick="toggleGameLogDrawer()" class="px-2.5 py-1 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-xs font-bold text-amber-400">Close &#x25BE;</button>
           </div>
         </div>
+        ${bridge ? `
+          <div class="flex items-center gap-1 shrink-0">
+            <button type="button" onclick="setGameLogMode('party')" class="flex-1 py-1 rounded-lg border text-[11px] font-bold ${isParty ? 'bg-emerald-600/25 border-emerald-500/60 text-emerald-200' : 'bg-[#14171f] border-[#2e3543] text-slate-400 hover:text-white'}">Party (${partyItems.length})</button>
+            <button type="button" onclick="setGameLogMode('local')" class="flex-1 py-1 rounded-lg border text-[11px] font-bold ${!isParty ? 'bg-[#c53131]/25 border-[#c53131] text-white' : 'bg-[#14171f] border-[#2e3543] text-slate-400 hover:text-white'}">Local (${localItems.length})</button>
+          </div>
+          ${isParty && isDM ? `
+            <div class="flex flex-wrap items-center justify-between gap-1.5 pb-1.5 border-b border-[#2a303c] shrink-0">
+              <label class="inline-flex items-center gap-1.5 text-[10px] font-bold cursor-pointer ${privRolls ? 'text-amber-300' : 'text-slate-400'}">
+                <input type="checkbox" onchange="toggleCampaignDmPrivateRolls(this.checked)" ${privRolls ? 'checked' : ''} class="accent-[#c53131]" />
+                <span>${privRolls ? 'Private DM Rolls' : 'Share DM Rolls'}</span>
+              </label>
+              ${partyItems.length > 0 ? (state.confirmClearPartyDice ? `
+                <div class="flex items-center gap-1">
+                  <button type="button" onclick="confirmClearPartyDiceFeed()" class="px-2 py-0.5 rounded bg-rose-600 text-[10px] font-extrabold text-white">Clear All?</button>
+                  <button type="button" onclick="cancelClearPartyDiceFeed()" class="px-1.5 py-0.5 rounded bg-[#232833] text-[10px] font-bold text-slate-300">No</button>
+                </div>
+              ` : `
+                <button type="button" onclick="requestClearPartyDiceFeed()" class="px-2 py-0.5 rounded bg-[#1b1f27] border border-[#323949] text-[10px] font-bold text-rose-300">Clear</button>
+              `) : ''}
+            </div>
+          ` : ''}
+        ` : ''}
         ${logItems.length === 0 ? `
           <div class="ddb-card-alt p-4 text-center space-y-2">
-            <p class="text-xs font-bold text-slate-300">No dice rolls recorded yet.</p>
-            <p class="text-[11px] text-slate-400">Roll any check, save, attack, damage, or quick die and your last ${MAX_ROLL_LOG} rolls will appear here.</p>
+            <p class="text-xs font-bold text-slate-300">${isParty ? 'No party rolls yet.' : 'No dice rolls recorded yet.'}</p>
+            <p class="text-[11px] text-slate-400">${isParty ? 'Rolls from Character Sheets, Monsters, and Quick Dice appear here live.' : `Roll any check, save, attack, damage, or quick die and your last ${MAX_ROLL_LOG} rolls will appear here.`}</p>
             <div class="pt-1 flex items-center justify-center">
               <button type="button" onclick="rollDiceExpr('d20 Quick Check', 'Quick Dice', 20, 1, 0)" class="px-3 py-1.5 rounded-lg ddb-btn-primary text-xs font-extrabold">Roll 1d20 Now</button>
             </div>
           </div>
         ` : `
           <div class="space-y-1.5 overflow-y-auto pr-1 flex-1 min-h-0">
-            ${logItems.map((item, idx) => {
-              const totalColor = item.tone === 'crit'
+            ${logItems.map((item) => {
+              const totalColor = (item.tone === 'crit' || item.isNat20 || item.isCritDamage)
                 ? 'text-emerald-400 border-emerald-500/40 bg-emerald-950/30'
-                : (item.tone === 'fumble'
+                : ((item.tone === 'fumble' || item.isNat1)
                   ? 'text-rose-400 border-rose-500/40 bg-rose-950/30'
                   : 'text-amber-400 border-amber-500/30 bg-[#14171f]');
               const critBadge = item.isNat20
@@ -10027,10 +10116,14 @@ function renderGlobalInlineDrawers() {
                   : (item.isNat1
                     ? `<span class="ui-log-badge bg-rose-500/20 border border-rose-500/50 text-rose-300">NAT 1</span>`
                     : ''));
+              const localMatch = isParty && localById ? localById.get(item.id) : item;
+              const actorLabel = isParty ? (item.actor || item.charName || 'Adventurer') : (item.charName || 'Quick');
+              const timeLabel = item.timeDisplay || (item.timestamp ? formatRollTimestamp(item.timestamp) : '');
               return `
                 <div class="ddb-card-alt px-2.5 py-2 space-y-1 hover:border-[#3d4659] transition-colors">
                   <div class="flex items-start justify-between gap-2">
                     <div class="flex items-center gap-1.5 flex-wrap min-w-0 flex-1">
+                      ${isParty ? `<span class="text-[10px] font-extrabold text-amber-300">${escHtml(actorLabel)}</span>` : ''}
                       <span class="text-xs font-bold text-white leading-snug ui-roll-formula">${escHtml(item.title || 'Dice Roll')}</span>
                       ${critBadge}
                     </div>
@@ -10039,9 +10132,9 @@ function renderGlobalInlineDrawers() {
                     </div>
                   </div>
                   <div class="flex items-center justify-between gap-2 text-[10px] text-slate-400">
-                    <span class="min-w-0 flex-1 font-mono leading-snug ui-roll-formula">${escHtml(item.charName || 'Quick')} &bull; ${escHtml(item.formula || '')} &bull; ${escHtml(item.timeDisplay || formatRollTimestamp(item.timestamp))}</span>
-                    ${item.rerollParams ? `
-                      <button type="button" onclick="rerollFromLog('${escJsAttr(item.id)}')" class="px-2 py-0.5 rounded bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-[10px] font-bold text-slate-200 shrink-0" title="Roll again with same modifiers">Reroll</button>
+                    <span class="min-w-0 flex-1 font-mono leading-snug ui-roll-formula">${isParty ? '' : `${escHtml(actorLabel)} &bull; `}${escHtml(item.formula || '')}${timeLabel ? ` &bull; ${escHtml(timeLabel)}` : ''}</span>
+                    ${localMatch && localMatch.rerollParams ? `
+                      <button type="button" onclick="rerollFromLog('${escJsAttr(localMatch.id)}')" class="px-2 py-0.5 rounded bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-[10px] font-bold text-slate-200 shrink-0" title="Roll again with same modifiers">Reroll</button>
                     ` : ''}
                   </div>
                 </div>
@@ -19310,7 +19403,7 @@ function applyHpChange(charId, mode) {
     ch.tempHp = amt;
   }
   state.openSheetDrawer = null;
-  saveCharacters();
+  saveCharacters(false, charId);
   renderApp();
 }
 
@@ -21926,6 +22019,7 @@ function renderApp() {
   }
   if (document.body) {
     document.body.classList.toggle('in-character-sheet', isSheetView);
+    document.body.classList.toggle('in-campaign-hub', state.activeTab === 'campaign');
   }
   renderGlobalInlineDrawers();
   const main = document.getElementById('app-main');
@@ -22900,7 +22994,7 @@ function recordVaultTombstone(category, idOrKey) {
   if (!idOrKey) return;
   const nowTs = Math.max(Date.now(), Number((state.vaultSync && state.vaultSync.lastSyncAt) || 0) + 1);
   if (!state.vaultSync.tombstones) {
-    state.vaultSync.tombstones = { chars: {}, homebrew: {}, books: {} };
+    state.vaultSync.tombstones = { chars: {}, homebrew: {}, books: {}, campaigns: {} };
   }
   if (!state.vaultSync.tombstones[category]) {
     state.vaultSync.tombstones[category] = {};
@@ -22977,9 +23071,9 @@ async function mergeRemoteVaultIntoLocal(remoteState, remoteBooksArr, opts = {})
   const protectedCharIds = (opts && opts.protectedCharIds instanceof Set) ? opts.protectedCharIds : new Set();
 
   // 1. Merge deletion tombstones
-  const localTombs = state.vaultSync.tombstones || { chars: {}, homebrew: {}, books: {} };
-  const remoteTombs = remoteState.tombstones || { chars: {}, homebrew: {}, books: {} };
-  ['chars', 'homebrew', 'books'].forEach(cat => {
+  const localTombs = state.vaultSync.tombstones || { chars: {}, homebrew: {}, books: {}, campaigns: {} };
+  const remoteTombs = remoteState.tombstones || { chars: {}, homebrew: {}, books: {}, campaigns: {} };
+  ['chars', 'homebrew', 'books', 'campaigns'].forEach(cat => {
     if (!localTombs[cat]) localTombs[cat] = {};
     const rCat = remoteTombs[cat] || {};
     Object.keys(rCat).forEach(k => {
@@ -24569,6 +24663,12 @@ const __HESAVI_GLOBALS = {
   validateHomebrewSchema,
   validateRestoredNavState,
   validateSourcebookPackSchema,
+  setGameLogMode,
+  toggleCampaignDmPrivateRolls,
+  requestClearPartyDiceFeed,
+  cancelClearPartyDiceFeed,
+  confirmClearPartyDiceFeed,
+  onCampaignDiceFeedUpdated,
 };
 Object.assign(globalThis, __HESAVI_GLOBALS);
 
@@ -24628,6 +24728,9 @@ globalThis.HesaviApp = {
   showStatusToast,
   buildFullSyncPayloadObject,
   mergeRemoteVaultIntoLocal,
+  recordDeletionTombstone: recordVaultTombstone,
+  onCampaignDiceFeedUpdated,
+  renderCampaignSidePanel,
   onLocalDataChanged,
   emitLocalDataChanged,
   saveCharacters,

@@ -1,9 +1,18 @@
 import {
+  applyDocUpdate,
   createPersonalSyncDoc,
+  encodeDocState,
   extractPersonalSyncState,
+  mergeCampaignDocIntoPersonalDoc,
+  openCampaignDocs,
   openPersonalSyncDoc,
   seedPersonalSyncDoc
 } from '../sync/crdt-store.js';
+import {
+  getActiveSession,
+  loadSavedCampaigns,
+  mergeRemoteCampaignRecords
+} from '../features/campaign/campaign-session.js';
 import { connectP2PRoom, loadRtcConfig, saveRtcConfig } from '../sync/p2p-transport.js';
 import {
   createOfflineQrHost,
@@ -44,6 +53,7 @@ let _connectingKey = '';
 let _sessionSeq = 0;
 let _hasMergedOnce = false;
 let _lastMergedCharCount = -1;
+const _appliedCampaignDocSigs = new Map();
 
 export function loadP2PSyncConfig() {
   try {
@@ -105,11 +115,12 @@ function buildLocalSyncSnapshot(app, includeBooks) {
   const s = app.state;
   return {
     characters: s.characters || [],
+    campaigns: loadSavedCampaigns(),
     homebrew: s.homebrew || { spells: [], items: [], feats: [], monsters: [] },
     removedSourcebooks: s.removedSourcebooks || [],
     uploadedSourcebooks: includeBooks ? (s.uploadedSourcebooks || []) : [],
     theme: s.theme || app.DEFAULT_APP_THEME,
-    tombstones: (s.vaultSync && s.vaultSync.tombstones) || { chars: {}, homebrew: {}, books: {} }
+    tombstones: (s.vaultSync && s.vaultSync.tombstones) || { chars: {}, homebrew: {}, books: {}, campaigns: {} }
   };
 }
 
@@ -118,6 +129,7 @@ function computeLocalStateFingerprint(app) {
   try {
     return JSON.stringify({
       characters: s.characters || [],
+      campaigns: loadSavedCampaigns(),
       homebrew: s.homebrew || {},
       removedSourcebooks: s.removedSourcebooks || [],
       tombstones: (s.vaultSync && s.vaultSync.tombstones) || {}
@@ -135,6 +147,14 @@ function hasNewerLocalThanDoc(app, doc) {
     const docCh = yChars.get(ch.id);
     if (!docCh || Number(ch.updatedAt || 0) > Number(docCh.updatedAt || 0)) return true;
   }
+  const yCampaigns = doc.getMap('campaigns');
+  for (const camp of loadSavedCampaigns()) {
+    if (!camp || !camp.id) continue;
+    const docCamp = yCampaigns.get(camp.id);
+    const cTs = Number(camp.updatedAt || camp.lastOpenedAt || camp.createdAt || 0);
+    const dTs = docCamp ? Number(docCamp.updatedAt || docCamp.lastOpenedAt || docCamp.createdAt || 0) : 0;
+    if (!docCamp || cTs > dTs) return true;
+  }
   const yHb = doc.getMap('homebrew');
   const hb = s.homebrew || {};
   for (const cat of ['spells', 'items', 'feats', 'monsters']) {
@@ -146,6 +166,82 @@ function hasNewerLocalThanDoc(app, doc) {
     }
   }
   return false;
+}
+
+function bytesSig(bytes) {
+  let h = 2166136261;
+  for (let i = 0; i < bytes.byteLength; i++) {
+    h ^= bytes[i];
+    h = Math.imul(h, 16777619);
+  }
+  return `${bytes.byteLength}:${(h >>> 0).toString(16)}`;
+}
+
+async function seedLocalCampaignDocsIntoPersonal(doc) {
+  if (!doc) return;
+  const active = getActiveSession();
+  const activeRoom = active && active.record ? String(active.record.roomCode || '').trim().toLowerCase() : '';
+  if (active && active.sharedDoc && activeRoom) {
+    try {
+      mergeCampaignDocIntoPersonalDoc(doc, activeRoom, encodeDocState(active.sharedDoc));
+    } catch (_) {}
+  }
+  if (typeof indexedDB === 'undefined') return;
+  const seen = new Set(activeRoom ? [activeRoom] : []);
+  for (const rec of loadSavedCampaigns()) {
+    if (_activeDoc !== doc) return;
+    const room = String(rec.roomCode || '').trim().toLowerCase();
+    if (!room || seen.has(room)) continue;
+    seen.add(room);
+    let handle = null;
+    try {
+      handle = openCampaignDocs(room, { isDM: false, persist: true });
+      await handle.ready;
+      mergeCampaignDocIntoPersonalDoc(doc, room, encodeDocState(handle.sharedDoc));
+    } catch (_) {
+    } finally {
+      if (handle) await handle.destroy().catch(() => {});
+    }
+  }
+}
+
+async function applyRemoteCampaignDocs(doc) {
+  if (!doc) return;
+  const pending = [];
+  doc.getMap('campaignDocs').forEach((val, roomCode) => {
+    if (val instanceof Uint8Array || ArrayBuffer.isView(val)) {
+      pending.push([String(roomCode || '').trim().toLowerCase(), val]);
+    }
+  });
+  for (const [roomCode, raw] of pending) {
+    if (!roomCode || _activeDoc !== doc) continue;
+    const bytes = raw instanceof Uint8Array
+      ? raw
+      : new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength);
+    const sig = bytesSig(bytes);
+    if (_appliedCampaignDocSigs.get(roomCode) === sig) continue;
+    _appliedCampaignDocSigs.set(roomCode, sig);
+
+    const active = getActiveSession();
+    if (active && active.record && active.record.roomCode === roomCode && active.sharedDoc) {
+      try {
+        applyDocUpdate(active.sharedDoc, bytes, 'personal-sync');
+        mergeCampaignDocIntoPersonalDoc(doc, roomCode, encodeDocState(active.sharedDoc));
+      } catch (_) {}
+    } else if (typeof indexedDB !== 'undefined') {
+      let handle = null;
+      try {
+        handle = openCampaignDocs(roomCode, { isDM: false, persist: true });
+        await handle.ready;
+        applyDocUpdate(handle.sharedDoc, bytes, 'personal-sync');
+        mergeCampaignDocIntoPersonalDoc(doc, roomCode, encodeDocState(handle.sharedDoc));
+        await new Promise((r) => setTimeout(r, 50));
+      } catch (_) {
+      } finally {
+        if (handle) await handle.destroy().catch(() => {});
+      }
+    }
+  }
 }
 
 function detachLocalPushListener() {
@@ -186,6 +282,11 @@ function scheduleMergeIntoApp(app, doc) {
       const beforeFp = computeLocalStateFingerprint(app);
       const merged = extractPersonalSyncState(doc);
       await app.mergeRemoteVaultIntoLocal(merged, merged.uploadedSourcebooks, { preferRemote: false });
+      const campaignsChanged = mergeRemoteCampaignRecords(
+        merged.campaigns || [],
+        (merged.tombstones && merged.tombstones.campaigns) || {}
+      );
+      await applyRemoteCampaignDocs(doc);
 
       if (_activeDoc === doc && hasNewerLocalThanDoc(app, doc)) {
         seedPersonalSyncDoc(doc, buildLocalSyncSnapshot(app, uiState.includeBooks), {
@@ -202,7 +303,7 @@ function scheduleMergeIntoApp(app, doc) {
       }
       _hasMergedOnce = true;
       _lastMergedCharCount = count;
-      if (afterFp !== beforeFp && typeof app.renderApp === 'function') {
+      if ((afterFp !== beforeFp || campaignsChanged) && typeof app.renderApp === 'function') {
         app.renderApp();
       }
     } catch (err) {
@@ -219,6 +320,9 @@ async function stopActiveSessions() {
   _connectingKey = '';
   _hasMergedOnce = false;
   _lastMergedCharCount = -1;
+  _appliedCampaignDocSigs.clear();
+  globalThis.__hesaviSyncCampaignDocToPersonal = null;
+  globalThis.__hesaviRequestPersonalBlob = null;
   detachLocalPushListener();
   if (_mergeTimer) {
     clearTimeout(_mergeTimer);
@@ -290,13 +394,25 @@ export async function startPersonalP2PSession(
   _activeDocHandle = docHandle;
   _activeDoc = doc;
   _activeRoomKey = key;
+  globalThis.__hesaviSyncCampaignDocToPersonal = (roomCode, bytes) => {
+    if (_activeDoc === doc) mergeCampaignDocIntoPersonalDoc(doc, roomCode, bytes);
+  };
+  globalThis.__hesaviRequestPersonalBlob = (hash) => {
+    if (_activeRoom && hash) _activeRoom.requestBlob(hash).catch(() => {});
+  };
   attachLocalPushListener(app, doc);
+  seedLocalCampaignDocsIntoPersonal(doc).catch(() => {});
 
   _activeRoom = connectP2PRoom({
     roomId: cleanCode,
     secret: cleanCode,
     doc,
     transportFactory,
+    onBlob: (info) => {
+      if (typeof globalThis.__hesaviOnPersonalBlob === 'function') {
+        try { globalThis.__hesaviOnPersonalBlob(info); } catch (_) {}
+      }
+    },
     onStatus: ({ state, text }) => {
       if (mySeq !== _sessionSeq) return;
       uiState.statusState = state;
@@ -568,6 +684,10 @@ function bindEvents(root, app) {
           ? env.data.uploadedSourcebooks
           : null;
         await app.mergeRemoteVaultIntoLocal(env.data, books, { preferRemote: false });
+        mergeRemoteCampaignRecords(
+          env.data.campaigns || [],
+          (env.data.tombstones && env.data.tombstones.campaigns) || {}
+        );
         if (typeof app.emitLocalDataChanged === 'function') app.emitLocalDataChanged('import');
         app.showStatusToast('Imported & merged .hesavi-sync snapshot!');
         app.renderApp();
@@ -592,7 +712,11 @@ function bindEvents(root, app) {
       const doc = createPersonalSyncDoc(buildLocalSyncSnapshot(app, uiState.includeBooks), { includeBooks: uiState.includeBooks });
       doc.on('update', (_u, origin) => { if (origin === 'remote') scheduleMergeIntoApp(app, doc); });
       _activeDoc = doc;
+      globalThis.__hesaviSyncCampaignDocToPersonal = (roomCode, bytes) => {
+        if (_activeDoc === doc) mergeCampaignDocIntoPersonalDoc(doc, roomCode, bytes);
+      };
       attachLocalPushListener(app, doc);
+      seedLocalCampaignDocsIntoPersonal(doc).catch(() => {});
       _activeOffline = await createOfflineQrHost(doc, {
         iceServers: [],
         onStatus: ({ state, text }) => {
@@ -633,7 +757,11 @@ function bindEvents(root, app) {
         const doc = createPersonalSyncDoc(buildLocalSyncSnapshot(app, uiState.includeBooks), { includeBooks: uiState.includeBooks });
         doc.on('update', (_u, origin) => { if (origin === 'remote') scheduleMergeIntoApp(app, doc); });
         _activeDoc = doc;
+        globalThis.__hesaviSyncCampaignDocToPersonal = (roomCode, bytes) => {
+          if (_activeDoc === doc) mergeCampaignDocIntoPersonalDoc(doc, roomCode, bytes);
+        };
         attachLocalPushListener(app, doc);
+        seedLocalCampaignDocsIntoPersonal(doc).catch(() => {});
         _activeOffline = await joinOfflineQrHost(offer.trim(), doc, {
           iceServers: [],
           onStatus: ({ state, text }) => {

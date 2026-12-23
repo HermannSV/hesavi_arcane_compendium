@@ -114,6 +114,8 @@ test('3. validateCharacterSchema preserves Bestiary creature names and hitDiceUs
   });
   assert.deepEqual(Array.from(validated.creatures), ['Dire Wolf', 'Owl']);
   assert.deepEqual(JSON.parse(JSON.stringify(validated.hitDiceUsedByDie)), { '10': 2, '6': 1 });
+  const zeroHp = sb.validateCharacterSchema({ id: 'c0', name: 'Zero', maxHp: 30, currentHp: 0 });
+  assert.equal(zeroHp.currentHp, 0, 'validateCharacterSchema must preserve 0 HP');
 });
 
 test('4. Arcane Vault encryption round-trip and two-device merge', async () => {

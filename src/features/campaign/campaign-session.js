@@ -1,10 +1,17 @@
-import { openCampaignDocs } from '../../sync/crdt-store.js';
+import { applyDocUpdate, encodeDocState, openCampaignDocs } from '../../sync/crdt-store.js';
 import { connectP2PRoom } from '../../sync/p2p-transport.js';
 import { createOfflineQrHost, joinOfflineQrHost, renderQrSvg } from '../../sync/offline-qr-transport.js';
 import {
   buildPartyCardSnapshot,
+  clearSharedDiceFeed,
+  getCampaignMeta,
+  getInitiativeState,
+  getPartyRoster,
+  getSharedDiceFeed,
   initCampaignMeta,
   pushSharedDiceRoll,
+  updateInitiativeHp,
+  updatePartyRosterHp,
   upsertInitiativeEntry,
   upsertPartyRosterCard
 } from './campaign-model.js';
@@ -14,6 +21,7 @@ export const ACTIVE_CAMPAIGN_KEY = 'dnd5e_companion_active_campaign_v1';
 
 let _session = null;
 let _notifyTimer = null;
+let _personalDocPushTimer = null;
 let _unsubLocalChars = null;
 const _listeners = new Set();
 const _ephemeralListeners = new Set();
@@ -31,6 +39,12 @@ function emitBlob(info) {
   }
 }
 
+function notifyDiceFeedBridge() {
+  if (globalThis.HesaviApp && typeof globalThis.HesaviApp.onCampaignDiceFeedUpdated === 'function') {
+    try { globalThis.HesaviApp.onCampaignDiceFeedUpdated(); } catch (_) {}
+  }
+}
+
 function notifyListeners() {
   if (_notifyTimer) return;
   _notifyTimer = setTimeout(() => {
@@ -38,6 +52,7 @@ function notifyListeners() {
     for (const fn of _listeners) {
       try { fn(_session); } catch (_) {}
     }
+    notifyDiceFeedBridge();
   }, 40);
 }
 
@@ -74,6 +89,9 @@ export function requestCampaignBlob(hash) {
   if (_session.offline && typeof _session.offline.requestBlob === 'function') {
     try { _session.offline.requestBlob(hash); } catch (_) {}
   }
+  if (typeof globalThis.__hesaviRequestPersonalBlob === 'function') {
+    try { globalThis.__hesaviRequestPersonalBlob(hash); } catch (_) {}
+  }
 }
 
 export function pushCampaignBlob(bytes, { hash, mime } = {}) {
@@ -96,7 +114,7 @@ export function loadSavedCampaigns() {
   }
 }
 
-export function saveCampaignRecord(rec) {
+export function saveCampaignRecord(rec, { silent = false } = {}) {
   if (!rec || !rec.id || !rec.roomCode) return [];
   const list = loadSavedCampaigns();
   const clean = {
@@ -108,7 +126,8 @@ export function saveCampaignRecord(rec) {
     playerName: String(rec.playerName || '').trim().slice(0, 50),
     dmPrivateRolls: Boolean(rec.dmPrivateRolls),
     createdAt: Number(rec.createdAt || Date.now()),
-    lastOpenedAt: Number(rec.lastOpenedAt || Date.now())
+    lastOpenedAt: Number(rec.lastOpenedAt || Date.now()),
+    updatedAt: Number(rec.updatedAt || Date.now())
   };
   const idx = list.findIndex((c) => c.id === clean.id);
   if (idx >= 0) list[idx] = clean;
@@ -116,10 +135,13 @@ export function saveCampaignRecord(rec) {
   try {
     globalThis.localStorage && globalThis.localStorage.setItem(CAMPAIGNS_LIST_KEY, JSON.stringify(list));
   } catch (_) {}
+  if (!silent && globalThis.HesaviApp && typeof globalThis.HesaviApp.emitLocalDataChanged === 'function') {
+    try { globalThis.HesaviApp.emitLocalDataChanged('campaigns'); } catch (_) {}
+  }
   return list;
 }
 
-export function deleteSavedCampaign(id) {
+export function deleteSavedCampaign(id, { silent = false } = {}) {
   const next = loadSavedCampaigns().filter((c) => c.id !== id);
   try {
     if (globalThis.localStorage) {
@@ -129,7 +151,86 @@ export function deleteSavedCampaign(id) {
       }
     }
   } catch (_) {}
+  if (!silent && globalThis.HesaviApp) {
+    if (typeof globalThis.HesaviApp.recordDeletionTombstone === 'function') {
+      try { globalThis.HesaviApp.recordDeletionTombstone('campaigns', id); } catch (_) {}
+    }
+    if (typeof globalThis.HesaviApp.emitLocalDataChanged === 'function') {
+      try { globalThis.HesaviApp.emitLocalDataChanged('campaigns'); } catch (_) {}
+    }
+  }
   return next;
+}
+
+export function mergeRemoteCampaignRecords(remoteCampaigns = [], campaignTombstones = {}) {
+  const local = loadSavedCampaigns();
+  const tombs = campaignTombstones && typeof campaignTombstones === 'object' ? campaignTombstones : {};
+  const map = new Map();
+  let removedActive = false;
+  let activeId = '';
+  try {
+    activeId = (globalThis.localStorage && globalThis.localStorage.getItem(ACTIVE_CAMPAIGN_KEY)) || '';
+  } catch (_) {}
+
+  for (const c of local) {
+    if (!c || !c.id || !c.roomCode) continue;
+    const cTs = Number(c.updatedAt || c.lastOpenedAt || c.createdAt || 0);
+    if (Number(tombs[c.id] || 0) > cTs) {
+      if (activeId && c.id === activeId) removedActive = true;
+      continue;
+    }
+    map.set(c.id, c);
+  }
+
+  for (const rc of Array.isArray(remoteCampaigns) ? remoteCampaigns : []) {
+    if (!rc || !rc.id || !rc.roomCode) continue;
+    const rcTs = Number(rc.updatedAt || rc.lastOpenedAt || rc.createdAt || 1);
+    if (Number(tombs[rc.id] || 0) > rcTs) continue;
+    const existing = map.get(rc.id);
+    if (!existing) {
+      map.set(rc.id, {
+        id: String(rc.id),
+        roomCode: String(rc.roomCode).trim().toLowerCase(),
+        name: String(rc.name || 'Campaign').trim().slice(0, 100),
+        role: rc.role === 'dm' ? 'dm' : 'player',
+        linkedCharId: String(rc.linkedCharId || ''),
+        playerName: String(rc.playerName || '').trim().slice(0, 50),
+        dmPrivateRolls: Boolean(rc.dmPrivateRolls),
+        createdAt: Number(rc.createdAt || rcTs),
+        lastOpenedAt: Number(rc.lastOpenedAt || rcTs),
+        updatedAt: rcTs
+      });
+    } else if (rcTs > Number(existing.updatedAt || existing.lastOpenedAt || existing.createdAt || 0)) {
+      // Preserve local linkedCharId so each device can stay DM/Spectator or link its own hero
+      map.set(rc.id, {
+        id: String(existing.id),
+        roomCode: String(rc.roomCode).trim().toLowerCase(),
+        name: String(rc.name || existing.name || 'Campaign').trim().slice(0, 100),
+        role: rc.role === 'dm' ? 'dm' : 'player',
+        linkedCharId: String(existing.linkedCharId || ''),
+        playerName: String(rc.playerName !== undefined ? rc.playerName : existing.playerName || '').trim().slice(0, 50),
+        dmPrivateRolls: Boolean(rc.dmPrivateRolls),
+        createdAt: Number(rc.createdAt || existing.createdAt || rcTs),
+        lastOpenedAt: Number(existing.lastOpenedAt || rc.lastOpenedAt || rcTs),
+        updatedAt: rcTs
+      });
+    }
+  }
+
+  const nextList = Array.from(map.values()).sort((a, b) => Number(b.lastOpenedAt || b.updatedAt || 0) - Number(a.lastOpenedAt || a.updatedAt || 0));
+  const changed = JSON.stringify(nextList) !== JSON.stringify(local);
+  if (changed) {
+    try {
+      if (globalThis.localStorage) {
+        globalThis.localStorage.setItem(CAMPAIGNS_LIST_KEY, JSON.stringify(nextList));
+        if (removedActive) globalThis.localStorage.removeItem(ACTIVE_CAMPAIGN_KEY);
+      }
+    } catch (_) {}
+    if (typeof globalThis.__hesaviOnCampaignsMerged === 'function') {
+      try { globalThis.__hesaviOnCampaignsMerged(); } catch (_) {}
+    }
+  }
+  return changed;
 }
 
 export function getActiveSession() {
@@ -150,14 +251,60 @@ export function generateCampaignRoomCode(name = '') {
   return `${slug}-${suffix}`;
 }
 
-function syncLinkedCharacterToRoster(app, session) {
+export function syncLocalCharactersToCampaign(app, session) {
   if (!session || !session.sharedDoc || !app || !app.state) return;
-  const charId = session.record.linkedCharId;
-  if (!charId) return;
-  const ch = (app.state.characters || []).find((c) => c && c.id === charId);
-  if (!ch) return;
-  const card = buildPartyCardSnapshot(ch, app, session.record.playerName);
-  if (card) upsertPartyRosterCard(session.sharedDoc, card);
+  const localChars = Array.isArray(app.state.characters) ? app.state.characters : [];
+  if (localChars.length === 0) return;
+
+  const targetIds = new Set();
+  if (session.record.linkedCharId) targetIds.add(session.record.linkedCharId);
+  for (const card of getPartyRoster(session.sharedDoc)) {
+    if (card && card.id) targetIds.add(card.id);
+  }
+  for (const entry of getInitiativeState(session.sharedDoc).entries) {
+    if (entry && entry.charId) targetIds.add(entry.charId);
+  }
+  if (targetIds.size === 0) return;
+
+  const localById = new Map();
+  for (const ch of localChars) {
+    if (ch && ch.id) localById.set(ch.id, ch);
+  }
+
+  const rosterMap = session.sharedDoc.getMap('roster');
+  for (const id of targetIds) {
+    const ch = localById.get(id);
+    if (!ch) continue;
+    const existingCard = rosterMap.get(id);
+    const playerName = (existingCard && existingCard.playerName)
+      || (id === session.record.linkedCharId ? session.record.playerName : '');
+    const card = buildPartyCardSnapshot(ch, app, playerName);
+    if (card) upsertPartyRosterCard(session.sharedDoc, card);
+  }
+}
+
+export function adjustCombatantHp(session, app, { charId = '', initId = '', delta = 0 } = {}) {
+  if (!session || !session.sharedDoc) return false;
+  const d = Number(delta || 0);
+  if (charId) {
+    const chars = (app && app.state && Array.isArray(app.state.characters)) ? app.state.characters : [];
+    const ch = chars.find((c) => c && c.id === charId);
+    if (ch) {
+      const maxHp = Math.max(1, Number(ch.maxHp) || 1);
+      ch.currentHp = Math.max(0, Math.min(maxHp, (Number(ch.currentHp) || 0) + d));
+      ch.updatedAt = Math.max(Date.now(), Number(ch.updatedAt || 0) + 1);
+      if (typeof app.saveCharacters === 'function') app.saveCharacters(false, ch.id);
+      syncLocalCharactersToCampaign(app, session);
+      if (typeof app.renderCampaignSidePanel === 'function') app.renderCampaignSidePanel();
+      return true;
+    }
+    if (updatePartyRosterHp(session.sharedDoc, charId, d)) return true;
+  }
+  if (initId) {
+    updateInitiativeHp(session.sharedDoc, initId, d, true);
+    return true;
+  }
+  return false;
 }
 
 function handleLocalRollHook(rollItem, app) {
@@ -224,9 +371,15 @@ export async function closeCampaignSession({ clearActiveKey = true } = {}) {
   globalThis.__hesaviOnLocalRoll = null;
   globalThis.__hesaviOnCharactersSaved = null;
   globalThis.__hesaviOnRemoteCharactersMerged = null;
+  globalThis.__hesaviCampaignDiceBridge = null;
+  globalThis.__hesaviOnPersonalBlob = null;
   if (typeof _unsubLocalChars === 'function') {
     try { _unsubLocalChars(); } catch (_) {}
     _unsubLocalChars = null;
+  }
+  if (_personalDocPushTimer) {
+    clearTimeout(_personalDocPushTimer);
+    _personalDocPushTimer = null;
   }
   if (_notifyTimer) {
     clearTimeout(_notifyTimer);
@@ -245,6 +398,7 @@ export async function closeCampaignSession({ clearActiveKey = true } = {}) {
   for (const fn of _listeners) {
     try { fn(null); } catch (_) {}
   }
+  notifyDiceFeedBridge();
 }
 
 export async function openCampaignSession(record, app, { autoConnect = true, persist = true, transportFactory = null } = {}) {
@@ -276,22 +430,58 @@ export async function openCampaignSession(record, app, { autoConnect = true, per
   };
   _session = session;
 
-  const onDocUpdate = () => notifyListeners();
+  const schedulePersonalDocPush = () => {
+    if (_personalDocPushTimer || _session !== session) return;
+    _personalDocPushTimer = setTimeout(() => {
+      _personalDocPushTimer = null;
+      if (_session !== session) return;
+      if (typeof globalThis.__hesaviSyncCampaignDocToPersonal === 'function') {
+        try {
+          globalThis.__hesaviSyncCampaignDocToPersonal(session.record.roomCode, encodeDocState(session.sharedDoc));
+        } catch (_) {}
+      }
+    }, 400);
+  };
+
+  const onDocUpdate = (_u, origin) => {
+    notifyListeners();
+    if (origin !== 'personal-sync') schedulePersonalDocPush();
+  };
   docs.sharedDoc.on('update', onDocUpdate);
   if (docs.dmOnlyDoc) docs.dmOnlyDoc.on('update', onDocUpdate);
+
+  globalThis.__hesaviOnPersonalBlob = (info) => emitBlob(info);
+  globalThis.__hesaviCampaignDiceBridge = {
+    getCampaignName: () => getCampaignMeta(session.sharedDoc).name || session.record.name,
+    isDM: () => session.record.role === 'dm',
+    getDmPrivateRolls: () => Boolean(session.record.dmPrivateRolls),
+    setDmPrivateRolls: (enabled) => {
+      setDmPrivateRolls(enabled);
+      notifyDiceFeedBridge();
+    },
+    getFeed: () => getSharedDiceFeed(session.sharedDoc),
+    clearFeed: () => clearSharedDiceFeed(session.sharedDoc),
+    getStatusState: () => session.statusState,
+    getPeerCount: () => session.peerCount
+  };
 
   globalThis.__hesaviOnLocalRoll = (rollItem) => handleLocalRollHook(rollItem, app);
   if (app && typeof app.onLocalDataChanged === 'function') {
     _unsubLocalChars = app.onLocalDataChanged((kind) => {
-      if (kind === 'characters' || kind === 'import') syncLinkedCharacterToRoster(app, _session);
+      if (kind === 'characters' || kind === 'import') syncLocalCharactersToCampaign(app, _session);
     });
   } else {
-    globalThis.__hesaviOnCharactersSaved = () => syncLinkedCharacterToRoster(app, _session);
+    globalThis.__hesaviOnCharactersSaved = () => syncLocalCharactersToCampaign(app, _session);
   }
-  globalThis.__hesaviOnRemoteCharactersMerged = () => syncLinkedCharacterToRoster(app, _session);
+  globalThis.__hesaviOnRemoteCharactersMerged = () => syncLocalCharactersToCampaign(app, _session);
 
   await docs.ready;
-  syncLinkedCharacterToRoster(app, session);
+  syncLocalCharactersToCampaign(app, session);
+  if (typeof globalThis.__hesaviSyncCampaignDocToPersonal === 'function') {
+    try {
+      globalThis.__hesaviSyncCampaignDocToPersonal(updatedRec.roomCode, encodeDocState(docs.sharedDoc));
+    } catch (_) {}
+  }
 
   if (autoConnect) {
     session.room = connectP2PRoom({
@@ -313,6 +503,7 @@ export async function openCampaignSession(record, app, { autoConnect = true, per
   }
 
   notifyListeners();
+  notifyDiceFeedBridge();
   return session;
 }
 
@@ -342,7 +533,7 @@ export async function toggleSessionConnection(app, { transportFactory = null } =
       }
     });
     _session.isConnected = true;
-    syncLinkedCharacterToRoster(app, _session);
+    syncLocalCharactersToCampaign(app, _session);
   }
   notifyListeners();
   return _session;
@@ -351,15 +542,15 @@ export async function toggleSessionConnection(app, { transportFactory = null } =
 export function setLinkedCharacter(charId, app) {
   if (!_session) return;
   _session.record.linkedCharId = String(charId || '');
-  saveCampaignRecord(_session.record);
-  syncLinkedCharacterToRoster(app, _session);
+  saveCampaignRecord(_session.record, { silent: true });
+  syncLocalCharactersToCampaign(app, _session);
   notifyListeners();
 }
 
 export function setDmPrivateRolls(enabled) {
   if (!_session || _session.record.role !== 'dm') return;
   _session.record.dmPrivateRolls = Boolean(enabled);
-  saveCampaignRecord(_session.record);
+  saveCampaignRecord(_session.record, { silent: true });
   notifyListeners();
 }
 
@@ -422,3 +613,5 @@ export async function resumeActiveCampaignInBackground(app) {
     return null;
   }
 }
+
+export { applyDocUpdate };

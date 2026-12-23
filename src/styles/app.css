@@ -1519,10 +1519,21 @@
     .hesavi-vtt-overlay-badge.hidden {
       display: none;
     }
+    @media (min-width: 768px) {
+      .hesavi-vtt-map-label {
+        max-width: 240px;
+      }
+    }
+    @media (min-width: 1024px) {
+      .hesavi-vtt-workspace {
+        height: calc(100dvh - 11.75rem);
+        min-height: 440px;
+      }
+    }
     @media (max-width: 767px) {
       .hesavi-vtt-mobile-tabs {
         display: grid;
-        grid-template-columns: repeat(3, minmax(0, 1fr));
+        grid-template-columns: repeat(2, minmax(0, 1fr));
         gap: 0.25rem;
         padding: 0.22rem;
         border-radius: 0.65rem;
@@ -1557,8 +1568,8 @@
         display: none;
       }
       .hesavi-vtt-workspace {
-        height: min(60dvh, 480px);
-        min-height: 320px;
+        height: calc(100dvh - 13.5rem);
+        min-height: 300px;
       }
       .hesavi-vtt-workspace.is-mobile-panel-open {
         height: auto;
@@ -1584,7 +1595,259 @@
       .hesavi-vtt-side-drawer-body {
         padding-bottom: 4.5rem;
       }
-      #vtt-init-panel:not(.hidden) ~ #vtt-dice-panel {
+    }
+
+    /* ========================================================================
+       Campaign Hub Space Optimization & Live Dice Log Indicator
+       ======================================================================== */
+    body.in-campaign-hub header nav {
+      height: 2.4rem;
+      max-width: 64rem;
+    }
+    body.in-campaign-hub header nav .nav-tab-btn {
+      flex-direction: row;
+      gap: 0.25rem;
+      padding: 0 0.2rem;
+    }
+    body.in-campaign-hub header nav .nav-tab-btn svg {
+      width: 0.85rem;
+      height: 0.85rem;
+      flex-shrink: 0;
+    }
+    body.in-campaign-hub header nav .nav-tab-btn span {
+      font-size: 10px;
+      line-height: 1;
+    }
+    body.in-campaign-hub #app-main {
+      padding-top: 0.45rem;
+      padding-bottom: 5.5rem;
+    }
+    @media (min-width: 640px) {
+      body.in-campaign-hub header nav .nav-tab-btn {
+        gap: 0.35rem;
+        padding: 0 0.35rem;
+      }
+      body.in-campaign-hub header nav .nav-tab-btn svg {
+        width: 0.95rem;
+        height: 0.95rem;
+      }
+      body.in-campaign-hub header nav .nav-tab-btn span {
+        font-size: 11px;
+      }
+    }
+    @media (min-width: 1024px) {
+      body.in-campaign-hub #app-main,
+      body.in-campaign-hub #global-inline-drawers {
+        max-width: min(100%, 1920px);
+        padding-left: 1rem;
+        padding-right: 1rem;
+      }
+      body.in-campaign-hub #app-main {
+        padding-top: 0.5rem;
+        padding-bottom: 1rem;
+      }
+    }
+
+    .hesavi-camp-bar {
+      padding: 0.45rem 0.6rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.4rem;
+    }
+    .hesavi-camp-bar-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.35rem;
+    }
+    .hesavi-camp-bar-left,
+    .hesavi-camp-bar-right {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.3rem;
+      min-width: 0;
+    }
+    .hesavi-camp-bar .hesavi-hero-trigger {
+      min-height: 1.75rem;
+      max-width: 8.75rem;
+      padding: 0.12rem 0.4rem 0.12rem 0.22rem;
+      font-size: 10.5px;
+    }
+    .hesavi-subtab-switch {
+      display: inline-flex;
+      align-items: center;
+      padding: 0.15rem;
+      border-radius: 0.55rem;
+      background: var(--ddb-input-bg);
+      border: 1px solid var(--ddb-border);
+      gap: 0.15rem;
+    }
+    .hesavi-subtab-pill {
+      padding: 0.22rem 0.55rem;
+      border-radius: 0.4rem;
+      font-size: 10.5px;
+      font-weight: 800;
+      color: var(--ddb-text-muted);
+      white-space: nowrap;
+      line-height: 1.15;
+      transition: background-color 140ms ease, color 140ms ease;
+    }
+    .hesavi-subtab-pill:hover {
+      color: var(--ddb-text);
+    }
+    .hesavi-subtab-pill.is-active {
+      background: var(--ddb-red);
+      color: #ffffff;
+    }
+    .hesavi-camp-action-btn {
+      height: 1.75rem;
+      padding: 0 0.42rem;
+      border-radius: 0.45rem;
+      background: var(--ddb-card-alt);
+      border: 1px solid var(--ddb-border);
+      font-size: 10px;
+      font-weight: 700;
+      color: var(--ddb-text);
+      white-space: nowrap;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .hesavi-camp-action-btn:hover {
+      border-color: var(--ddb-gold);
+    }
+    @media (min-width: 1024px) {
+      .hesavi-camp-bar-row {
+        flex-wrap: nowrap;
+        gap: 0.4rem;
+      }
+      .hesavi-camp-bar-left,
+      .hesavi-camp-bar-right {
+        flex-wrap: nowrap;
+        gap: 0.35rem;
+      }
+      .hesavi-camp-bar .hesavi-hero-trigger {
+        min-height: 1.9rem;
+        max-width: 13.5rem;
+        font-size: 11px;
+      }
+      .hesavi-camp-action-btn {
+        height: 1.9rem;
+        padding: 0 0.5rem;
+        font-size: 11px;
+      }
+      .hesavi-subtab-pill {
+        padding: 0.25rem 0.65rem;
+        font-size: 11px;
+      }
+    }
+
+    .hesavi-roster-mosaic {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 0.45rem;
+    }
+    @media (min-width: 640px) {
+      .hesavi-roster-mosaic {
+        grid-template-columns: repeat(auto-fill, minmax(195px, 1fr));
+        gap: 0.55rem;
+      }
+    }
+    .hesavi-roster-tile {
+      display: flex;
+      flex-direction: column;
+      gap: 0.3rem;
+      width: 100%;
+      padding: 0.45rem 0.55rem;
+      text-align: left;
+      background-color: var(--ddb-card-alt);
+      border: 1px solid var(--ddb-border);
+      border-radius: 0.6rem;
+      transition: border-color 140ms ease, background-color 140ms ease;
+      min-width: 0;
+    }
+    .hesavi-roster-tile.is-clickable {
+      cursor: pointer;
+    }
+    .hesavi-roster-tile.is-clickable:hover {
+      border-color: var(--ddb-gold);
+    }
+
+    .hesavi-overview-tabs {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 0.25rem;
+      padding: 0.22rem;
+      border-radius: 0.65rem;
+      background: var(--ddb-input-bg);
+      border: 1px solid var(--ddb-border);
+    }
+    .hesavi-overview-tab {
+      min-height: 2rem;
+      padding: 0.25rem 0.4rem;
+      border-radius: 0.45rem;
+      font-size: 11px;
+      font-weight: 800;
+      color: var(--ddb-text-muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      text-align: center;
+    }
+    .hesavi-overview-tab.is-active {
+      background: var(--ddb-red);
+      color: #ffffff;
+    }
+    .hesavi-overview-panels {
+      display: flex;
+      flex-direction: column;
+      gap: 0.6rem;
+    }
+    .hesavi-overview-panel {
+      display: none;
+    }
+    .hesavi-overview-panel.is-active {
+      display: flex;
+      flex-direction: column;
+    }
+    @media (min-width: 1024px) {
+      .hesavi-overview-tabs {
         display: none;
       }
+      .hesavi-overview-panels {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 0.75rem;
+        align-items: start;
+      }
+      .hesavi-overview-panel {
+        display: flex;
+        flex-direction: column;
+      }
+    }
+
+    .hesavi-camp-inline-form {
+      display: flex;
+      align-items: center;
+      gap: 0.35rem;
+    }
+    .hesavi-camp-inline-form input[type="text"],
+    .hesavi-camp-inline-form input[type="number"] {
+      min-height: 1.9rem;
+      height: 1.9rem;
+    }
+    .hesavi-camp-qty-input {
+      width: 3.4rem;
+      flex-shrink: 0;
+    }
+
+    #btn-game-log.is-live-feed {
+      box-shadow: inset 0 -2px 0 #10b981;
+    }
+    #btn-game-log.is-live-feed #game-log-count-badge {
+      background: rgba(16, 185, 129, 0.22);
+      border-color: rgba(16, 185, 129, 0.55);
+      color: #6ee7b7;
     }

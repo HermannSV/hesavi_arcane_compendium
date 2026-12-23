@@ -42,8 +42,10 @@ import {
 import {
   ACTIVE_CAMPAIGN_KEY,
   CAMPAIGNS_LIST_KEY,
+  adjustCombatantHp,
   closeCampaignSession,
-  openCampaignSession
+  openCampaignSession,
+  syncLocalCharactersToCampaign
 } from '../src/features/campaign/campaign-session.js';
 
 function createMockP2PNetwork() {
@@ -565,5 +567,72 @@ test('7. Encounter Builder staging, sort/manual order, hidden initiative isolati
     assert.equal(entries[1].name, 'Goblin');
     assert.equal(entries[1].type, 'npc');
     await closeCampaignSession();
+  });
+});
+
+test('8. Live HP sync (including 0 HP & DM/Spectator), adjustCombatantHp, and __hesaviCampaignDiceBridge', async () => {
+  await withMockLocalStorage(async () => {
+    const hero = { id: 'c_emen', name: 'Emen', level: 11, currentHp: 110, maxHp: 110, updatedAt: 100 };
+    let savedCharId = null;
+    const app = {
+      state: { characters: [hero] },
+      saveCharacters: (_skip, id) => { savedCharId = id; },
+      computeTotalAbilities: () => ({ STR: 18, DEX: 10, CON: 14, INT: 10, WIS: 12, CHA: 16 }),
+      computeArmorClass: () => 20,
+      getEffectiveProfBonus: () => 4,
+      getCharClassLevel: () => 0,
+      getSkillBonus: () => 4,
+      getAllEffectiveFeats: () => [],
+      formatCharacterClassSummary: () => 'Paladin 11'
+    };
+
+    // Open session as DM / Spectator (linkedCharId empty)
+    const sess = await openCampaignSession(
+      { id: 'dm_sync', roomCode: 'sync-vitals', name: 'Vitals Test', role: 'dm', linkedCharId: '', dmPrivateRolls: false },
+      app,
+      { autoConnect: false, persist: false }
+    );
+
+    // Stage hero in Initiative Tracker even while DM is not linked
+    upsertInitiativeEntry(sess.sharedDoc, { id: 'pc_c_emen', charId: 'c_emen', name: 'Emen', init: 14, hp: 110, maxHp: 110, ac: 20, type: 'pc' });
+    syncLocalCharactersToCampaign(app, sess);
+    assert.equal(getPartyRoster(sess.sharedDoc)[0].hp, 110);
+
+    // Hero takes damage to 0 HP on another device -> remote merge hook runs
+    hero.currentHp = 0;
+    hero.updatedAt = 200;
+    globalThis.__hesaviOnRemoteCharactersMerged();
+    assert.equal(getPartyRoster(sess.sharedDoc)[0].hp, 0, 'Party roster must sync 0 HP even when linkedCharId is empty');
+    assert.equal(getInitiativeState(sess.sharedDoc).entries[0].hp, 0, 'Initiative tracker must mirror 0 HP from roster');
+
+    // adjustCombatantHp on local hero heals hero, roster, and initiative together
+    assert.equal(adjustCombatantHp(sess, app, { charId: 'c_emen', initId: 'pc_c_emen', delta: 15 }), true);
+    assert.equal(hero.currentHp, 15);
+    assert.equal(savedCharId, 'c_emen');
+    assert.equal(getPartyRoster(sess.sharedDoc)[0].hp, 15);
+    assert.equal(getInitiativeState(sess.sharedDoc).entries[0].hp, 15);
+
+    // adjustCombatantHp on remote PC updates both roster and initiative
+    sess.sharedDoc.getMap('roster').set('c_remote', { id: 'c_remote', name: 'Lyra', level: 5, hp: 30, maxHp: 40, ac: 16, updatedAt: 100 });
+    upsertInitiativeEntry(sess.sharedDoc, { id: 'pc_c_remote', charId: 'c_remote', name: 'Lyra', init: 16, hp: 30, maxHp: 40, ac: 16, type: 'pc' });
+    assert.equal(adjustCombatantHp(sess, app, { charId: 'c_remote', initId: 'pc_c_remote', delta: -10 }), true);
+    assert.equal(sess.sharedDoc.getMap('roster').get('c_remote').hp, 20);
+    assert.equal(getInitiativeState(sess.sharedDoc).entries.find((e) => e.charId === 'c_remote').hp, 20);
+
+    // __hesaviCampaignDiceBridge exposes live feed, DM private roll toggle, and clear
+    assert.ok(globalThis.__hesaviCampaignDiceBridge);
+    assert.equal(globalThis.__hesaviCampaignDiceBridge.isDM(), true);
+    assert.equal(globalThis.__hesaviCampaignDiceBridge.getCampaignName(), 'Vitals Test');
+    globalThis.__hesaviOnLocalRoll({ id: 'r_pub', charName: 'Emen', title: 'Smite', label: 'Damage', formula: '2d8', total: 11 });
+    assert.equal(globalThis.__hesaviCampaignDiceBridge.getFeed().length, 1);
+    globalThis.__hesaviCampaignDiceBridge.setDmPrivateRolls(true);
+    assert.equal(globalThis.__hesaviCampaignDiceBridge.getDmPrivateRolls(), true);
+    globalThis.__hesaviOnLocalRoll({ id: 'r_priv', charName: 'DM', title: 'Secret', label: 'Check', formula: '1d20', total: 19 });
+    assert.equal(globalThis.__hesaviCampaignDiceBridge.getFeed().length, 1, 'Private DM roll must stay out of bridge feed');
+    globalThis.__hesaviCampaignDiceBridge.clearFeed();
+    assert.equal(globalThis.__hesaviCampaignDiceBridge.getFeed().length, 0);
+
+    await closeCampaignSession();
+    assert.equal(globalThis.__hesaviCampaignDiceBridge, null);
   });
 });

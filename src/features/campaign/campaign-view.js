@@ -34,6 +34,7 @@ const viewState = {
   offlineMode: 'host',
   heroMenuOpen: false,
   scanning: false,
+  overviewPanel: 'quests', // 'quests' | 'loot' | 'journal'
   createCode: '',
   createName: '',
   joinCode: '',
@@ -161,9 +162,9 @@ function renderLobbyHtml(app) {
             <h2 class="text-sm font-extrabold text-white">Create Campaign</h2>
           </div>
           <div class="space-y-2">
-            <input id="camp-create-name" type="text" value="${esc(viewState.createName)}" placeholder="Campaign name (e.g. Hyland Campaign)" class="w-full h-9 px-3 rounded-lg bg-[#0e0e11] border border-[#323949] focus:border-amber-400 focus:outline-none text-xs text-white placeholder-slate-500" />
+            <input id="camp-create-name" type="text" value="${esc(viewState.createName)}" placeholder="Campaign name (e.g. Hyland Campaign)" class="w-full h-9 px-3 rounded-lg bg-[#0f1218] border border-[#323949] focus:border-amber-400 focus:outline-none text-xs text-white placeholder-slate-500" />
             <div class="flex gap-1.5">
-              <input id="camp-create-code" type="text" value="${esc(viewState.createCode)}" placeholder="Room code" class="flex-1 h-9 px-3 rounded-lg bg-[#0e0e11] border border-[#323949] focus:border-amber-400 focus:outline-none text-xs font-mono text-amber-300" />
+              <input id="camp-create-code" type="text" value="${esc(viewState.createCode)}" placeholder="Room code" class="flex-1 h-9 px-3 rounded-lg bg-[#0f1218] border border-[#323949] focus:border-amber-400 focus:outline-none text-xs font-mono text-amber-300" />
               <button type="button" id="camp-create-gen-btn" class="h-9 px-2.5 rounded-lg bg-[#232833] border border-[#384152] text-[11px] font-bold text-amber-300 whitespace-nowrap">+ Code</button>
             </div>
             <button type="button" id="camp-create-submit" class="w-full py-2.5 rounded-xl ddb-btn-primary text-xs font-extrabold">Create &amp; Open Campaign</button>
@@ -176,12 +177,12 @@ function renderLobbyHtml(app) {
             <h2 class="text-sm font-extrabold text-white">Join Campaign</h2>
           </div>
           <div class="space-y-2">
-            <input id="camp-join-code" type="text" value="${esc(viewState.joinCode)}" placeholder="Enter DM room code (e.g. hyland-4k9p)" class="w-full h-9 px-3 rounded-lg bg-[#0e0e11] border border-[#323949] focus:border-sky-400 focus:outline-none text-xs font-mono text-sky-300 placeholder-slate-500" />
-            <select id="camp-join-char" class="w-full h-9 px-2.5 rounded-lg bg-[#0e0e11] border border-[#323949] text-xs text-white">
+            <input id="camp-join-code" type="text" value="${esc(viewState.joinCode)}" placeholder="Enter DM room code (e.g. hyland-4k9p)" class="w-full h-9 px-3 rounded-lg bg-[#0f1218] border border-[#323949] focus:border-sky-400 focus:outline-none text-xs font-mono text-sky-300 placeholder-slate-500" />
+            <select id="camp-join-char" class="w-full h-9 px-2.5 rounded-lg bg-[#0f1218] border border-[#323949] text-xs text-white">
               <option value="">Link a Character (Optional)</option>
               ${heroes.map((h) => `<option value="${esc(h.id)}" ${viewState.joinCharId === h.id ? 'selected' : ''}>${esc(h.name)} (Lvl ${h.level || 1})</option>`).join('')}
             </select>
-            <input id="camp-join-player" type="text" value="${esc(viewState.joinPlayerName)}" placeholder="Your name (optional)" class="w-full h-9 px-3 rounded-lg bg-[#0e0e11] border border-[#323949] text-xs text-white placeholder-slate-500" />
+            <input id="camp-join-player" type="text" value="${esc(viewState.joinPlayerName)}" placeholder="Your name (optional)" class="w-full h-9 px-3 rounded-lg bg-[#0f1218] border border-[#323949] text-xs text-white placeholder-slate-500" />
             <button type="button" id="camp-join-submit" class="w-full py-2.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-xs font-extrabold text-white">Join Campaign</button>
           </div>
         </div>
@@ -204,72 +205,77 @@ function renderOverviewSubTab(sess, _isDM, app) {
   const loot = getSharedList(sess.sharedDoc, 'partyLoot');
   const notes = getSharedList(sess.sharedDoc, 'notes');
   const localCharIds = new Set(((app && app.state && app.state.characters) || []).map((h) => h && h.id).filter(Boolean));
+  const activePanel = viewState.overviewPanel || 'quests';
 
   return `
-    <div class="space-y-4">
-      <!-- PARTY ROSTER -->
-      <div class="ddb-card p-3.5 space-y-2.5">
+    <div class="space-y-2.5">
+      <!-- PARTY ROSTER MOSAIC -->
+      <div class="ddb-card p-2.5 space-y-2">
         <div class="flex items-center justify-between gap-2">
-          <h3 class="text-xs font-extrabold uppercase tracking-wider text-white">Party Roster (${roster.length})</h3>
+          <h3 class="text-[11px] font-extrabold uppercase tracking-wider text-white">Party Roster (${roster.length})</h3>
         </div>
         ${roster.length === 0 ? `
-          <div class="text-xs text-slate-400 py-2">No linked heroes yet. Players link their character above (or join via the invite QR) to appear here live.</div>
+          <div class="text-xs text-slate-400 py-1">No linked heroes yet. Players link their character above (or join via Invite / QR) to appear here live.</div>
         ` : `
-          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+          <div class="hesavi-roster-mosaic">
             ${roster.map((c) => {
               const pct = Math.max(0, Math.min(100, Math.round((Number(c.hp || 0) / Math.max(1, Number(c.maxHp || 1))) * 100)));
               const barColor = pct > 50 ? '#10b981' : (pct > 25 ? '#f59e0b' : '#f43f5e');
               const av = safeAvatarUrl(c.avatarDataUrl);
               const isLocalHero = localCharIds.has(c.id);
+              const tag = isLocalHero ? 'button' : 'div';
+              const attr = isLocalHero ? `type="button" data-roster-open-char="${esc(c.id)}" title="Open ${esc(c.name)} sheet"` : '';
               return `
-                <div class="ddb-card-alt p-3 space-y-2">
-                  <div class="flex items-center gap-2.5 ${isLocalHero ? 'cursor-pointer hover:opacity-90' : ''}" ${isLocalHero ? `data-roster-open-char="${esc(c.id)}"` : ''}>
+                <${tag} ${attr} class="hesavi-roster-tile ${isLocalHero ? 'is-clickable' : ''}">
+                  <div class="flex items-center gap-1.5 min-w-0">
                     ${av
-                      ? `<img src="${esc(av)}" alt="" class="w-10 h-10 rounded-full object-cover border border-[#384152] shrink-0" />`
-                      : `<div class="w-10 h-10 rounded-full bg-[#14171f] border border-[#384152] flex items-center justify-center text-xs font-extrabold text-amber-300 shrink-0">${esc(String(c.name || '?').slice(0, 2).toUpperCase())}</div>`
+                      ? `<img src="${esc(av)}" alt="" class="w-7 h-7 rounded-full object-cover border border-[#384152] shrink-0" />`
+                      : `<div class="w-7 h-7 rounded-full bg-[#14171f] border border-[#384152] flex items-center justify-center text-[10px] font-extrabold text-amber-300 shrink-0">${esc(String(c.name || '?').slice(0, 2).toUpperCase())}</div>`
                     }
                     <div class="min-w-0 flex-1">
-                      <div class="text-xs font-extrabold text-white truncate">${esc(c.name)}</div>
-                      <div class="text-[10px] text-slate-400 truncate">Lvl ${c.level} ${esc(c.classSummary)}</div>
-                      ${!isLocalHero && c.playerName ? `<div class="text-[9px] text-sky-300/90 truncate">${esc(c.playerName)}</div>` : ''}
+                      <div class="flex items-center justify-between gap-1 min-w-0">
+                        <span class="text-[11px] font-extrabold text-white truncate">${esc(c.name)}</span>
+                        <span class="px-1 py-0.2 rounded bg-[#14171f] border border-[#384152] text-[9px] font-extrabold text-amber-300 ui-num shrink-0">AC ${c.ac}${isLocalHero ? ' &#8599;' : ''}</span>
+                      </div>
+                      <div class="text-[9px] text-slate-400 truncate">Lvl ${c.level} ${esc(c.classSummary)}${!isLocalHero && c.playerName ? ` &bull; ${esc(c.playerName)}` : ''}</div>
                     </div>
                   </div>
-                  <div class="space-y-1">
-                    <div class="flex justify-between text-[11px] ui-num font-bold">
-                      <span class="text-slate-300">HP ${c.hp}/${c.maxHp}${c.tempHp > 0 ? ` <span class="text-sky-300">(+${c.tempHp})</span>` : ''}</span>
-                      <span class="text-amber-300">AC ${c.ac}</span>
-                    </div>
-                    <div class="hesavi-hp-bar"><div class="hesavi-hp-fill" style="width:${pct}%;background:${barColor};"></div></div>
-                    <div class="flex items-center justify-between text-[10px] text-slate-400">
-                      <span>Pass. PERC ${c.passivePerception}</span>
-                      ${c.inspiration ? `<span class="text-amber-300 font-bold">INSP</span>` : ''}
-                    </div>
-                    ${Array.isArray(c.conditions) && c.conditions.length > 0 ? `
-                      <div class="flex flex-wrap gap-1 pt-0.5">${c.conditions.map((cond) => `<span class="px-1.5 py-0.5 rounded bg-rose-950/70 border border-rose-500/40 text-[9px] font-bold text-rose-200">${esc(cond)}</span>`).join('')}</div>
-                    ` : ''}
-                    ${isLocalHero ? `
-                      <button type="button" data-roster-open-char="${esc(c.id)}" class="w-full mt-1 py-1 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-[10px] font-bold text-amber-300">Open Sheet</button>
-                    ` : ''}
+                  <div class="hesavi-hp-bar"><div class="hesavi-hp-fill" style="width:${pct}%;background:${barColor};"></div></div>
+                  <div class="flex items-center justify-between gap-1 text-[9px] ui-num font-bold leading-none">
+                    <span class="text-slate-300 truncate">HP ${c.hp}/${c.maxHp}${c.tempHp > 0 ? ` <span class="text-sky-300">(+${c.tempHp})</span>` : ''}</span>
+                    <span class="text-slate-400 shrink-0">PP ${c.passivePerception}${c.inspiration ? ` <span class="text-amber-300">&#9733;</span>` : ''}</span>
                   </div>
-                </div>
+                  ${Array.isArray(c.conditions) && c.conditions.length > 0 ? `
+                    <div class="flex flex-wrap gap-1">${c.conditions.map((cond) => `<span class="px-1 py-0.2 rounded bg-rose-950/70 border border-rose-500/40 text-[8px] font-bold text-rose-200">${esc(cond)}</span>`).join('')}</div>
+                  ` : ''}
+                </${tag}>
               `;
             }).join('')}
           </div>
         `}
       </div>
 
-      <!-- SHARED CAMPAIGN MANAGEMENT: QUESTS, LOOT & NOTES -->
-      <div class="grid grid-cols-1 lg:grid-cols-3 gap-4 items-start">
-        <div class="ddb-card p-3.5 space-y-2.5">
-          <h3 class="text-xs font-extrabold uppercase tracking-wider text-white">Quests (${quests.length})</h3>
-          <form id="camp-quest-form" class="space-y-1.5">
-            <input id="camp-quest-title" type="text" placeholder="Quest objective..." class="w-full h-8 px-2.5 rounded-lg bg-[#0e0e11] border border-[#323949] text-xs text-white" required />
-            <input id="camp-quest-details" type="text" placeholder="Details / NPC (optional)" class="w-full h-8 px-2.5 rounded-lg bg-[#0e0e11] border border-[#323949] text-xs text-slate-200" />
-            <button type="submit" class="w-full py-1.5 rounded-lg ddb-btn-primary text-xs font-bold">+ Add Quest</button>
+      <!-- MOBILE 3-TAB SWITCHER FOR QUESTS / LOOT / JOURNAL -->
+      <div class="hesavi-overview-tabs" role="tablist" aria-label="Campaign tracking">
+        <button type="button" data-overview-panel="quests" role="tab" aria-selected="${activePanel === 'quests'}" class="hesavi-overview-tab ${activePanel === 'quests' ? 'is-active' : ''}">Quests (${quests.length})</button>
+        <button type="button" data-overview-panel="loot" role="tab" aria-selected="${activePanel === 'loot'}" class="hesavi-overview-tab ${activePanel === 'loot' ? 'is-active' : ''}">Loot (${loot.length})</button>
+        <button type="button" data-overview-panel="journal" role="tab" aria-selected="${activePanel === 'journal'}" class="hesavi-overview-tab ${activePanel === 'journal' ? 'is-active' : ''}">Journal (${notes.length})</button>
+      </div>
+
+      <!-- SHARED CAMPAIGN TRACKING: QUESTS, LOOT & JOURNAL -->
+      <div class="hesavi-overview-panels">
+        <div class="ddb-card p-3 space-y-2 hesavi-overview-panel ${activePanel === 'quests' ? 'is-active' : ''}">
+          <h3 class="text-[11px] font-extrabold uppercase tracking-wider text-white">Quests (${quests.length})</h3>
+          <form id="camp-quest-form" class="space-y-1">
+            <div class="hesavi-camp-inline-form">
+              <input id="camp-quest-title" type="text" placeholder="Quest objective..." class="flex-1 min-w-0 px-2.5 rounded-lg bg-[#0f1218] border border-[#323949] text-xs text-white" required />
+              <button type="submit" class="h-8 px-2.5 rounded-lg ddb-btn-primary text-xs font-extrabold shrink-0" aria-label="Add quest">+</button>
+            </div>
+            <input id="camp-quest-details" type="text" placeholder="Details / NPC (optional)" class="w-full h-7 px-2.5 rounded-lg bg-[#0f1218] border border-[#323949] text-[11px] text-slate-200" />
           </form>
           <div class="space-y-1.5">
-            ${quests.map((q) => `
-              <div class="ddb-card-alt p-2.5 flex items-start justify-between gap-2">
+            ${quests.length === 0 ? `<div class="text-[11px] text-slate-400 py-1">No active quests yet.</div>` : quests.map((q) => `
+              <div class="ddb-card-alt px-2.5 py-2 flex items-start justify-between gap-2">
                 <label class="flex items-start gap-2 min-w-0 cursor-pointer">
                   <input type="checkbox" data-quest-toggle="${esc(q.id)}" ${q.done ? 'checked' : ''} class="mt-0.5 accent-[#c53131]" />
                   <div class="min-w-0">
@@ -277,47 +283,49 @@ function renderOverviewSubTab(sess, _isDM, app) {
                     ${q.details ? `<div class="text-[11px] text-slate-400">${esc(q.details)}</div>` : ''}
                   </div>
                 </label>
-                <button type="button" data-list-del="quests" data-item-id="${esc(q.id)}" class="text-xs text-slate-500 hover:text-rose-300 px-1">&times;</button>
+                <button type="button" data-list-del="quests" data-item-id="${esc(q.id)}" class="text-xs text-slate-500 hover:text-rose-300 px-1" aria-label="Delete quest">&times;</button>
               </div>
             `).join('')}
           </div>
         </div>
 
-        <div class="ddb-card p-3.5 space-y-2.5">
-          <h3 class="text-xs font-extrabold uppercase tracking-wider text-white">Party Loot (${loot.length})</h3>
-          <form id="camp-loot-form" class="grid grid-cols-5 gap-1.5">
-            <input id="camp-loot-name" type="text" placeholder="Item or Gold..." class="col-span-3 h-8 px-2.5 rounded-lg bg-[#0e0e11] border border-[#323949] text-xs text-white" required />
-            <input id="camp-loot-qty" type="number" min="1" value="1" class="col-span-1 h-8 px-1.5 rounded-lg bg-[#0e0e11] border border-[#323949] text-xs text-center text-amber-300" />
-            <button type="submit" class="col-span-1 h-8 rounded-lg ddb-btn-primary text-xs font-bold">+</button>
+        <div class="ddb-card p-3 space-y-2 hesavi-overview-panel ${activePanel === 'loot' ? 'is-active' : ''}">
+          <h3 class="text-[11px] font-extrabold uppercase tracking-wider text-white">Party Loot (${loot.length})</h3>
+          <form id="camp-loot-form" class="hesavi-camp-inline-form">
+            <input id="camp-loot-name" type="text" placeholder="Item or Gold..." class="flex-1 min-w-0 px-2.5 rounded-lg bg-[#0f1218] border border-[#323949] text-xs text-white" required />
+            <input id="camp-loot-qty" type="number" min="1" value="1" class="hesavi-camp-qty-input px-1.5 rounded-lg bg-[#0f1218] border border-[#323949] text-xs text-center text-amber-300" />
+            <button type="submit" class="h-8 px-2.5 rounded-lg ddb-btn-primary text-xs font-extrabold shrink-0" aria-label="Add loot">+</button>
           </form>
           <div class="space-y-1.5">
-            ${loot.map((it) => `
-              <div class="ddb-card-alt p-2.5 flex items-center justify-between gap-2">
+            ${loot.length === 0 ? `<div class="text-[11px] text-slate-400 py-1">No party loot tracked yet.</div>` : loot.map((it) => `
+              <div class="ddb-card-alt px-2.5 py-2 flex items-center justify-between gap-2">
                 <div class="text-xs font-bold text-white truncate">${esc(it.name)}</div>
                 <div class="flex items-center gap-1 shrink-0">
                   <button type="button" data-loot-qty="${esc(it.id)}" data-delta="-1" class="w-6 h-6 rounded bg-[#1b1f27] border border-[#323949] text-xs font-bold text-slate-300">-</button>
                   <span class="px-1.5 text-xs font-extrabold text-amber-300 ui-num">${esc(it.qty)}</span>
                   <button type="button" data-loot-qty="${esc(it.id)}" data-delta="1" class="w-6 h-6 rounded bg-[#1b1f27] border border-[#323949] text-xs font-bold text-slate-300">+</button>
-                  <button type="button" data-list-del="partyLoot" data-item-id="${esc(it.id)}" class="text-xs text-slate-500 hover:text-rose-300 px-1">&times;</button>
+                  <button type="button" data-list-del="partyLoot" data-item-id="${esc(it.id)}" class="text-xs text-slate-500 hover:text-rose-300 px-1" aria-label="Delete loot">&times;</button>
                 </div>
               </div>
             `).join('')}
           </div>
         </div>
 
-        <div class="ddb-card p-3.5 space-y-2.5">
-          <h3 class="text-xs font-extrabold uppercase tracking-wider text-white">Shared Notes (${notes.length})</h3>
-          <form id="camp-note-form" class="space-y-1.5">
-            <input id="camp-note-title" type="text" placeholder="Note title..." class="w-full h-8 px-2.5 rounded-lg bg-[#0e0e11] border border-[#323949] text-xs text-white" required />
-            <textarea id="camp-note-body" rows="2" placeholder="Session recap, handout text, clues..." class="w-full p-2 rounded-lg bg-[#0e0e11] border border-[#323949] text-xs text-slate-200"></textarea>
-            <button type="submit" class="w-full py-1.5 rounded-lg ddb-btn-primary text-xs font-bold">+ Share Note</button>
+        <div class="ddb-card p-3 space-y-2 hesavi-overview-panel ${activePanel === 'journal' ? 'is-active' : ''}">
+          <h3 class="text-[11px] font-extrabold uppercase tracking-wider text-white">Journal (${notes.length})</h3>
+          <form id="camp-note-form" class="space-y-1">
+            <div class="hesavi-camp-inline-form">
+              <input id="camp-note-title" type="text" placeholder="Entry title..." class="flex-1 min-w-0 px-2.5 rounded-lg bg-[#0f1218] border border-[#323949] text-xs text-white" required />
+              <button type="submit" class="h-8 px-2.5 rounded-lg ddb-btn-primary text-xs font-extrabold shrink-0" aria-label="Add journal entry">+</button>
+            </div>
+            <textarea id="camp-note-body" rows="1" placeholder="Session recap, handout text, clues..." class="w-full p-2 rounded-lg bg-[#0f1218] border border-[#323949] text-[11px] text-slate-200"></textarea>
           </form>
           <div class="space-y-1.5">
-            ${notes.map((n) => `
-              <div class="ddb-card-alt p-2.5 space-y-1">
+            ${notes.length === 0 ? `<div class="text-[11px] text-slate-400 py-1">No journal entries yet.</div>` : notes.map((n) => `
+              <div class="ddb-card-alt px-2.5 py-2 space-y-1">
                 <div class="flex items-start justify-between gap-2">
                   <div class="text-xs font-bold text-white">${esc(n.title)}</div>
-                  <button type="button" data-list-del="notes" data-item-id="${esc(n.id)}" class="text-xs text-slate-500 hover:text-rose-300 px-1">&times;</button>
+                  <button type="button" data-list-del="notes" data-item-id="${esc(n.id)}" class="text-xs text-slate-500 hover:text-rose-300 px-1" aria-label="Delete entry">&times;</button>
                 </div>
                 ${n.body ? `<div class="text-[11px] text-slate-300 whitespace-pre-line">${esc(n.body)}</div>` : ''}
               </div>
@@ -335,85 +343,84 @@ function renderActiveHubHtml(sess, app) {
   const heroes = (app.state && Array.isArray(app.state.characters)) ? app.state.characters : [];
   const inviteUrl = buildCampaignLink(sess.record.roomCode);
   const inviteQr = viewState.inviteOpen ? renderQrSvg(inviteUrl) : '';
+  const linkedHero = heroes.find((h) => h && h.id === sess.record.linkedCharId) || null;
+  const badge = (h, sz = 'w-5 h-5 text-[9px]') => {
+    const av = h ? safeAvatarUrl(h.avatarDataUrl) : '';
+    if (av) return `<img src="${esc(av)}" alt="" class="${sz} rounded-full object-cover border border-[#384152] shrink-0" />`;
+    const init = h ? esc(String(h.name || '?').slice(0, 2).toUpperCase()) : 'DM';
+    return `<span class="${sz} rounded-full bg-[#14171f] border border-[#384152] inline-flex items-center justify-center font-extrabold ${h ? 'text-amber-300' : 'text-slate-400'} shrink-0">${init}</span>`;
+  };
+  const summary = (h) => {
+    if (!h) return 'DM / Spectator';
+    const cls = typeof app.formatCharacterClassSummary === 'function' ? app.formatCharacterClassSummary(h) : '';
+    return cls ? `Lvl ${h.level || 1} ${cls}` : `Lvl ${h.level || 1}`;
+  };
 
   return `
-    <div class="space-y-3.5">
-      <!-- SESSION BAR -->
-      <div class="ddb-card p-3.5 space-y-2.5">
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <div class="flex items-center gap-2 min-w-0 flex-wrap">
-            <button type="button" id="camp-back-btn" class="h-8 px-2.5 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-xs font-bold text-slate-200">&larr; Campaigns</button>
-            <h1 class="text-sm sm:text-base font-extrabold text-white truncate">${esc(meta.name || sess.record.name)}</h1>
-            <span class="px-1.5 py-0.5 rounded text-[9px] font-extrabold uppercase ${isDM ? 'bg-amber-500/20 border border-amber-500/50 text-amber-300' : 'bg-sky-500/20 border border-sky-500/40 text-sky-300'}">${isDM ? 'DM' : 'Player'}</span>
+    <div class="space-y-2.5">
+      <!-- UNIFIED COMPACT SESSION BAR -->
+      <div class="ddb-card hesavi-camp-bar">
+        <div class="hesavi-camp-bar-row">
+          <div class="hesavi-camp-bar-left">
+            <button type="button" id="camp-back-btn" class="hesavi-camp-action-btn" title="Back to Campaigns"><span class="hidden sm:inline">&larr; Campaigns</span><span class="sm:hidden">&larr;</span></button>
+            <h1 class="text-xs sm:text-sm font-extrabold text-white truncate">${esc(meta.name || sess.record.name)}</h1>
+            <span class="px-1.5 py-0.5 rounded text-[9px] font-extrabold uppercase shrink-0 ${isDM ? 'bg-amber-500/20 border border-amber-500/50 text-amber-300' : 'bg-sky-500/20 border border-sky-500/40 text-sky-300'}">${isDM ? 'DM' : 'Player'}</span>
             <span id="camp-live-status-pill" class="hesavi-sync-pill ${statusPillClass(sess.statusState)}">${esc(sess.statusText)}</span>
+            <div class="hesavi-subtab-switch shrink-0" role="tablist" aria-label="Campaign views">
+              <button type="button" data-camp-subtab="overview" role="tab" aria-selected="${sess.subTab === 'overview'}" class="hesavi-subtab-pill ${sess.subTab === 'overview' ? 'is-active' : ''}">Overview</button>
+              <button type="button" data-camp-subtab="maps" role="tab" aria-selected="${sess.subTab === 'maps'}" class="hesavi-subtab-pill ${sess.subTab === 'maps' ? 'is-active' : ''}">Maps</button>
+            </div>
           </div>
-          <div class="flex flex-wrap items-center gap-1.5">
-            <button type="button" id="camp-conn-toggle" class="h-8 px-2.5 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-[11px] font-bold ${sess.isConnected ? 'text-emerald-300' : 'text-amber-300'}">${sess.isConnected ? 'Go Offline' : 'Connect Live'}</button>
-            <button type="button" id="camp-invite-toggle" class="h-8 px-2.5 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-[11px] font-bold text-sky-300">Invite / QR</button>
-            <button type="button" id="camp-export-btn" class="h-8 px-2.5 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-[11px] font-bold text-slate-200">Export</button>
-          </div>
-        </div>
 
-        <div class="flex flex-wrap items-center gap-2 pt-2 border-t border-[#2a303c]">
-          <span class="text-[11px] font-bold text-slate-400">Linked Hero:</span>
-          ${(() => {
-            const linkedHero = heroes.find((h) => h && h.id === sess.record.linkedCharId) || null;
-            const badge = (h, sz = 'w-6 h-6 text-[9px]') => {
-              const av = h ? safeAvatarUrl(h.avatarDataUrl) : '';
-              if (av) return `<img src="${esc(av)}" alt="" class="${sz} rounded-full object-cover border border-[#384152] shrink-0" />`;
-              const init = h ? esc(String(h.name || '?').slice(0, 2).toUpperCase()) : 'DM';
-              return `<span class="${sz} rounded-full bg-[#14171f] border border-[#384152] inline-flex items-center justify-center font-extrabold ${h ? 'text-amber-300' : 'text-slate-400'} shrink-0">${init}</span>`;
-            };
-            const summary = (h) => {
-              if (!h) return 'DM / Spectator';
-              const cls = typeof app.formatCharacterClassSummary === 'function' ? app.formatCharacterClassSummary(h) : '';
-              return cls ? `Lvl ${h.level || 1} ${cls}` : `Lvl ${h.level || 1}`;
-            };
-            return `
-              <div class="hesavi-hero-picker">
-                <button type="button" id="camp-hero-picker-trigger" class="hesavi-hero-trigger" aria-haspopup="listbox" aria-expanded="${Boolean(viewState.heroMenuOpen)}">
-                  ${badge(linkedHero, 'w-6 h-6 text-[9px]')}
-                  <span class="truncate min-w-0">${linkedHero ? `${esc(linkedHero.name)} <span class="text-slate-400 font-semibold">(Lvl ${linkedHero.level || 1})</span>` : 'None (DM / Spectator)'}</span>
-                  <svg class="w-3.5 h-3.5 text-slate-400 shrink-0 ml-auto" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></svg>
-                </button>
-                ${viewState.heroMenuOpen ? `
-                  <div class="hesavi-hero-menu space-y-0.5" role="listbox" aria-label="Select Linked Hero">
-                    <button type="button" role="option" aria-selected="${!linkedHero}" data-pick-hero="" class="hesavi-hero-option ${!linkedHero ? 'is-selected' : ''}">
-                      ${badge(null, 'w-7 h-7 text-[10px]')}
-                      <div class="min-w-0 flex-1">
-                        <div class="text-xs font-bold text-slate-200 truncate">None</div>
-                        <div class="text-[10px] text-slate-400 truncate">DM / Spectator</div>
-                      </div>
-                      ${!linkedHero ? '<span class="text-amber-300 text-xs font-extrabold shrink-0">&#10003;</span>' : ''}
-                    </button>
-                    ${heroes.map((h) => {
-                      const sel = linkedHero && linkedHero.id === h.id;
-                      return `
-                        <button type="button" role="option" aria-selected="${Boolean(sel)}" data-pick-hero="${esc(h.id)}" class="hesavi-hero-option ${sel ? 'is-selected' : ''}">
-                          ${badge(h, 'w-7 h-7 text-[10px]')}
-                          <div class="min-w-0 flex-1">
-                            <div class="text-xs font-extrabold text-white truncate">${esc(h.name)}</div>
-                            <div class="text-[10px] text-slate-400 truncate">${esc(summary(h))}</div>
-                          </div>
-                          ${sel ? '<span class="text-amber-300 text-xs font-extrabold shrink-0">&#10003;</span>' : ''}
-                        </button>
-                      `;
-                    }).join('')}
-                  </div>
-                ` : ''}
-              </div>
-            `;
-          })()}
-          ${sess.record.linkedCharId ? `<button type="button" id="camp-open-sheet-btn" class="h-8 px-2.5 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-[11px] font-bold text-amber-300">Open Sheet</button>` : ''}
-          <span class="ml-auto text-[10px] font-mono text-slate-500">Room: ${esc(sess.record.roomCode)}</span>
+          <div class="hesavi-camp-bar-right">
+            <div class="hesavi-hero-picker">
+              <button type="button" id="camp-hero-picker-trigger" class="hesavi-hero-trigger" aria-haspopup="listbox" aria-expanded="${Boolean(viewState.heroMenuOpen)}">
+                ${badge(linkedHero, 'w-5 h-5 text-[9px]')}
+                <span class="truncate min-w-0">${linkedHero ? esc(linkedHero.name) : 'DM / Spectator'}</span>
+                <svg class="w-4 h-4 text-slate-400 shrink-0 ml-auto" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></svg>
+              </button>
+              ${viewState.heroMenuOpen ? `
+                <div class="hesavi-hero-menu space-y-0.5" role="listbox" aria-label="Select Linked Hero">
+                  <button type="button" role="option" aria-selected="${!linkedHero}" data-pick-hero="" class="hesavi-hero-option ${!linkedHero ? 'is-selected' : ''}">
+                    ${badge(null, 'w-7 h-7 text-[10px]')}
+                    <div class="min-w-0 flex-1">
+                      <div class="text-xs font-bold text-slate-200 truncate">None</div>
+                      <div class="text-[10px] text-slate-400 truncate">DM / Spectator</div>
+                    </div>
+                    ${!linkedHero ? '<span class="text-amber-300 text-xs font-extrabold shrink-0">&#10003;</span>' : ''}
+                  </button>
+                  ${heroes.map((h) => {
+                    const sel = linkedHero && linkedHero.id === h.id;
+                    return `
+                      <button type="button" role="option" aria-selected="${Boolean(sel)}" data-pick-hero="${esc(h.id)}" class="hesavi-hero-option ${sel ? 'is-selected' : ''}">
+                        ${badge(h, 'w-7 h-7 text-[10px]')}
+                        <div class="min-w-0 flex-1">
+                          <div class="text-xs font-extrabold text-white truncate">${esc(h.name)}</div>
+                          <div class="text-[10px] text-slate-400 truncate">${esc(summary(h))}</div>
+                        </div>
+                        ${sel ? '<span class="text-amber-300 text-xs font-extrabold shrink-0">&#10003;</span>' : ''}
+                      </button>
+                    `;
+                  }).join('')}
+                </div>
+              ` : ''}
+            </div>
+            ${sess.record.linkedCharId ? `<button type="button" id="camp-open-sheet-btn" class="hesavi-camp-action-btn text-amber-300">Sheet</button>` : ''}
+            <button type="button" id="camp-conn-toggle" class="hesavi-camp-action-btn ${sess.isConnected ? 'text-emerald-300' : 'text-amber-300'}">${sess.isConnected ? 'Offline' : 'Live'}</button>
+            <button type="button" id="camp-invite-toggle" class="hesavi-camp-action-btn text-sky-300" title="Room: ${esc(sess.record.roomCode)}">Invite / QR</button>
+            <button type="button" id="camp-export-btn" class="hesavi-camp-action-btn text-slate-200">Export</button>
+          </div>
         </div>
 
         ${viewState.inviteOpen ? `
-          <div class="p-3 rounded-xl bg-[#0f1318] border border-[#2a303c] space-y-3">
+          <div class="p-3 rounded-xl bg-[#0f1218] border border-[#2a303c] space-y-3">
             <div class="flex flex-col sm:flex-row items-center gap-3">
               <div class="hesavi-qr-box shrink-0">${inviteQr}</div>
               <div class="space-y-2 text-center sm:text-left min-w-0 flex-1">
-                <div class="text-xs font-bold text-white">Invite Link &amp; QR (Online P2P)</div>
+                <div class="flex flex-wrap items-center justify-center sm:justify-start gap-2">
+                  <span class="text-xs font-bold text-white">Invite Link &amp; QR (Online P2P)</span>
+                  <span class="px-2 py-0.5 rounded bg-[#14171f] border border-[#323949] text-[10px] font-mono text-amber-300">Room: ${esc(sess.record.roomCode)}</span>
+                </div>
                 <div class="text-[11px] font-mono text-slate-400 break-all">${esc(inviteUrl)}</div>
                 <div class="flex flex-wrap gap-2 justify-center sm:justify-start">
                   <button type="button" id="camp-copy-invite" class="px-3 py-1.5 rounded-lg ddb-btn-primary text-xs font-bold">Copy Invite Link</button>
@@ -422,7 +429,7 @@ function renderActiveHubHtml(sess, app) {
               </div>
             </div>
             ${viewState.offlineOpen ? `
-              <div class="p-3 rounded-xl bg-[#09090b] border border-sky-500/40 space-y-2">
+              <div class="p-3 rounded-xl bg-[#10131a] border border-sky-500/40 space-y-2">
                 <div class="flex gap-2">
                   <button type="button" id="camp-off-host-tab" class="px-2.5 py-1 rounded-lg text-[11px] font-bold border ${viewState.offlineMode === 'host' ? 'bg-sky-600 border-sky-400 text-white' : 'bg-[#1b1f27] border-[#323949] text-slate-300'}">Host Offline</button>
                   <button type="button" id="camp-off-join-tab" class="px-2.5 py-1 rounded-lg text-[11px] font-bold border ${viewState.offlineMode === 'join' ? 'bg-sky-600 border-sky-400 text-white' : 'bg-[#1b1f27] border-[#323949] text-slate-300'}">Join Offline</button>
@@ -455,12 +462,6 @@ function renderActiveHubHtml(sess, app) {
             ` : ''}
           </div>
         ` : ''}
-      </div>
-
-      <!-- SUB-TABS -->
-      <div class="flex flex-wrap gap-2">
-        <button type="button" data-camp-subtab="overview" class="hesavi-subtab-btn ${sess.subTab === 'overview' ? 'is-active' : ''}">Overview</button>
-        <button type="button" data-camp-subtab="maps" class="hesavi-subtab-btn ${sess.subTab === 'maps' ? 'is-active' : ''}">Maps</button>
       </div>
 
       ${sess.subTab === 'maps'
@@ -679,7 +680,14 @@ function bindActiveEvents(root, sess, app) {
     });
   });
 
-  // Overview events (Party Roster + Quests + Party Loot + Shared Notes)
+  root.querySelectorAll('[data-overview-panel]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      viewState.overviewPanel = btn.getAttribute('data-overview-panel') || 'quests';
+      renderCampaignRoot(root, app);
+    });
+  });
+
+  // Overview events (Party Roster + Quests + Party Loot + Journal)
   root.querySelectorAll('[data-roster-open-char]').forEach((el) => {
     el.addEventListener('click', () => {
       const charId = el.getAttribute('data-roster-open-char');
@@ -771,6 +779,7 @@ function renderCampaignRoot(root, app) {
 export async function mountCampaignHub(root, app) {
   if (!root || !app) return;
   _currentApp = app;
+  globalThis.__hesaviOnCampaignsMerged = () => rerenderIfMounted();
   if (!_unsub) {
     _unsub = subscribeSession(() => rerenderIfMounted());
   }
