@@ -367,6 +367,11 @@ test('7. Token initId relink/resolve, 5ft-snapped multi-shape Ruler geometry, an
   assert.ok(viewSrc.includes('renameInitiativeEntry('), 'Token rename must use renameInitiativeEntry');
   assert.ok(viewSrc.includes('id="vtt-btn-ruler"') && viewSrc.includes('id="vtt-ruler-dropdown"'), 'Desktop Ruler tool must use anchored dropdown');
   assert.ok(cssSrc.includes('.hesavi-vtt-ruler-dropdown'), 'Ruler dropdown CSS must exist');
+  assert.ok(viewSrc.includes('hesavi-vtt-dm-rail') && viewSrc.includes('hesavi-vtt-dm-tag'), 'Desktop/tablet toolbar must visually separate DM tools');
+  assert.ok(cssSrc.includes('.hesavi-vtt-dm-rail') && cssSrc.includes('.hesavi-vtt-dm-tag'), 'DM rail CSS must exist');
+  ['vtt-m-encounter', 'vtt-m-assets', 'vtt-m-tokens', 'vtt-m-grid', 'vtt-m-fit', 'vtt-m-snap', 'vtt-m-pov'].forEach((id) => {
+    assert.ok(!viewSrc.includes(id), `Mobile dropdown must not include DM tool ${id}`);
+  });
   assert.ok(viewSrc.includes('data-vtt-ruler-shape'), 'Toolbar/dropdown must expose ruler shapes');
   assert.ok(viewSrc.includes('dragTokenMoved') && viewSrc.includes('pendingTokenClickId'), 'Token popover must open only on single click without drag');
 });

@@ -123,7 +123,7 @@ export function mountBattlemapView(container, initialSess, app) {
     snap: true,
     showLocalGrid: true,
     fullscreen: false,
-    drawer: initialMaps.length === 0 ? 'assets' : null, // 'encounter' | 'assets' | 'tokens' | 'grid' | null
+    drawer: (isDM && initialMaps.length === 0) ? 'assets' : null, // 'encounter' | 'assets' | 'tokens' | 'grid' | null
     mobileMenuOpen: false,
     initBannerCollapsed: false,
     playerViewPreview: false,
@@ -1091,17 +1091,17 @@ export function mountBattlemapView(container, initialSess, app) {
         : (ui.tool === 'ruler'
           ? `Ruler: ${activeRulerShape.label}`
           : (primaryTools.find((t) => t.id === ui.tool)?.label || 'Move')));
-    const mapPickerHtml = maps.length > 1
+    const mapPickerHtml = (effDM && maps.length > 1)
       ? `<select id="vtt-map-select" aria-label="Active battlemap" class="h-8 px-2 rounded-lg bg-[#0f1218] border border-[#323949] text-xs font-bold text-white hesavi-vtt-map-label shrink-0">${maps.map((m) => `<option value="${esc(m.id)}" ${activeMap && activeMap.id === m.id ? 'selected' : ''}>${esc(m.name)}</option>`).join('')}</select>`
       : (activeMap ? `<span class="px-2 py-1 rounded-lg bg-[#14171f] border border-[#2a303c] text-[11px] font-bold text-amber-300 truncate hesavi-vtt-map-label shrink-0">${esc(activeMap.name)}</span>` : `<span class="text-[11px] text-slate-400 font-bold">No Map</span>`);
+    const mobileMapLabel = activeMap
+      ? `<span class="px-2 py-1 rounded-lg bg-[#14171f] border border-[#2a303c] text-[11px] font-bold text-amber-300 truncate hesavi-vtt-map-label shrink-0">${esc(activeMap.name)}</span>`
+      : `<span class="text-[11px] text-slate-400 font-bold">No Map</span>`;
 
     toolbarEl.innerHTML = `
       <div class="hesavi-vtt-toolbar hesavi-vtt-toolbar-desktop w-full">
         ${mapPickerHtml}
-        ${effDM ? `<button type="button" id="vtt-btn-encounter" class="hesavi-vtt-tool-btn ${ui.drawer === 'encounter' ? 'is-open' : ''}">Encounter${totalInit > 0 ? ` (${totalInit})` : ''}</button>` : ''}
-        <button type="button" id="vtt-btn-assets" class="hesavi-vtt-tool-btn ${ui.drawer === 'assets' ? 'is-open' : ''}">Assets &middot; ${esc(storageLabel)}</button>
-        ${effDM ? `<button type="button" id="vtt-btn-tokens" class="hesavi-vtt-tool-btn ${ui.drawer === 'tokens' ? 'is-open' : ''}">+ Token</button>` : ''}
-        <div class="hesavi-vtt-toolbar-group" role="group" aria-label="Canvas tools">
+        <div class="hesavi-vtt-toolbar-group" role="group" aria-label="Player tools">
           <button type="button" data-vtt-tool="move" class="hesavi-vtt-tool-btn ${ui.tool === 'move' ? 'is-active' : ''}">Move</button>
           <div class="hesavi-vtt-tool-menu">
             <button type="button" id="vtt-btn-ruler" class="hesavi-vtt-tool-btn inline-flex items-center gap-1 ${ui.tool === 'ruler' ? 'is-active' : ''}" aria-haspopup="menu" aria-expanded="${Boolean(ui.rulerMenuOpen)}">
@@ -1121,42 +1121,44 @@ export function mountBattlemapView(container, initialSess, app) {
             ` : ''}
           </div>
           <button type="button" data-vtt-tool="ping" class="hesavi-vtt-tool-btn ${ui.tool === 'ping' ? 'is-active' : ''}">Ping</button>
-          ${effDM ? `
+        </div>
+        ${effDM ? `
+          <div class="hesavi-vtt-dm-rail" role="group" aria-label="DM tools">
+            <span class="hesavi-vtt-dm-tag">DM</span>
+            <button type="button" id="vtt-btn-encounter" class="hesavi-vtt-tool-btn ${ui.drawer === 'encounter' ? 'is-open' : ''}">Encounter${totalInit > 0 ? ` (${totalInit})` : ''}</button>
+            <button type="button" id="vtt-btn-assets" class="hesavi-vtt-tool-btn ${ui.drawer === 'assets' ? 'is-open' : ''}">Assets &middot; ${esc(storageLabel)}</button>
+            <button type="button" id="vtt-btn-tokens" class="hesavi-vtt-tool-btn ${ui.drawer === 'tokens' ? 'is-open' : ''}">+ Token</button>
             <button type="button" id="vtt-btn-fog-mode" class="hesavi-vtt-tool-btn ${isFogTool ? 'is-active' : ''}">Fog</button>
             ${isFogTool ? `
               <button type="button" data-vtt-tool="fog-reveal" class="hesavi-vtt-tool-btn ${ui.tool === 'fog-reveal' ? 'is-active' : ''}">Reveal</button>
               <button type="button" data-vtt-tool="fog-hide" class="hesavi-vtt-tool-btn ${ui.tool === 'fog-hide' ? 'is-active' : ''}">Hide</button>
             ` : ''}
-          ` : ''}
-        </div>
+            <span class="hesavi-vtt-rail-sep" aria-hidden="true"></span>
+            <button type="button" id="vtt-btn-fit" class="hesavi-vtt-tool-btn">Fit</button>
+            <button type="button" id="vtt-btn-snap" class="hesavi-vtt-tool-btn ${ui.snap ? 'is-open' : ''}" title="Snap tokens to grid">Snap</button>
+            <button type="button" id="vtt-btn-grid" class="hesavi-vtt-tool-btn ${ui.drawer === 'grid' ? 'is-open' : ''}">Grid</button>
+            <button type="button" id="vtt-btn-pov" class="hesavi-vtt-tool-btn ${ui.playerViewPreview ? 'is-open' : ''}" title="Preview what players see">Player View</button>
+          </div>
+        ` : ''}
         <div class="hesavi-vtt-toolbar-group hesavi-vtt-toolbar-right">
-          <button type="button" id="vtt-btn-fit" class="hesavi-vtt-tool-btn">Fit</button>
-          <button type="button" id="vtt-btn-snap" class="hesavi-vtt-tool-btn ${ui.snap ? 'is-open' : ''}" title="Snap tokens to grid">Snap</button>
-          <button type="button" id="vtt-btn-grid" class="hesavi-vtt-tool-btn ${ui.drawer === 'grid' ? 'is-open' : ''}">Grid</button>
-          ${isDM ? `<button type="button" id="vtt-btn-pov" class="hesavi-vtt-tool-btn ${ui.playerViewPreview ? 'is-open' : ''}" title="Preview what players see">${ui.playerViewPreview ? 'Exit POV' : 'Player View'}</button>` : ''}
+          ${isDM && ui.playerViewPreview ? `<button type="button" id="vtt-btn-pov" class="hesavi-vtt-tool-btn is-open" title="Return to DM view">Exit POV</button>` : ''}
           <button type="button" id="vtt-btn-fs" class="hesavi-vtt-tool-btn ${ui.fullscreen ? 'is-open' : ''}">${ui.fullscreen ? 'Exit Full' : 'Full'}</button>
         </div>
       </div>
 
       <div class="hesavi-vtt-mobile-bar w-full">
         <div class="flex items-center gap-1.5 min-w-0 flex-1">
-          ${maps.length > 1
-            ? `<select id="vtt-map-select-m" aria-label="Active battlemap" class="h-8 px-2 rounded-lg bg-[#0f1218] border border-[#323949] text-xs font-bold text-white max-w-[140px] truncate">${maps.map((m) => `<option value="${esc(m.id)}" ${activeMap && activeMap.id === m.id ? 'selected' : ''}>${esc(m.name)}</option>`).join('')}</select>`
-            : mapPickerHtml}
+          ${mobileMapLabel}
           <span class="px-2 py-0.5 rounded-full bg-[#14171f] border border-[#2e3543] text-[11px] font-bold text-slate-200 shrink-0">${esc(activeToolLabel)}</span>
         </div>
         <div class="hesavi-vtt-mobile-menu shrink-0">
-          <button type="button" id="vtt-btn-mobile-menu" class="hesavi-vtt-tool-btn ${ui.mobileMenuOpen || ui.drawer ? 'is-open' : ''}" aria-expanded="${Boolean(ui.mobileMenuOpen)}">Tools &#x25BE;</button>
+          <button type="button" id="vtt-btn-mobile-menu" class="hesavi-vtt-tool-btn ${ui.mobileMenuOpen ? 'is-open' : ''}" aria-expanded="${Boolean(ui.mobileMenuOpen)}">Tools &#x25BE;</button>
           ${ui.mobileMenuOpen ? `
             <div id="vtt-mobile-dropdown" class="hesavi-vtt-mobile-dropdown" role="menu" aria-label="Battlemap tools">
               <div class="space-y-1">
                 <div class="text-[11px] font-extrabold uppercase tracking-wider text-amber-300">Canvas Tools</div>
                 <div class="hesavi-vtt-mobile-dropdown-grid">
                   ${primaryTools.map((t) => `<button type="button" data-vtt-tool="${t.id}" class="hesavi-vtt-tool-btn ${ui.tool === t.id ? 'is-active' : ''}">${t.label}</button>`).join('')}
-                  ${effDM ? `
-                    <button type="button" data-vtt-tool="fog-reveal" class="hesavi-vtt-tool-btn ${ui.tool === 'fog-reveal' ? 'is-active' : ''}">Fog: Reveal</button>
-                    <button type="button" data-vtt-tool="fog-hide" class="hesavi-vtt-tool-btn ${ui.tool === 'fog-hide' ? 'is-active' : ''}">Fog: Hide</button>
-                  ` : ''}
                 </div>
               </div>
               <div class="space-y-1 pt-1.5 border-t border-[#2a303c]">
@@ -1166,21 +1168,9 @@ export function mountBattlemapView(container, initialSess, app) {
                 </div>
               </div>
               <div class="space-y-1 pt-1.5 border-t border-[#2a303c]">
-                <div class="text-[11px] font-extrabold uppercase tracking-wider text-amber-300">Manage</div>
-                <div class="hesavi-vtt-mobile-dropdown-grid">
-                  ${effDM ? `<button type="button" id="vtt-m-encounter" class="hesavi-vtt-tool-btn ${ui.drawer === 'encounter' ? 'is-open' : ''}">Encounter${totalInit > 0 ? ` (${totalInit})` : ''}</button>` : ''}
-                  <button type="button" id="vtt-m-assets" class="hesavi-vtt-tool-btn ${ui.drawer === 'assets' ? 'is-open' : ''}">Assets</button>
-                  ${effDM ? `<button type="button" id="vtt-m-tokens" class="hesavi-vtt-tool-btn ${ui.drawer === 'tokens' ? 'is-open' : ''}">+ Token</button>` : ''}
-                  <button type="button" id="vtt-m-grid" class="hesavi-vtt-tool-btn ${ui.drawer === 'grid' ? 'is-open' : ''}">Grid &amp; Fog</button>
-                </div>
-              </div>
-              <div class="space-y-1 pt-1.5 border-t border-[#2a303c]">
                 <div class="text-[11px] font-extrabold uppercase tracking-wider text-amber-300">View</div>
                 <div class="hesavi-vtt-mobile-dropdown-grid">
-                  <button type="button" id="vtt-m-fit" class="hesavi-vtt-tool-btn">Fit Map</button>
-                  <button type="button" id="vtt-m-snap" class="hesavi-vtt-tool-btn ${ui.snap ? 'is-open' : ''}">Snap: ${ui.snap ? 'ON' : 'OFF'}</button>
-                  ${isDM ? `<button type="button" id="vtt-m-pov" class="hesavi-vtt-tool-btn ${ui.playerViewPreview ? 'is-open' : ''}">${ui.playerViewPreview ? 'Exit POV' : 'Player View'}</button>` : ''}
-                  <button type="button" id="vtt-m-fs" class="hesavi-vtt-tool-btn ${ui.fullscreen ? 'is-open' : ''}">${ui.fullscreen ? 'Exit Full' : 'Fullscreen'}</button>
+                  <button type="button" id="vtt-m-fs" class="hesavi-vtt-tool-btn col-span-2 ${ui.fullscreen ? 'is-open' : ''}">${ui.fullscreen ? 'Exit Full' : 'Fullscreen'}</button>
                 </div>
               </div>
             </div>
@@ -1231,7 +1221,7 @@ export function mountBattlemapView(container, initialSess, app) {
       ui.rulerMenuOpen = false;
       if (ui.playerViewPreview) {
         if (ui.tool === 'fog-reveal' || ui.tool === 'fog-hide') ui.tool = 'move';
-        if (ui.drawer === 'tokens' || ui.drawer === 'encounter') ui.drawer = null;
+        ui.drawer = null;
         ui.selectedTokenId = null;
       }
       renderChrome();
@@ -1247,13 +1237,9 @@ export function mountBattlemapView(container, initialSess, app) {
     };
 
     toolbarEl.querySelector('#vtt-map-select')?.addEventListener('change', onMapPick);
-    toolbarEl.querySelector('#vtt-map-select-m')?.addEventListener('change', onMapPick);
     toolbarEl.querySelector('#vtt-btn-encounter')?.addEventListener('click', toggleEncounter);
-    toolbarEl.querySelector('#vtt-m-encounter')?.addEventListener('click', toggleEncounter);
     toolbarEl.querySelector('#vtt-btn-assets')?.addEventListener('click', toggleAssets);
-    toolbarEl.querySelector('#vtt-m-assets')?.addEventListener('click', toggleAssets);
     toolbarEl.querySelector('#vtt-btn-tokens')?.addEventListener('click', toggleTokens);
-    toolbarEl.querySelector('#vtt-m-tokens')?.addEventListener('click', toggleTokens);
     toolbarEl.querySelector('#vtt-btn-ruler')?.addEventListener('click', () => {
       if (ui.tool !== 'ruler') {
         ui.tool = 'ruler';
@@ -1295,13 +1281,9 @@ export function mountBattlemapView(container, initialSess, app) {
       });
     });
     toolbarEl.querySelector('#vtt-btn-fit')?.addEventListener('click', () => { fitCameraToMap(activeMap); });
-    toolbarEl.querySelector('#vtt-m-fit')?.addEventListener('click', () => { ui.mobileMenuOpen = false; fitCameraToMap(activeMap); renderChrome(); });
     toolbarEl.querySelector('#vtt-btn-snap')?.addEventListener('click', toggleSnap);
-    toolbarEl.querySelector('#vtt-m-snap')?.addEventListener('click', toggleSnap);
     toolbarEl.querySelector('#vtt-btn-grid')?.addEventListener('click', toggleGrid);
-    toolbarEl.querySelector('#vtt-m-grid')?.addEventListener('click', toggleGrid);
     toolbarEl.querySelector('#vtt-btn-pov')?.addEventListener('click', togglePov);
-    toolbarEl.querySelector('#vtt-m-pov')?.addEventListener('click', togglePov);
     toolbarEl.querySelector('#vtt-btn-fs')?.addEventListener('click', toggleFs);
     toolbarEl.querySelector('#vtt-m-fs')?.addEventListener('click', toggleFs);
     toolbarEl.querySelector('#vtt-btn-mobile-menu')?.addEventListener('click', () => { ui.mobileMenuOpen = !ui.mobileMenuOpen; renderChrome(); });
@@ -1561,9 +1543,9 @@ export function mountBattlemapView(container, initialSess, app) {
   }
 
   function renderDrawer(maps, activeMap) {
-    if (!ui.drawer) { drawerEl.innerHTML = ''; return; }
-    if (ui.drawer === 'encounter') { renderEncounterDrawer(activeMap); return; }
     const effDM = effectiveDM();
+    if (!ui.drawer || !effDM) { drawerEl.innerHTML = ''; return; }
+    if (ui.drawer === 'encounter') { renderEncounterDrawer(activeMap); return; }
 
     if (ui.drawer === 'assets') {
       const sum = ui.storageSummary;

@@ -1521,6 +1521,32 @@
     .hesavi-vtt-toolbar-right {
       margin-left: auto;
     }
+    .hesavi-vtt-dm-rail {
+      display: inline-flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.25rem;
+      padding: 0.1875rem 0.35rem;
+      border-radius: 0.625rem;
+      background: color-mix(in srgb, var(--ddb-gold) 7%, var(--ddb-card-alt));
+      border: 1px solid color-mix(in srgb, var(--ddb-gold) 32%, var(--ddb-border));
+    }
+    .hesavi-vtt-dm-tag {
+      padding: 0 0.3rem;
+      font-size: 0.625rem;
+      font-weight: 900;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--ddb-gold);
+      user-select: none;
+    }
+    .hesavi-vtt-rail-sep {
+      width: 1px;
+      height: 1.15rem;
+      background: var(--ddb-border);
+      margin: 0 0.1rem;
+      flex-shrink: 0;
+    }
     .hesavi-vtt-map-label {
       max-width: 130px;
     }
