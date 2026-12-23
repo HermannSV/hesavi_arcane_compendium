@@ -201,7 +201,7 @@ export function mountBattlemapView(container, initialSess, app) {
           <button type="button" id="vtt-init-toggle-pill" class="hesavi-vtt-init-toggle-pill hidden" aria-expanded="false" aria-controls="vtt-init-banner"></button>
           <button type="button" id="vtt-pov-banner" class="hesavi-vtt-pov-banner hidden">Viewing as Player &middot; Exit POV</button>
           <div id="vtt-badge-tl" class="hesavi-vtt-overlay-badge hesavi-vtt-badge-tl hidden"></div>
-          <div id="vtt-badge-br" class="hesavi-vtt-overlay-badge hesavi-vtt-badge-br ui-num">100%</div>
+          <div id="vtt-badge-br" class="hesavi-vtt-overlay-badge hesavi-vtt-badge-tr ui-num">100%</div>
           <div id="vtt-token-bar" class="hesavi-vtt-token-popover hidden" role="dialog" aria-label="Token inspector"></div>
         </div>
       </div>
@@ -1236,15 +1236,16 @@ export function mountBattlemapView(container, initialSess, app) {
             ` : ''}
             <span class="hesavi-vtt-rail-sep" aria-hidden="true"></span>
             <button type="button" id="vtt-btn-fit" class="hesavi-vtt-tool-btn">Fit</button>
-            <button type="button" id="vtt-btn-snap" class="hesavi-vtt-tool-btn ${ui.snap ? 'is-open' : ''}" title="Snap tokens to grid">Snap</button>
             <button type="button" id="vtt-btn-grid" class="hesavi-vtt-tool-btn ${ui.drawer === 'grid' ? 'is-open' : ''}">Grid</button>
             <button type="button" id="vtt-btn-pov" class="hesavi-vtt-tool-btn ${ui.playerViewPreview ? 'is-open' : ''}" title="Preview what players see">Player View</button>
           </div>
         ` : ''}
         <div class="hesavi-vtt-toolbar-group hesavi-vtt-toolbar-right" role="group" aria-label="Player tools">
           <div class="hesavi-vtt-tool-menu">
-            <button type="button" id="vtt-btn-ruler" class="hesavi-vtt-tool-btn inline-flex items-center gap-1 ${ui.tool === 'ruler' ? 'is-active' : ''}" aria-haspopup="menu" aria-expanded="${Boolean(ui.rulerMenuOpen)}">
-              ${ui.tool === 'ruler' ? `${activeRulerShape.icon}<span>${activeRulerShape.label}</span>` : `<span>Ruler</span>`}
+            <button type="button" id="vtt-btn-ruler" class="hesavi-vtt-tool-btn inline-flex items-center gap-0.5 ${ui.tool === 'ruler' ? 'is-active' : ''}" aria-haspopup="menu" aria-expanded="${Boolean(ui.rulerMenuOpen)}" aria-label="${ui.tool === 'ruler' ? `Ruler: ${activeRulerShape.label}` : 'Ruler'}" title="${ui.tool === 'ruler' ? `Ruler: ${activeRulerShape.label}` : 'Ruler (5 ft grid)'}">
+              ${ui.tool === 'ruler'
+                ? activeRulerShape.icon
+                : '<svg class="w-4 h-4 shrink-0" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M21.3 15.3a2.4 2.4 0 0 1 0 3.4l-2.6 2.6a2.4 2.4 0 0 1-3.4 0L2.7 8.7a2.4 2.4 0 0 1 0-3.4l2.6-2.6a2.4 2.4 0 0 1 3.4 0Z"/><path d="m14.5 12.5 2-2"/><path d="m11.5 9.5 2-2"/><path d="m8.5 6.5 2-2"/><path d="m17.5 15.5 2-2"/></svg>'}
               <span class="text-[10px] opacity-80" aria-hidden="true">&#x25BE;</span>
             </button>
             ${ui.rulerMenuOpen ? `
@@ -1260,9 +1261,15 @@ export function mountBattlemapView(container, initialSess, app) {
               </div>
             ` : ''}
           </div>
-          <button type="button" data-vtt-tool="ping" class="hesavi-vtt-tool-btn ${ui.tool === 'ping' ? 'is-active' : ''}">Ping</button>
+          <button type="button" data-vtt-tool="ping" class="hesavi-vtt-tool-btn ${ui.tool === 'ping' ? 'is-active' : ''}" aria-label="Ping map" title="Ping">
+            <svg class="w-4 h-4 shrink-0" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4.5"/><circle cx="12" cy="12" r="1.25" fill="currentColor" stroke="none"/></svg>
+          </button>
           ${isDM && ui.playerViewPreview ? `<button type="button" id="vtt-btn-pov" class="hesavi-vtt-tool-btn is-open hesavi-vtt-desktop-only" title="Return to DM view">Exit POV</button>` : ''}
-          <button type="button" id="vtt-btn-fs" class="hesavi-vtt-tool-btn ${ui.fullscreen ? 'is-open' : ''}">${ui.fullscreen ? 'Exit Full' : 'Full'}</button>
+          <button type="button" id="vtt-btn-fs" class="hesavi-vtt-tool-btn ${ui.fullscreen ? 'is-open' : ''}" aria-label="${ui.fullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}" title="${ui.fullscreen ? 'Exit Fullscreen' : 'Fullscreen'}">
+            ${ui.fullscreen
+              ? '<svg class="w-4 h-4 shrink-0" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/></svg>'
+              : '<svg class="w-4 h-4 shrink-0" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>'}
+          </button>
         </div>
       </div>
     `;
@@ -1303,7 +1310,6 @@ export function mountBattlemapView(container, initialSess, app) {
       ui.drawer = ui.drawer === 'grid' ? null : 'grid';
       renderChrome();
     };
-    const toggleSnap = () => { ui.snap = !ui.snap; ui.rulerMenuOpen = false; ui.drawMenuOpen = false; renderChrome(); };
     const togglePov = () => {
       ui.playerViewPreview = !ui.playerViewPreview;
       ui.rulerMenuOpen = false;
@@ -1396,7 +1402,6 @@ export function mountBattlemapView(container, initialSess, app) {
       });
     });
     toolbarEl.querySelector('#vtt-btn-fit')?.addEventListener('click', () => { fitCameraToMap(activeMap); });
-    toolbarEl.querySelector('#vtt-btn-snap')?.addEventListener('click', toggleSnap);
     toolbarEl.querySelector('#vtt-btn-grid')?.addEventListener('click', toggleGrid);
     toolbarEl.querySelector('#vtt-btn-pov')?.addEventListener('click', togglePov);
     toolbarEl.querySelector('#vtt-btn-fs')?.addEventListener('click', toggleFs);

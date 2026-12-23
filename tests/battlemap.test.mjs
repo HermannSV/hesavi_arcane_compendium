@@ -293,7 +293,7 @@ test('6. VTT .hidden cascade fix, BG3 Initiative banner, Encounter split, mobile
   assert.ok(css.includes('.hesavi-vtt-init-toggle-pill'), 'Init toggle pill CSS must exist');
   assert.ok(css.includes('.hesavi-vtt-token-popover'), 'Floating token inspector popover CSS must exist');
   assert.ok(!css.includes('.hesavi-vtt-mobile-dropdown'), 'Obsolete mobile Tools dropdown CSS must be removed');
-  assert.ok(css.includes('.hesavi-vtt-badge-br'), 'Bottom-right zoom badge CSS must exist');
+  assert.ok(css.includes('.hesavi-vtt-badge-tr'), 'Top-right zoom badge CSS must exist');
   assert.ok(css.includes('.hesavi-camp-subtabs'), 'Campaign sub-tabs CSS must exist');
   assert.ok(css.includes('bottom: 1rem;') && css.includes('left: 0.75rem;') && !css.includes('top: 0.8rem;'), 'Global floating dock must stay bottom-left on all viewports');
   assert.ok(!css.includes('.hesavi-vtt-mobile-tabs'), 'Legacy mobile 2-way switcher CSS must be removed');
@@ -311,6 +311,7 @@ test('6. VTT .hidden cascade fix, BG3 Initiative banner, Encounter split, mobile
   const tokBarIdx = viewSrc.indexOf('id="vtt-token-bar"');
   assert.ok(wrapIdx > 0 && bannerIdx > wrapIdx && pillIdx > bannerIdx && tokBarIdx > pillIdx, '#vtt-init-banner, #vtt-init-toggle-pill, and #vtt-token-bar must live inside #vtt-canvas-wrap');
   assert.ok(viewSrc.includes('id="vtt-btn-encounter"'), 'Encounter Designer header button must exist');
+  assert.ok(!viewSrc.includes('id="vtt-btn-snap"'), 'Snap toggle button must be removed (snap always enabled by default)');
   assert.ok(!viewSrc.includes('id="vtt-btn-mobile-menu"'), 'Mobile Tools wrapper dropdown must be removed');
   assert.ok(!viewSrc.includes('id="vtt-map-select"'), 'Map/asset filename picker must be removed from VTT header');
   assert.ok(viewSrc.includes('id="vtt-tok-hp-input"'), 'Direct numeric token HP input must exist');

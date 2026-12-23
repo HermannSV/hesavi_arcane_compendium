@@ -1733,8 +1733,8 @@
       bottom: 0.625rem;
       left: 0.625rem;
     }
-    .hesavi-vtt-badge-br {
-      bottom: 0.625rem;
+    .hesavi-vtt-badge-tr {
+      top: 0.625rem;
       right: 0.625rem;
     }
     .hesavi-vtt-workspace {
@@ -1903,8 +1903,12 @@
     .hesavi-vtt-init-banner:not(.hidden) ~ .hesavi-vtt-pov-banner {
       top: 4.9rem;
     }
-    .hesavi-vtt-init-banner:not(.hidden) ~ .hesavi-vtt-badge-tl {
+    .hesavi-vtt-init-banner:not(.hidden) ~ .hesavi-vtt-badge-tl,
+    .hesavi-vtt-init-banner:not(.hidden) ~ .hesavi-vtt-badge-tr {
       top: 4.9rem;
+    }
+    .hesavi-vtt-init-toggle-pill:not(.hidden) ~ .hesavi-vtt-badge-tr {
+      top: 3.1rem;
     }
     .hesavi-vtt-pov-banner:not(.hidden) ~ .hesavi-vtt-badge-tl {
       top: 2.75rem;
@@ -1976,7 +1980,8 @@
         font-size: 0.6875rem;
       }
       .hesavi-vtt-init-banner:not(.hidden) ~ .hesavi-vtt-pov-banner,
-      .hesavi-vtt-init-banner:not(.hidden) ~ .hesavi-vtt-badge-tl {
+      .hesavi-vtt-init-banner:not(.hidden) ~ .hesavi-vtt-badge-tl,
+      .hesavi-vtt-init-banner:not(.hidden) ~ .hesavi-vtt-badge-tr {
         top: 3.6rem;
       }
     }
