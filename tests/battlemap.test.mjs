@@ -363,7 +363,10 @@ test('7. Token initId relink/resolve, 5ft-snapped multi-shape Ruler geometry, an
   assert.equal(cube.cells.length, 9);
 
   const viewSrc = fs.readFileSync(path.join(process.cwd(), 'src/features/battlemap/battlemap-view.js'), 'utf8');
+  const cssSrc = fs.readFileSync(path.join(process.cwd(), 'src/styles/app.css'), 'utf8');
   assert.ok(viewSrc.includes('renameInitiativeEntry('), 'Token rename must use renameInitiativeEntry');
+  assert.ok(viewSrc.includes('id="vtt-btn-ruler"') && viewSrc.includes('id="vtt-ruler-dropdown"'), 'Desktop Ruler tool must use anchored dropdown');
+  assert.ok(cssSrc.includes('.hesavi-vtt-ruler-dropdown'), 'Ruler dropdown CSS must exist');
   assert.ok(viewSrc.includes('data-vtt-ruler-shape'), 'Toolbar/dropdown must expose ruler shapes');
   assert.ok(viewSrc.includes('dragTokenMoved') && viewSrc.includes('pendingTokenClickId'), 'Token popover must open only on single click without drag');
 });

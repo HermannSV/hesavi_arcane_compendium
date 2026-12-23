@@ -1603,6 +1603,50 @@
       width: 100%;
       justify-content: space-between;
     }
+    .hesavi-vtt-tool-menu {
+      position: relative;
+      display: inline-flex;
+    }
+    .hesavi-vtt-ruler-dropdown {
+      position: absolute;
+      left: 0;
+      top: calc(100% + 0.35rem);
+      z-index: 38;
+      min-width: 12.75rem;
+      padding: 0.35rem;
+      border-radius: 0.75rem;
+      background: var(--ddb-header-bg);
+      border: 1px solid var(--ddb-border);
+      box-shadow: 0 16px 36px rgba(0, 0, 0, 0.65);
+      display: flex;
+      flex-direction: column;
+      gap: 0.2rem;
+    }
+    .hesavi-vtt-ruler-option {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      padding: 0.42rem 0.55rem;
+      border-radius: 0.5rem;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--ddb-text);
+      font-size: 0.75rem;
+      font-weight: 700;
+      text-align: left;
+      cursor: pointer;
+    }
+    .hesavi-vtt-ruler-option:hover {
+      background: var(--ddb-card-alt);
+      border-color: var(--ddb-border);
+    }
+    .hesavi-vtt-ruler-option.is-active {
+      background: color-mix(in srgb, var(--ddb-gold) 14%, var(--ddb-card-alt));
+      border-color: color-mix(in srgb, var(--ddb-gold) 55%, var(--ddb-border));
+      color: var(--ddb-gold);
+    }
     .hesavi-vtt-overlay-badge {
       position: absolute;
       pointer-events: none;

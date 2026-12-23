@@ -65,10 +65,30 @@ import {
 
 const TOKEN_COLORS = ['#38bdf8', '#f43f5e', '#10b981', '#f59e0b', '#a855f7', '#eab308', '#94a3b8'];
 const RULER_SHAPES = [
-  { id: 'line', label: 'Line' },
-  { id: 'circle', label: 'Radius' },
-  { id: 'cone', label: 'Cone' },
-  { id: 'square', label: 'Square' }
+  {
+    id: 'line',
+    label: 'Line',
+    hint: 'Distance',
+    icon: '<svg class="w-3.5 h-3.5 shrink-0" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" viewBox="0 0 24 24"><line x1="5" y1="19" x2="19" y2="5" stroke-dasharray="3 3"/><circle cx="5" cy="19" r="2" fill="currentColor" stroke="none"/><circle cx="19" cy="5" r="2" fill="currentColor" stroke="none"/></svg>'
+  },
+  {
+    id: 'circle',
+    label: 'Radius',
+    hint: 'Sphere / AoE',
+    icon: '<svg class="w-3.5 h-3.5 shrink-0" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><line x1="12" y1="12" x2="19" y2="12" stroke-dasharray="2.5 2"/></svg>'
+  },
+  {
+    id: 'cone',
+    label: 'Cone',
+    hint: '53\u00b0 AoE',
+    icon: '<svg class="w-3.5 h-3.5 shrink-0" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M4 12 L19 5 A16 16 0 0 1 19 19 Z"/></svg>'
+  },
+  {
+    id: 'square',
+    label: 'Square',
+    hint: 'Cube AoE',
+    icon: '<svg class="w-3.5 h-3.5 shrink-0" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="1"/></svg>'
+  }
 ];
 const PING_DURATION_MS = 1800;
 
@@ -99,6 +119,7 @@ export function mountBattlemapView(container, initialSess, app) {
   const ui = {
     tool: 'move', // 'move' | 'ruler' | 'ping' | 'fog-reveal' | 'fog-hide'
     rulerShape: 'line', // 'line' | 'circle' | 'cone' | 'square'
+    rulerMenuOpen: false,
     snap: true,
     showLocalGrid: true,
     fullscreen: false,
@@ -749,6 +770,10 @@ export function mountBattlemapView(container, initialSess, app) {
     activePointers.set(e.pointerId, pt);
     const map = getActiveMap();
     if (!map) return;
+    if (ui.rulerMenuOpen) {
+      ui.rulerMenuOpen = false;
+      renderToolbar(getBattlemaps(sess.sharedDoc), map);
+    }
 
     if (activePointers.size === 2) {
       const [a, b] = Array.from(activePointers.values());
@@ -920,9 +945,10 @@ export function mountBattlemapView(container, initialSess, app) {
     if (e.key !== 'Escape') return;
     const hasOpenOverlay = app && app.state && (app.state.campaignDrawer || app.state.sourcebooksModalOpen || app.state.sheetEditModal || app.state.inlinePanel);
     if (hasOpenOverlay) return;
-    if (ui.mobileMenuOpen) {
+    if (ui.mobileMenuOpen || ui.rulerMenuOpen) {
       e.preventDefault();
       ui.mobileMenuOpen = false;
+      ui.rulerMenuOpen = false;
       renderChrome();
       return;
     }
@@ -1055,15 +1081,15 @@ export function mountBattlemapView(container, initialSess, app) {
     const isFogTool = ui.tool === 'fog-reveal' || ui.tool === 'fog-hide';
     const primaryTools = [
       { id: 'move', label: 'Move' },
-      { id: 'ruler', label: 'Ruler' },
       { id: 'ping', label: 'Ping' }
     ];
+    const activeRulerShape = RULER_SHAPES.find((s) => s.id === ui.rulerShape) || RULER_SHAPES[0];
     const activeToolLabel = ui.tool === 'fog-reveal'
       ? 'Fog: Reveal'
       : (ui.tool === 'fog-hide'
         ? 'Fog: Hide'
         : (ui.tool === 'ruler'
-          ? `Ruler: ${(RULER_SHAPES.find((s) => s.id === ui.rulerShape) || RULER_SHAPES[0]).label}`
+          ? `Ruler: ${activeRulerShape.label}`
           : (primaryTools.find((t) => t.id === ui.tool)?.label || 'Move')));
     const mapPickerHtml = maps.length > 1
       ? `<select id="vtt-map-select" aria-label="Active battlemap" class="h-8 px-2 rounded-lg bg-[#0f1218] border border-[#323949] text-xs font-bold text-white hesavi-vtt-map-label shrink-0">${maps.map((m) => `<option value="${esc(m.id)}" ${activeMap && activeMap.id === m.id ? 'selected' : ''}>${esc(m.name)}</option>`).join('')}</select>`
@@ -1076,11 +1102,25 @@ export function mountBattlemapView(container, initialSess, app) {
         <button type="button" id="vtt-btn-assets" class="hesavi-vtt-tool-btn ${ui.drawer === 'assets' ? 'is-open' : ''}">Assets &middot; ${esc(storageLabel)}</button>
         ${effDM ? `<button type="button" id="vtt-btn-tokens" class="hesavi-vtt-tool-btn ${ui.drawer === 'tokens' ? 'is-open' : ''}">+ Token</button>` : ''}
         <div class="hesavi-vtt-toolbar-group" role="group" aria-label="Canvas tools">
-          ${primaryTools.map((t) => `<button type="button" data-vtt-tool="${t.id}" class="hesavi-vtt-tool-btn ${ui.tool === t.id ? 'is-active' : ''}">${t.label}</button>`).join('')}
-          ${ui.tool === 'ruler' ? `
-            <span class="w-px h-5 bg-[#2a303c] mx-0.5" aria-hidden="true"></span>
-            ${RULER_SHAPES.map((s) => `<button type="button" data-vtt-ruler-shape="${s.id}" class="hesavi-vtt-tool-btn ${ui.rulerShape === s.id ? 'is-open' : ''}">${s.label}</button>`).join('')}
-          ` : ''}
+          <button type="button" data-vtt-tool="move" class="hesavi-vtt-tool-btn ${ui.tool === 'move' ? 'is-active' : ''}">Move</button>
+          <div class="hesavi-vtt-tool-menu">
+            <button type="button" id="vtt-btn-ruler" class="hesavi-vtt-tool-btn inline-flex items-center gap-1 ${ui.tool === 'ruler' ? 'is-active' : ''}" aria-haspopup="menu" aria-expanded="${Boolean(ui.rulerMenuOpen)}">
+              ${ui.tool === 'ruler' ? `${activeRulerShape.icon}<span>${activeRulerShape.label}</span>` : `<span>Ruler</span>`}
+              <span class="text-[10px] opacity-80" aria-hidden="true">&#x25BE;</span>
+            </button>
+            ${ui.rulerMenuOpen ? `
+              <div id="vtt-ruler-dropdown" class="hesavi-vtt-ruler-dropdown" role="menu" aria-label="Ruler shape (5 ft grid)">
+                <div class="px-1.5 pt-0.5 pb-1 text-[10px] font-extrabold uppercase tracking-wider text-amber-300">Ruler Shape (5 ft)</div>
+                ${RULER_SHAPES.map((s) => `
+                  <button type="button" role="menuitemradio" aria-checked="${ui.tool === 'ruler' && ui.rulerShape === s.id}" data-vtt-ruler-shape="${s.id}" class="hesavi-vtt-ruler-option ${ui.tool === 'ruler' && ui.rulerShape === s.id ? 'is-active' : ''}">
+                    <span class="inline-flex items-center gap-2">${s.icon}<span>${s.label}</span></span>
+                    <span class="text-[10px] font-semibold opacity-70">${s.hint}</span>
+                  </button>
+                `).join('')}
+              </div>
+            ` : ''}
+          </div>
+          <button type="button" data-vtt-tool="ping" class="hesavi-vtt-tool-btn ${ui.tool === 'ping' ? 'is-active' : ''}">Ping</button>
           ${effDM ? `
             <button type="button" id="vtt-btn-fog-mode" class="hesavi-vtt-tool-btn ${isFogTool ? 'is-active' : ''}">Fog</button>
             ${isFogTool ? `
@@ -1120,9 +1160,9 @@ export function mountBattlemapView(container, initialSess, app) {
                 </div>
               </div>
               <div class="space-y-1 pt-1.5 border-t border-[#2a303c]">
-                <div class="text-[11px] font-extrabold uppercase tracking-wider text-amber-300">Ruler Shape (5 ft)</div>
+                <div class="text-[11px] font-extrabold uppercase tracking-wider text-amber-300">Ruler (5 ft)</div>
                 <div class="hesavi-vtt-mobile-dropdown-grid">
-                  ${RULER_SHAPES.map((s) => `<button type="button" data-vtt-ruler-shape="${s.id}" class="hesavi-vtt-tool-btn ${ui.tool === 'ruler' && ui.rulerShape === s.id ? 'is-open' : ''}">${s.label}</button>`).join('')}
+                  ${RULER_SHAPES.map((s) => `<button type="button" data-vtt-ruler-shape="${s.id}" class="hesavi-vtt-tool-btn inline-flex items-center justify-center gap-1.5 ${ui.tool === 'ruler' && ui.rulerShape === s.id ? 'is-active' : ''}">${s.icon}<span>${s.label}</span></button>`).join('')}
                 </div>
               </div>
               <div class="space-y-1 pt-1.5 border-t border-[#2a303c]">
@@ -1161,29 +1201,34 @@ export function mountBattlemapView(container, initialSess, app) {
     };
     const toggleEncounter = () => {
       ui.mobileMenuOpen = false;
+      ui.rulerMenuOpen = false;
       ui.drawer = ui.drawer === 'encounter' ? null : 'encounter';
       renderChrome();
     };
     const toggleAssets = () => {
       ui.mobileMenuOpen = false;
+      ui.rulerMenuOpen = false;
       ui.drawer = ui.drawer === 'assets' ? null : 'assets';
       if (ui.drawer === 'assets') refreshStorage();
       renderChrome();
     };
     const toggleTokens = () => {
       ui.mobileMenuOpen = false;
+      ui.rulerMenuOpen = false;
       ui.drawer = ui.drawer === 'tokens' ? null : 'tokens';
       renderChrome();
     };
     const toggleGrid = () => {
       ui.mobileMenuOpen = false;
+      ui.rulerMenuOpen = false;
       ui.drawer = ui.drawer === 'grid' ? null : 'grid';
       renderChrome();
     };
-    const toggleSnap = () => { ui.snap = !ui.snap; ui.mobileMenuOpen = false; renderChrome(); };
+    const toggleSnap = () => { ui.snap = !ui.snap; ui.mobileMenuOpen = false; ui.rulerMenuOpen = false; renderChrome(); };
     const togglePov = () => {
       ui.playerViewPreview = !ui.playerViewPreview;
       ui.mobileMenuOpen = false;
+      ui.rulerMenuOpen = false;
       if (ui.playerViewPreview) {
         if (ui.tool === 'fog-reveal' || ui.tool === 'fog-hide') ui.tool = 'move';
         if (ui.drawer === 'tokens' || ui.drawer === 'encounter') ui.drawer = null;
@@ -1195,6 +1240,7 @@ export function mountBattlemapView(container, initialSess, app) {
     const toggleFs = () => {
       ui.fullscreen = !ui.fullscreen;
       ui.mobileMenuOpen = false;
+      ui.rulerMenuOpen = false;
       shellEl.classList.toggle('hesavi-vtt-fullscreen', ui.fullscreen);
       renderChrome();
       scheduleDraw();
@@ -1208,8 +1254,21 @@ export function mountBattlemapView(container, initialSess, app) {
     toolbarEl.querySelector('#vtt-m-assets')?.addEventListener('click', toggleAssets);
     toolbarEl.querySelector('#vtt-btn-tokens')?.addEventListener('click', toggleTokens);
     toolbarEl.querySelector('#vtt-m-tokens')?.addEventListener('click', toggleTokens);
+    toolbarEl.querySelector('#vtt-btn-ruler')?.addEventListener('click', () => {
+      if (ui.tool !== 'ruler') {
+        ui.tool = 'ruler';
+        ui.rulerMenuOpen = true;
+      } else {
+        ui.rulerMenuOpen = !ui.rulerMenuOpen;
+      }
+      ui.mobileMenuOpen = false;
+      if (canvasEl) canvasEl.classList.add('is-crosshair');
+      updateTopBadge(activeMap);
+      renderChrome();
+    });
     toolbarEl.querySelector('#vtt-btn-fog-mode')?.addEventListener('click', () => {
       ui.tool = isFogTool ? 'move' : 'fog-reveal';
+      ui.rulerMenuOpen = false;
       if (canvasEl) canvasEl.classList.toggle('is-crosshair', ui.tool !== 'move');
       updateTopBadge(activeMap);
       renderChrome();
@@ -1218,6 +1277,7 @@ export function mountBattlemapView(container, initialSess, app) {
       btn.addEventListener('click', () => {
         ui.tool = btn.getAttribute('data-vtt-tool') || 'move';
         ui.mobileMenuOpen = false;
+        ui.rulerMenuOpen = false;
         if (canvasEl) canvasEl.classList.toggle('is-crosshair', ui.tool !== 'move');
         updateTopBadge(activeMap);
         renderChrome();
@@ -1228,6 +1288,7 @@ export function mountBattlemapView(container, initialSess, app) {
         ui.tool = 'ruler';
         ui.rulerShape = btn.getAttribute('data-vtt-ruler-shape') || 'line';
         ui.mobileMenuOpen = false;
+        ui.rulerMenuOpen = false;
         if (canvasEl) canvasEl.classList.add('is-crosshair');
         updateTopBadge(activeMap);
         renderChrome();
