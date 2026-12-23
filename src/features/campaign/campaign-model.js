@@ -603,6 +603,7 @@ export function addSharedListItem(sharedDoc, listName, item) {
     entry.name = String(item.name || '').trim().slice(0, 120);
     entry.qty = Math.max(1, Number(item.qty) || 1);
     entry.notes = String(item.notes || '').trim().slice(0, 300);
+    entry.compendiumName = String(item.compendiumName || '').trim().slice(0, 120);
   } else if (listName === 'notes') {
     entry.title = String(item.title || '').trim().slice(0, 120);
     entry.body = String(item.body || '').trim().slice(0, 2000);

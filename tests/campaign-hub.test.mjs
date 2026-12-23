@@ -394,9 +394,13 @@ test('5. Shared Quests, Party Loot, Notes CRUD and .hesavi-campaign snapshot rou
   toggleQuestDone(srcDocs.sharedDoc, q.id);
   assert.equal(getSharedList(srcDocs.sharedDoc, 'quests')[0].done, true);
 
-  const loot = addSharedListItem(srcDocs.sharedDoc, 'partyLoot', { name: 'Healing Potion', qty: 2 });
+  const loot = addSharedListItem(srcDocs.sharedDoc, 'partyLoot', { name: 'Healing Potion', qty: 2, compendiumName: 'Potion of Healing' });
   updateLootQty(srcDocs.sharedDoc, loot.id, 3);
   assert.equal(getSharedList(srcDocs.sharedDoc, 'partyLoot')[0].qty, 5);
+  assert.equal(getSharedList(srcDocs.sharedDoc, 'partyLoot')[0].compendiumName, 'Potion of Healing');
+
+  const customLoot = addSharedListItem(srcDocs.sharedDoc, 'partyLoot', { name: 'Ancient Signet', qty: 1 });
+  assert.equal(customLoot.compendiumName, '');
 
   const note = addSharedListItem(srcDocs.sharedDoc, 'notes', { title: 'Tavern Rumor', body: 'Wolves east' });
   const tempNote = addSharedListItem(srcDocs.sharedDoc, 'notes', { title: 'Delete me', body: 'temp' });
@@ -416,13 +420,16 @@ test('5. Shared Quests, Party Loot, Notes CRUD and .hesavi-campaign snapshot rou
   importCampaignSnapshotData(destDocs.sharedDoc, env.data);
   assert.equal(destDocs.sharedDoc.getMap('meta').get('name'), 'Storm King');
   assert.equal(getSharedList(destDocs.sharedDoc, 'quests')[0].done, true);
-  assert.equal(getSharedList(destDocs.sharedDoc, 'partyLoot')[0].qty, 5);
+  assert.equal(getSharedList(destDocs.sharedDoc, 'partyLoot').length, 2);
+  assert.equal(getSharedList(destDocs.sharedDoc, 'partyLoot').find((i) => i.name === 'Healing Potion').qty, 5);
+  assert.equal(getSharedList(destDocs.sharedDoc, 'partyLoot').find((i) => i.name === 'Healing Potion').compendiumName, 'Potion of Healing');
+  assert.equal(getSharedList(destDocs.sharedDoc, 'partyLoot').find((i) => i.name === 'Ancient Signet').compendiumName, '');
   assert.equal(getSharedList(destDocs.sharedDoc, 'notes')[0].title, 'Tavern Rumor');
 
   // Re-importing same snapshot should not duplicate list entries
   importCampaignSnapshotData(destDocs.sharedDoc, env.data);
   assert.equal(getSharedList(destDocs.sharedDoc, 'quests').length, 1);
-  assert.equal(getSharedList(destDocs.sharedDoc, 'partyLoot').length, 1);
+  assert.equal(getSharedList(destDocs.sharedDoc, 'partyLoot').length, 2);
   assert.equal(getSharedList(destDocs.sharedDoc, 'notes').length, 1);
 
   await srcDocs.destroy();

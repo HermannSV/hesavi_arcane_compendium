@@ -74,6 +74,35 @@ function safeAvatarUrl(url) {
   return /^data:image\/(png|jpeg|jpg|webp|gif);base64,/i.test(s) ? s : '';
 }
 
+function getCompendiumItems(app) {
+  return (app && app.DB && Array.isArray(app.DB.items)) ? app.DB.items : [];
+}
+
+function findCompendiumItems(app, query, limit = 8) {
+  const q = String(query || '').trim().toLowerCase();
+  if (!q) return [];
+  const items = getCompendiumItems(app);
+  const prefix = [];
+  const contains = [];
+  for (const it of items) {
+    const name = String(it && it.name || '');
+    if (!name) continue;
+    const low = name.toLowerCase();
+    if (low.startsWith(q)) prefix.push(it);
+    else if (low.includes(q)) contains.push(it);
+  }
+  return prefix.concat(contains).slice(0, limit);
+}
+
+function resolveCompendiumItemName(app, lootItem) {
+  if (!lootItem) return '';
+  const items = getCompendiumItems(app);
+  const target = String(lootItem.compendiumName || lootItem.name || '').trim().toLowerCase();
+  if (!target) return '';
+  const found = items.find((it) => it && String(it.name || '').trim().toLowerCase() === target);
+  return found ? String(found.name) : '';
+}
+
 function buildCampaignLink(code) {
   const url = new URL(window.location.href);
   url.search = '';
@@ -331,23 +360,30 @@ function renderOverviewSubTab(sess, isDM, app) {
 
         <div class="ddb-card p-3 space-y-2 hesavi-overview-panel ${activePanel === 'loot' ? 'is-active' : ''}">
           <h2 class="text-[11px] font-extrabold uppercase tracking-wider text-white">Party Loot (${loot.length})</h2>
-          <form id="camp-loot-form" class="hesavi-camp-inline-form">
-            <input id="camp-loot-name" type="text" aria-label="Loot item or gold" placeholder="Item or Gold..." class="flex-1 min-w-0 px-2.5 rounded-lg bg-[#0f1218] border border-[#323949] text-xs text-white" required />
-            <input id="camp-loot-qty" type="number" aria-label="Loot quantity" min="1" value="1" class="hesavi-camp-qty-input px-1.5 rounded-lg bg-[#0f1218] border border-[#323949] text-xs text-center text-amber-300" />
-            <button type="submit" class="h-8 px-2.5 rounded-lg ddb-btn-primary text-xs font-extrabold shrink-0" aria-label="Add loot">+</button>
-          </form>
+          <div class="hesavi-camp-loot-wrap">
+            <form id="camp-loot-form" class="hesavi-camp-inline-form">
+              <input id="camp-loot-name" type="text" autocomplete="off" aria-label="Loot item or gold" aria-autocomplete="list" aria-controls="camp-loot-suggestions" aria-expanded="false" placeholder="Item or Gold..." class="flex-1 min-w-0 px-2.5 rounded-lg bg-[#0f1218] border border-[#323949] text-xs text-white" required />
+              <input id="camp-loot-qty" type="number" aria-label="Loot quantity" min="1" value="1" class="hesavi-camp-qty-input px-1.5 rounded-lg bg-[#0f1218] border border-[#323949] text-xs text-center text-amber-300" />
+              <button type="submit" class="h-8 px-2.5 rounded-lg ddb-btn-primary text-xs font-extrabold shrink-0" aria-label="Add loot">+</button>
+            </form>
+            <div id="camp-loot-suggestions" class="hesavi-camp-loot-suggest hidden" role="listbox" aria-label="Compendium item matches"></div>
+          </div>
           <div class="space-y-1.5">
-            ${loot.length === 0 ? `<div class="text-[11px] text-slate-400 py-1">No party loot tracked yet.</div>` : loot.map((it) => `
+            ${loot.length === 0 ? `<div class="text-[11px] text-slate-400 py-1">No party loot tracked yet.</div>` : loot.map((it) => {
+              const matchedName = resolveCompendiumItemName(app, it);
+              return `
               <div class="ddb-card-alt px-2.5 py-2 flex items-center justify-between gap-2">
-                <div class="text-xs font-bold text-white truncate">${esc(it.name)}</div>
+                ${matchedName
+                  ? `<button type="button" data-loot-open="${esc(matchedName)}" class="text-xs font-bold text-amber-200 hover:text-amber-300 underline decoration-amber-500/40 underline-offset-2 truncate text-left" title="View in Compendium">${esc(it.name)}</button>`
+                  : `<div class="text-xs font-bold text-white truncate">${esc(it.name)}</div>`}
                 <div class="flex items-center gap-1 shrink-0">
                   <button type="button" data-loot-qty="${esc(it.id)}" data-delta="-1" class="hesavi-init-btn rounded bg-[#1b1f27] border border-[#323949] text-xs font-bold text-slate-300" aria-label="Decrease quantity">-</button>
                   <span class="px-1.5 text-xs font-extrabold text-amber-300 ui-num">${esc(it.qty)}</span>
                   <button type="button" data-loot-qty="${esc(it.id)}" data-delta="1" class="hesavi-init-btn rounded bg-[#1b1f27] border border-[#323949] text-xs font-bold text-slate-300" aria-label="Increase quantity">+</button>
                   <button type="button" data-list-del="partyLoot" data-item-id="${esc(it.id)}" class="hesavi-init-btn text-xs text-slate-500 hover:text-rose-300" aria-label="Delete loot">&times;</button>
                 </div>
-              </div>
-            `).join('')}
+              </div>`;
+            }).join('')}
           </div>
         </div>
 
@@ -814,13 +850,73 @@ function bindActiveEvents(root, sess, app) {
   root.querySelectorAll('[data-quest-toggle]').forEach((chk) => {
     chk.addEventListener('change', () => { toggleQuestDone(sess.sharedDoc, chk.getAttribute('data-quest-toggle')); renderCampaignRoot(root, app); });
   });
+  const lootNameInput = root.querySelector('#camp-loot-name');
+  const lootQtyInput = root.querySelector('#camp-loot-qty');
+  const lootSuggest = root.querySelector('#camp-loot-suggestions');
+  let selectedCompendiumName = '';
+  const hideLootSuggestions = () => {
+    if (!lootSuggest) return;
+    lootSuggest.classList.add('hidden');
+    lootSuggest.innerHTML = '';
+    lootNameInput?.setAttribute('aria-expanded', 'false');
+  };
+  const renderLootSuggestions = (query) => {
+    if (!lootSuggest || !lootNameInput) return;
+    const matches = findCompendiumItems(app, query, 8);
+    if (!matches.length) {
+      hideLootSuggestions();
+      return;
+    }
+    lootSuggest.innerHTML = matches.map((it) => {
+      const meta = [it.subType || it.category, it.rarity && it.rarity !== 'Mundane' ? it.rarity : ''].filter(Boolean).join(' · ');
+      return `<button type="button" role="option" data-loot-pick="${esc(it.name)}" class="hesavi-camp-loot-option">
+        <span class="font-bold truncate">${esc(it.name)}</span>
+        ${meta ? `<span class="text-[10px] text-slate-400 shrink-0">${esc(meta)}</span>` : ''}
+      </button>`;
+    }).join('');
+    lootSuggest.classList.remove('hidden');
+    lootNameInput.setAttribute('aria-expanded', 'true');
+    lootSuggest.querySelectorAll('[data-loot-pick]').forEach((opt) => {
+      opt.addEventListener('click', () => {
+        const picked = opt.getAttribute('data-loot-pick') || '';
+        lootNameInput.value = picked;
+        selectedCompendiumName = picked;
+        hideLootSuggestions();
+        lootQtyInput?.focus();
+      });
+    });
+  };
+  lootNameInput?.addEventListener('input', () => {
+    if (selectedCompendiumName && lootNameInput.value.trim().toLowerCase() !== selectedCompendiumName.toLowerCase()) {
+      selectedCompendiumName = '';
+    }
+    renderLootSuggestions(lootNameInput.value);
+  });
+  lootNameInput?.addEventListener('focus', () => {
+    if (lootNameInput.value.trim()) renderLootSuggestions(lootNameInput.value);
+  });
+  lootNameInput?.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') hideLootSuggestions();
+  });
+  lootNameInput?.addEventListener('blur', () => {
+    setTimeout(hideLootSuggestions, 150);
+  });
   root.querySelector('#camp-loot-form')?.addEventListener('submit', (e) => {
     e.preventDefault();
+    const name = lootNameInput?.value || '';
+    const compendiumName = selectedCompendiumName || resolveCompendiumItemName(app, { name });
     addSharedListItem(sess.sharedDoc, 'partyLoot', {
-      name: root.querySelector('#camp-loot-name')?.value || '',
-      qty: Number(root.querySelector('#camp-loot-qty')?.value || 1)
+      name,
+      qty: Number(lootQtyInput?.value || 1),
+      compendiumName
     });
     renderCampaignRoot(root, app);
+  });
+  root.querySelectorAll('[data-loot-open]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const name = btn.getAttribute('data-loot-open');
+      if (name && typeof app.showItemModalByName === 'function') app.showItemModalByName(name);
+    });
   });
   root.querySelectorAll('[data-loot-qty]').forEach((btn) => {
     btn.addEventListener('click', () => { updateLootQty(sess.sharedDoc, btn.getAttribute('data-loot-qty'), Number(btn.getAttribute('data-delta'))); renderCampaignRoot(root, app); });
