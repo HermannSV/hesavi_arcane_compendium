@@ -33,19 +33,23 @@ import {
   pushCampaignBlob,
   requestCampaignBlob,
   sendCampaignEphemeral,
+  setCombatantConditions,
   setCombatantHp,
   subscribeBlobs,
   subscribeEphemeral
 } from '../campaign/campaign-session.js';
 import { compressBattlemapImage, formatBytes, getBattlemapStorageSummary } from './battlemap-assets.js';
 import {
+  clearBattlemapDrawings,
   computeRulerGeometry,
   deleteBattlemap,
+  deleteBattlemapDrawing,
   deleteBattlemapToken,
   filterTokensForView,
   getActiveBattlemapId,
   getBattlemapById,
   getBattlemaps,
+  getDrawingsForMap,
   getFogRevealedSet,
   getMapGridDimensions,
   getTokensForMap,
@@ -60,10 +64,18 @@ import {
   snapToGrid,
   syncBattlemapTokenVitals,
   upsertBattlemap,
+  upsertBattlemapDrawing,
   upsertBattlemapToken
 } from './battlemap-model.js';
 
 const TOKEN_COLORS = ['#38bdf8', '#f43f5e', '#10b981', '#f59e0b', '#a855f7', '#eab308', '#94a3b8'];
+const DRAW_COLORS = ['#ef4444', '#f59e0b', '#eab308', '#10b981', '#38bdf8', '#a855f7', '#f472b6'];
+const VTT_CONDITIONS = [
+  'Blinded', 'Charmed', 'Deafened', 'Frightened', 'Grappled',
+  'Incapacitated', 'Invisible', 'Paralyzed', 'Petrified',
+  'Poisoned', 'Prone', 'Restrained', 'Stunned', 'Unconscious',
+  'Exhaustion 1+', 'Exhaustion 3+', 'In Sunlight'
+];
 const RULER_SHAPES = [
   {
     id: 'line',
@@ -91,6 +103,7 @@ const RULER_SHAPES = [
   }
 ];
 const PING_DURATION_MS = 1800;
+const REMOTE_RULER_STALE_MS = 10000;
 
 function esc(str) {
   return String(str || '')
@@ -117,9 +130,13 @@ export function mountBattlemapView(container, initialSess, app) {
   const initialMaps = getBattlemaps(sess.sharedDoc);
 
   const ui = {
-    tool: 'move', // 'move' | 'ruler' | 'ping' | 'fog-reveal' | 'fog-hide'
+    tool: 'move', // 'move' (default implicit) | 'ruler' | 'ping' | 'draw' | 'fog-reveal' | 'fog-hide'
     rulerShape: 'line', // 'line' | 'circle' | 'cone' | 'square'
     rulerMenuOpen: false,
+    drawShape: 'circle', // 'line' | 'circle' | 'cone' | 'square'
+    drawColor: '#ef4444',
+    drawOpacity: 0.35,
+    drawMenuOpen: false,
     snap: true,
     showLocalGrid: true,
     fullscreen: false,
@@ -146,6 +163,9 @@ export function mountBattlemapView(container, initialSess, app) {
   const pendingRequests = new Map();
   let lastPeerCount = Number(sess.peerCount || 0);
   let pings = [];
+  const localRulerPeerId = `r_${Math.random().toString(36).slice(2, 10)}`;
+  const remoteRulers = new Map();
+  let lastRulerBroadcastAt = 0;
   let pingRaf = null;
   let drawPending = false;
   let destroyed = false;
@@ -156,12 +176,14 @@ export function mountBattlemapView(container, initialSess, app) {
   let dragTokenMoved = false;
   let dragTokenStartScreen = { x: 0, y: 0 };
   let pendingTokenClickId = null;
+  let wasSelectedTokenId = null;
   let dragStartScreen = { x: 0, y: 0 };
   let dragStartCam = { x: 0, y: 0, zoom: 1 };
   let dragTokenOffset = { x: 0, y: 0 };
   let dragTokenPreview = null;
   let lastSyncMoveAt = 0;
   let ruler = null;
+  let drawPreview = null;
   let fogBrushSet = new Set();
   let pinchStartDist = 0;
   let pinchStartZoom = 1;
@@ -207,9 +229,9 @@ export function mountBattlemapView(container, initialSess, app) {
     if (app && typeof app.showStatusToast === 'function') app.showStatusToast(msg);
   }
 
-  function openMonsterStat(name) {
+  function openMonsterStat(name, context = null) {
     if (!name) return;
-    if (app && typeof app.openCampaignMonsterDrawer === 'function') app.openCampaignMonsterDrawer(name);
+    if (app && typeof app.openCampaignMonsterDrawer === 'function') app.openCampaignMonsterDrawer(name, context);
     else if (app && typeof app.showMonsterModal === 'function') app.showMonsterModal(name);
   }
 
@@ -498,6 +520,96 @@ export function mountBattlemapView(container, initialSess, app) {
     ctx.strokeRect(0, 0, map.width, map.height);
 
     const gs = Math.max(16, map.gridSize);
+    const drawShapeOverlay = (geo, { color = '#eab308', opacity = 0.2, showLabel = true, labelText = null, dashedLine = false } = {}) => {
+      ctx.save();
+      if (geo.cells.length > 0) {
+        ctx.save();
+        ctx.globalAlpha = Math.max(0.08, Math.min(0.85, opacity));
+        ctx.fillStyle = color;
+        for (const cell of geo.cells) {
+          ctx.fillRect(cell.x, cell.y, cell.size, cell.size);
+        }
+        ctx.restore();
+      }
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 2.4 / cam.zoom;
+      let lx = geo.end.x;
+      let ly = geo.end.y;
+      if (geo.shape === 'line') {
+        if (dashedLine) ctx.setLineDash([8 / cam.zoom, 5 / cam.zoom]);
+        ctx.beginPath();
+        ctx.moveTo(geo.start.x, geo.start.y);
+        ctx.lineTo(geo.end.x, geo.end.y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.arc(geo.start.x, geo.start.y, 4 / cam.zoom, 0, Math.PI * 2);
+        ctx.arc(geo.end.x, geo.end.y, 4 / cam.zoom, 0, Math.PI * 2);
+        ctx.fill();
+        lx = (geo.start.x + geo.end.x) / 2;
+        ly = (geo.start.y + geo.end.y) / 2;
+      } else if (geo.shape === 'circle') {
+        ctx.beginPath();
+        ctx.arc(geo.start.x, geo.start.y, geo.radiusPx, 0, Math.PI * 2);
+        ctx.stroke();
+        if (dashedLine) {
+          ctx.setLineDash([6 / cam.zoom, 4 / cam.zoom]);
+          ctx.beginPath();
+          ctx.moveTo(geo.start.x, geo.start.y);
+          ctx.lineTo(geo.end.x, geo.end.y);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+        lx = geo.start.x;
+        ly = geo.start.y - geo.radiusPx;
+      } else if (geo.shape === 'cone') {
+        ctx.save();
+        ctx.globalAlpha = Math.max(0.08, Math.min(0.65, opacity * 0.75));
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.moveTo(geo.start.x, geo.start.y);
+        ctx.arc(geo.start.x, geo.start.y, geo.lengthPx, geo.angle - geo.halfAngle, geo.angle + geo.halfAngle);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+        ctx.beginPath();
+        ctx.moveTo(geo.start.x, geo.start.y);
+        ctx.arc(geo.start.x, geo.start.y, geo.lengthPx, geo.angle - geo.halfAngle, geo.angle + geo.halfAngle);
+        ctx.closePath();
+        ctx.stroke();
+        lx = geo.start.x + Math.cos(geo.angle) * (geo.lengthPx * 0.55);
+        ly = geo.start.y + Math.sin(geo.angle) * (geo.lengthPx * 0.55);
+      } else if (geo.shape === 'square') {
+        ctx.strokeRect(geo.boxX, geo.boxY, geo.boxSize, geo.boxSize);
+        lx = geo.boxX + geo.boxSize / 2;
+        ly = geo.boxY;
+      }
+      if (showLabel) {
+        const text = labelText || geo.label;
+        const fs = Math.max(11, 13 / cam.zoom);
+        ctx.font = `800 ${fs}px Inter, sans-serif`;
+        const tw = ctx.measureText(text).width + 14 / cam.zoom;
+        const th = fs + 8 / cam.zoom;
+        ctx.fillStyle = 'rgba(9, 11, 16, 0.92)';
+        ctx.fillRect(lx - tw / 2, ly - th - 6 / cam.zoom, tw, th);
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1.2 / cam.zoom;
+        ctx.strokeRect(lx - tw / 2, ly - th - 6 / cam.zoom, tw, th);
+        ctx.fillStyle = '#fef9c3';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(text, lx, ly - th / 2 - 6 / cam.zoom);
+      }
+      ctx.restore();
+    };
+
+    // Persistent DM-drawn AoE shapes (under tokens and Fog of War)
+    const savedDrawings = getDrawingsForMap(sess.sharedDoc, map.id);
+    for (const drv of savedDrawings) {
+      drawShapeOverlay(computeRulerGeometry(drv, map), { color: drv.color, opacity: drv.opacity, showLabel: false, dashedLine: false });
+    }
+
     const tokens = getHydratedTokens(map);
     const revealed = map.fogEnabled ? getFogRevealedSet(sess.sharedDoc, map.id) : null;
     for (const tok of tokens) {
@@ -576,6 +688,19 @@ export function mountBattlemapView(container, initialSess, app) {
       ctx.textAlign = 'center';
       ctx.textBaseline = 'top';
       ctx.fillText(text, pos.x, ty + 2);
+
+      const conds = Array.isArray(tok.conditions) ? tok.conditions : [];
+      if (conds.length > 0) {
+        const cfs = Math.max(9, fontSize - 1);
+        ctx.font = `800 ${cfs}px Inter, sans-serif`;
+        const cLabel = conds.length === 1 ? conds[0] : `${conds[0]} +${conds.length - 1}`;
+        const cw = ctx.measureText(cLabel).width + 8;
+        const cy = ty + fontSize + 6;
+        ctx.fillStyle = 'rgba(159, 18, 57, 0.92)';
+        ctx.fillRect(pos.x - cw / 2, cy, cw, cfs + 4);
+        ctx.fillStyle = '#ffe4e6';
+        ctx.fillText(cLabel, pos.x, cy + 2);
+      }
       ctx.restore();
     }
 
@@ -601,80 +726,23 @@ export function mountBattlemapView(container, initialSess, app) {
       }
     }
 
+    if (drawPreview) {
+      drawShapeOverlay(computeRulerGeometry(drawPreview, map), { color: drawPreview.color, opacity: drawPreview.opacity, showLabel: true, dashedLine: false });
+    }
+
     if (ruler) {
-      const geo = computeRulerGeometry(ruler, map);
-      ctx.save();
-      if (geo.cells.length > 0) {
-        ctx.fillStyle = 'rgba(234, 179, 8, 0.19)';
-        ctx.strokeStyle = 'rgba(250, 204, 21, 0.45)';
-        ctx.lineWidth = Math.max(0.8, 1 / cam.zoom);
-        for (const cell of geo.cells) {
-          ctx.fillRect(cell.x, cell.y, cell.size, cell.size);
-          ctx.strokeRect(cell.x, cell.y, cell.size, cell.size);
-        }
-      }
-      ctx.strokeStyle = '#eab308';
-      ctx.lineWidth = 2.5 / cam.zoom;
-      let lx = geo.end.x;
-      let ly = geo.end.y;
-      if (geo.shape === 'line') {
-        ctx.setLineDash([8 / cam.zoom, 5 / cam.zoom]);
-        ctx.beginPath();
-        ctx.moveTo(geo.start.x, geo.start.y);
-        ctx.lineTo(geo.end.x, geo.end.y);
-        ctx.stroke();
-        ctx.setLineDash([]);
-        ctx.fillStyle = '#fde047';
-        ctx.beginPath();
-        ctx.arc(geo.start.x, geo.start.y, 4 / cam.zoom, 0, Math.PI * 2);
-        ctx.arc(geo.end.x, geo.end.y, 4 / cam.zoom, 0, Math.PI * 2);
-        ctx.fill();
-        lx = (geo.start.x + geo.end.x) / 2;
-        ly = (geo.start.y + geo.end.y) / 2;
-      } else if (geo.shape === 'circle') {
-        ctx.beginPath();
-        ctx.arc(geo.start.x, geo.start.y, geo.radiusPx, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.setLineDash([6 / cam.zoom, 4 / cam.zoom]);
-        ctx.beginPath();
-        ctx.moveTo(geo.start.x, geo.start.y);
-        ctx.lineTo(geo.end.x, geo.end.y);
-        ctx.stroke();
-        ctx.setLineDash([]);
-        lx = geo.start.x;
-        ly = geo.start.y - geo.radiusPx;
-      } else if (geo.shape === 'cone') {
-        ctx.fillStyle = 'rgba(234, 179, 8, 0.14)';
-        ctx.beginPath();
-        ctx.moveTo(geo.start.x, geo.start.y);
-        ctx.arc(geo.start.x, geo.start.y, geo.lengthPx, geo.angle - geo.halfAngle, geo.angle + geo.halfAngle);
-        ctx.closePath();
-        ctx.fill();
-        ctx.stroke();
-        lx = geo.start.x + Math.cos(geo.angle) * (geo.lengthPx * 0.55);
-        ly = geo.start.y + Math.sin(geo.angle) * (geo.lengthPx * 0.55);
-      } else if (geo.shape === 'square') {
-        ctx.strokeRect(geo.boxX, geo.boxY, geo.boxSize, geo.boxSize);
-        lx = geo.boxX + geo.boxSize / 2;
-        ly = geo.boxY;
-      }
-      const fs = Math.max(11, 13 / cam.zoom);
-      ctx.font = `800 ${fs}px Inter, sans-serif`;
-      const tw = ctx.measureText(geo.label).width + 14 / cam.zoom;
-      const th = fs + 8 / cam.zoom;
-      ctx.fillStyle = 'rgba(9, 11, 16, 0.92)';
-      ctx.fillRect(lx - tw / 2, ly - th - 6 / cam.zoom, tw, th);
-      ctx.strokeStyle = '#eab308';
-      ctx.lineWidth = 1.2 / cam.zoom;
-      ctx.strokeRect(lx - tw / 2, ly - th - 6 / cam.zoom, tw, th);
-      ctx.fillStyle = '#fde047';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(geo.label, lx, ly - th / 2 - 6 / cam.zoom);
-      ctx.restore();
+      drawShapeOverlay(computeRulerGeometry(ruler, map), { color: '#eab308', opacity: 0.19, showLabel: true, dashedLine: true });
     }
 
     const now = Date.now();
+    for (const [pid, rr] of remoteRulers.entries()) {
+      if (!rr || now - rr.ts > REMOTE_RULER_STALE_MS) { remoteRulers.delete(pid); continue; }
+      if (rr.mapId !== map.id) continue;
+      const geo = computeRulerGeometry(rr, map);
+      const labelText = rr.actor ? `${rr.actor}: ${geo.label}` : geo.label;
+      drawShapeOverlay(geo, { color: rr.color || '#38bdf8', opacity: 0.16, showLabel: true, labelText, dashedLine: true });
+    }
+
     pings = pings.filter((p) => now - p.startedAt < PING_DURATION_MS);
     for (const p of pings) {
       const t = (now - p.startedAt) / PING_DURATION_MS;
@@ -732,6 +800,18 @@ export function mountBattlemapView(container, initialSess, app) {
     }
   }
 
+  function broadcastRuler(map, active) {
+    if (!map) return;
+    const now = Date.now();
+    if (active && now - lastRulerBroadcastAt < 60) return;
+    lastRulerBroadcastAt = now;
+    const actor = sess.record.playerName || (isDM ? 'DM' : 'Player');
+    const color = isDM ? '#eab308' : '#38bdf8';
+    sendCampaignEphemeral(active && ruler
+      ? { kind: 'vtt-ruler', peerId: localRulerPeerId, mapId: map.id, shape: ruler.shape, x1: ruler.x1, y1: ruler.y1, x2: ruler.x2, y2: ruler.y2, color, actor, active: true, ts: now }
+      : { kind: 'vtt-ruler', peerId: localRulerPeerId, mapId: map.id, active: false, ts: now });
+  }
+
   function hitTestToken(wx, wy, map) {
     const tokens = getHydratedTokens(map);
     const gs = Math.max(16, map.gridSize);
@@ -764,8 +844,9 @@ export function mountBattlemapView(container, initialSess, app) {
     activePointers.set(e.pointerId, pt);
     const map = getActiveMap();
     if (!map) return;
-    if (ui.rulerMenuOpen) {
+    if (ui.rulerMenuOpen || ui.drawMenuOpen) {
       ui.rulerMenuOpen = false;
+      ui.drawMenuOpen = false;
       renderToolbar(getBattlemaps(sess.sharedDoc), map);
     }
 
@@ -774,6 +855,8 @@ export function mountBattlemapView(container, initialSess, app) {
       dragMode = 'pinch';
       dragTokenPreview = null;
       fogBrushSet.clear();
+      if (ruler) { ruler = null; broadcastRuler(map, false); }
+      drawPreview = null;
       pinchStartDist = Math.max(10, Math.hypot(b.x - a.x, b.y - a.y));
       pinchStartZoom = cam.zoom;
       pinchWorldCenter = screenToWorld((a.x + b.x) / 2, (a.y + b.y) / 2);
@@ -788,6 +871,14 @@ export function mountBattlemapView(container, initialSess, app) {
     if (ui.tool === 'ruler') {
       dragMode = 'ruler';
       ruler = { shape: ui.rulerShape, x1: world.x, y1: world.y, x2: world.x, y2: world.y };
+      lastRulerBroadcastAt = 0;
+      broadcastRuler(map, true);
+      scheduleDraw();
+      return;
+    }
+    if (effectiveDM() && ui.tool === 'draw') {
+      dragMode = 'draw';
+      drawPreview = { shape: ui.drawShape, x1: world.x, y1: world.y, x2: world.x, y2: world.y, color: ui.drawColor, opacity: ui.drawOpacity };
       scheduleDraw();
       return;
     }
@@ -802,7 +893,7 @@ export function mountBattlemapView(container, initialSess, app) {
 
     const hit = hitTestToken(world.x, world.y, map);
     if (hit) {
-      // Close any previously open popover; only open this token's popover on clean single-click (onPointerUp)
+      wasSelectedTokenId = ui.selectedTokenId;
       if (ui.selectedTokenId) {
         ui.selectedTokenId = null;
         renderTokenActionBar(map);
@@ -825,6 +916,7 @@ export function mountBattlemapView(container, initialSess, app) {
       return;
     }
 
+    wasSelectedTokenId = null;
     if (ui.selectedTokenId) {
       ui.selectedTokenId = null;
       renderChrome();
@@ -862,6 +954,11 @@ export function mountBattlemapView(container, initialSess, app) {
     } else if (dragMode === 'ruler' && ruler) {
       ruler.x2 = world.x;
       ruler.y2 = world.y;
+      broadcastRuler(map, true);
+      scheduleDraw();
+    } else if (dragMode === 'draw' && drawPreview && effectiveDM()) {
+      drawPreview.x2 = world.x;
+      drawPreview.y2 = world.y;
       scheduleDraw();
     } else if (dragMode === 'fog' && effectiveDM()) {
       const k = cellKeyAt(world.x, world.y, map);
@@ -900,13 +997,20 @@ export function mountBattlemapView(container, initialSess, app) {
       const snapped = snapToGrid(dragTokenPreview.x, dragTokenPreview.y, map, tok ? tok.size : 1, ui.snap && map.gridEnabled);
       moveBattlemapToken(sess.sharedDoc, sess.dmOnlyDoc, dragTokenId, snapped.x, snapped.y);
     } else if (pendingTokenClickId && !dragTokenMoved && map) {
-      ui.selectedTokenId = pendingTokenClickId;
-      renderTokenActionBar(map);
+      // Single-clicking the already-selected token toggles its popover closed
+      if (pendingTokenClickId !== wasSelectedTokenId) {
+        ui.selectedTokenId = pendingTokenClickId;
+        renderTokenActionBar(map);
+      }
     } else if (dragMode === 'fog' && effectiveDM() && map && fogBrushSet.size > 0) {
       paintFogCells(sess.sharedDoc, map.id, Array.from(fogBrushSet), ui.tool === 'fog-hide' ? 'hide' : 'reveal');
       fogBrushSet.clear();
+    } else if (dragMode === 'draw' && drawPreview && effectiveDM() && map) {
+      upsertBattlemapDrawing(sess.sharedDoc, Object.assign({ mapId: map.id }, drawPreview));
+      drawPreview = null;
     } else if (dragMode === 'ruler') {
       ruler = null;
+      broadcastRuler(map, false);
     }
 
     if (activePointers.size === 0) {
@@ -915,6 +1019,7 @@ export function mountBattlemapView(container, initialSess, app) {
       dragTokenPreview = null;
       dragTokenMoved = false;
       pendingTokenClickId = null;
+      wasSelectedTokenId = null;
     } else if (activePointers.size === 1 && dragMode === 'pinch') {
       const rem = Array.from(activePointers.values())[0];
       dragMode = 'pan';
@@ -939,9 +1044,10 @@ export function mountBattlemapView(container, initialSess, app) {
     if (e.key !== 'Escape') return;
     const hasOpenOverlay = app && app.state && (app.state.campaignDrawer || app.state.sourcebooksModalOpen || app.state.sheetEditModal || app.state.inlinePanel);
     if (hasOpenOverlay) return;
-    if (ui.rulerMenuOpen) {
+    if (ui.rulerMenuOpen || ui.drawMenuOpen) {
       e.preventDefault();
       ui.rulerMenuOpen = false;
+      ui.drawMenuOpen = false;
       renderChrome();
       return;
     }
@@ -1073,11 +1179,69 @@ export function mountBattlemapView(container, initialSess, app) {
     const totalInit = initState.entries.length + hiddenCount;
     const isFogTool = ui.tool === 'fog-reveal' || ui.tool === 'fog-hide';
     const activeRulerShape = RULER_SHAPES.find((s) => s.id === ui.rulerShape) || RULER_SHAPES[0];
+    const activeDrawShape = RULER_SHAPES.find((s) => s.id === ui.drawShape) || RULER_SHAPES[1];
+    const drawingCount = activeMap ? getDrawingsForMap(sess.sharedDoc, activeMap.id).length : 0;
 
     toolbarEl.innerHTML = `
       <div class="hesavi-vtt-toolbar w-full">
-        <div class="hesavi-vtt-toolbar-group" role="group" aria-label="Player tools">
-          <button type="button" data-vtt-tool="move" class="hesavi-vtt-tool-btn ${ui.tool === 'move' ? 'is-active' : ''}">Move</button>
+        ${effDM ? `
+          <div class="hesavi-vtt-dm-rail" role="group" aria-label="DM tools">
+            <span class="hesavi-vtt-dm-tag">DM</span>
+            <button type="button" id="vtt-btn-encounter" class="hesavi-vtt-tool-btn ${ui.drawer === 'encounter' ? 'is-open' : ''}">Encounter${totalInit > 0 ? ` (${totalInit})` : ''}</button>
+            <button type="button" id="vtt-btn-assets" class="hesavi-vtt-tool-btn ${ui.drawer === 'assets' ? 'is-open' : ''}">Assets &middot; ${esc(storageLabel)}</button>
+            <button type="button" id="vtt-btn-tokens" class="hesavi-vtt-tool-btn ${ui.drawer === 'tokens' ? 'is-open' : ''}">+ Token</button>
+            <div class="hesavi-vtt-tool-menu">
+              <button type="button" id="vtt-btn-draw" class="hesavi-vtt-tool-btn inline-flex items-center gap-1 ${ui.tool === 'draw' ? 'is-active' : ''}" aria-haspopup="menu" aria-expanded="${Boolean(ui.drawMenuOpen)}">
+                <span class="rounded-full shrink-0" style="width:0.55rem;height:0.55rem;background:${esc(ui.drawColor)}"></span>
+                <span>Draw${drawingCount > 0 ? ` (${drawingCount})` : ''}</span>
+                <span class="text-[10px] opacity-80" aria-hidden="true">&#x25BE;</span>
+              </button>
+              ${ui.drawMenuOpen ? `
+                <div id="vtt-draw-dropdown" class="hesavi-vtt-draw-dropdown" role="menu" aria-label="Persistent AoE drawing">
+                  <div class="flex items-center justify-between gap-2">
+                    <span class="text-[10px] font-extrabold uppercase tracking-wider text-amber-300">AoE Shape (5 ft)</span>
+                    ${ui.tool === 'draw' ? `<button type="button" id="vtt-draw-off" class="px-1.5 py-0.5 rounded bg-[#232833] border border-[#384152] text-[10px] font-bold text-slate-300 hover:text-white">Done</button>` : ''}
+                  </div>
+                  <div class="grid grid-cols-2 gap-1">
+                    ${RULER_SHAPES.map((s) => `
+                      <button type="button" data-vtt-draw-shape="${s.id}" class="hesavi-vtt-tool-btn inline-flex items-center justify-center gap-1.5 ${ui.tool === 'draw' && ui.drawShape === s.id ? 'is-active' : ''}">${s.icon}<span>${s.label}</span></button>
+                    `).join('')}
+                  </div>
+                  <div class="space-y-1 pt-1 border-t border-[#2a303c]">
+                    <div class="text-[10px] font-bold text-slate-400">Color</div>
+                    <div class="flex items-center gap-1.5">
+                      ${DRAW_COLORS.map((col) => `<button type="button" data-vtt-draw-color="${col}" class="w-5 h-5 rounded-full border ${ui.drawColor === col ? 'border-white scale-110' : 'border-black/40'}" style="background:${col}" aria-label="Color ${col}"></button>`).join('')}
+                    </div>
+                  </div>
+                  <label class="space-y-0.5 pt-1 border-t border-[#2a303c] block">
+                    <div class="flex items-center justify-between text-[10px] font-bold text-slate-400">
+                      <span>Opacity</span>
+                      <span class="ui-num text-amber-300" id="vtt-draw-op-val">${Math.round(ui.drawOpacity * 100)}%</span>
+                    </div>
+                    <input id="vtt-draw-opacity" type="range" min="15" max="75" step="5" value="${Math.round(ui.drawOpacity * 100)}" class="w-full accent-[#c53131]" />
+                  </label>
+                  ${drawingCount > 0 ? `
+                    <div class="flex items-center gap-1.5 pt-1 border-t border-[#2a303c]">
+                      <button type="button" id="vtt-draw-undo" class="flex-1 h-7 rounded bg-[#232833] border border-[#384152] text-[11px] font-bold text-slate-200 hover:text-white">Undo</button>
+                      <button type="button" id="vtt-draw-clear" class="flex-1 h-7 rounded bg-rose-950/70 border border-rose-500/40 text-[11px] font-bold text-rose-200">Clear (${drawingCount})</button>
+                    </div>
+                  ` : ''}
+                </div>
+              ` : ''}
+            </div>
+            <button type="button" id="vtt-btn-fog-mode" class="hesavi-vtt-tool-btn ${isFogTool ? 'is-active' : ''}">Fog</button>
+            ${isFogTool ? `
+              <button type="button" data-vtt-tool="fog-reveal" class="hesavi-vtt-tool-btn ${ui.tool === 'fog-reveal' ? 'is-active' : ''}">Reveal</button>
+              <button type="button" data-vtt-tool="fog-hide" class="hesavi-vtt-tool-btn ${ui.tool === 'fog-hide' ? 'is-active' : ''}">Hide</button>
+            ` : ''}
+            <span class="hesavi-vtt-rail-sep" aria-hidden="true"></span>
+            <button type="button" id="vtt-btn-fit" class="hesavi-vtt-tool-btn">Fit</button>
+            <button type="button" id="vtt-btn-snap" class="hesavi-vtt-tool-btn ${ui.snap ? 'is-open' : ''}" title="Snap tokens to grid">Snap</button>
+            <button type="button" id="vtt-btn-grid" class="hesavi-vtt-tool-btn ${ui.drawer === 'grid' ? 'is-open' : ''}">Grid</button>
+            <button type="button" id="vtt-btn-pov" class="hesavi-vtt-tool-btn ${ui.playerViewPreview ? 'is-open' : ''}" title="Preview what players see">Player View</button>
+          </div>
+        ` : ''}
+        <div class="hesavi-vtt-toolbar-group hesavi-vtt-toolbar-right" role="group" aria-label="Player tools">
           <div class="hesavi-vtt-tool-menu">
             <button type="button" id="vtt-btn-ruler" class="hesavi-vtt-tool-btn inline-flex items-center gap-1 ${ui.tool === 'ruler' ? 'is-active' : ''}" aria-haspopup="menu" aria-expanded="${Boolean(ui.rulerMenuOpen)}">
               ${ui.tool === 'ruler' ? `${activeRulerShape.icon}<span>${activeRulerShape.label}</span>` : `<span>Ruler</span>`}
@@ -1092,30 +1256,11 @@ export function mountBattlemapView(container, initialSess, app) {
                     <span class="text-[10px] font-semibold opacity-70">${s.hint}</span>
                   </button>
                 `).join('')}
+                ${ui.tool === 'ruler' ? `<button type="button" id="vtt-ruler-off" class="mt-0.5 pt-1 border-t border-[#2a303c] h-7 rounded bg-[#232833] hover:bg-[#2e3543] text-[11px] font-bold text-slate-300 hover:text-white">Turn Off Ruler</button>` : ''}
               </div>
             ` : ''}
           </div>
           <button type="button" data-vtt-tool="ping" class="hesavi-vtt-tool-btn ${ui.tool === 'ping' ? 'is-active' : ''}">Ping</button>
-        </div>
-        ${effDM ? `
-          <div class="hesavi-vtt-dm-rail" role="group" aria-label="DM tools">
-            <span class="hesavi-vtt-dm-tag">DM</span>
-            <button type="button" id="vtt-btn-encounter" class="hesavi-vtt-tool-btn ${ui.drawer === 'encounter' ? 'is-open' : ''}">Encounter${totalInit > 0 ? ` (${totalInit})` : ''}</button>
-            <button type="button" id="vtt-btn-assets" class="hesavi-vtt-tool-btn ${ui.drawer === 'assets' ? 'is-open' : ''}">Assets &middot; ${esc(storageLabel)}</button>
-            <button type="button" id="vtt-btn-tokens" class="hesavi-vtt-tool-btn ${ui.drawer === 'tokens' ? 'is-open' : ''}">+ Token</button>
-            <button type="button" id="vtt-btn-fog-mode" class="hesavi-vtt-tool-btn ${isFogTool ? 'is-active' : ''}">Fog</button>
-            ${isFogTool ? `
-              <button type="button" data-vtt-tool="fog-reveal" class="hesavi-vtt-tool-btn ${ui.tool === 'fog-reveal' ? 'is-active' : ''}">Reveal</button>
-              <button type="button" data-vtt-tool="fog-hide" class="hesavi-vtt-tool-btn ${ui.tool === 'fog-hide' ? 'is-active' : ''}">Hide</button>
-            ` : ''}
-            <span class="hesavi-vtt-rail-sep" aria-hidden="true"></span>
-            <button type="button" id="vtt-btn-fit" class="hesavi-vtt-tool-btn">Fit</button>
-            <button type="button" id="vtt-btn-snap" class="hesavi-vtt-tool-btn ${ui.snap ? 'is-open' : ''}" title="Snap tokens to grid">Snap</button>
-            <button type="button" id="vtt-btn-grid" class="hesavi-vtt-tool-btn ${ui.drawer === 'grid' ? 'is-open' : ''}">Grid</button>
-            <button type="button" id="vtt-btn-pov" class="hesavi-vtt-tool-btn ${ui.playerViewPreview ? 'is-open' : ''}" title="Preview what players see">Player View</button>
-          </div>
-        ` : ''}
-        <div class="hesavi-vtt-toolbar-group hesavi-vtt-toolbar-right">
           ${isDM && ui.playerViewPreview ? `<button type="button" id="vtt-btn-pov" class="hesavi-vtt-tool-btn is-open hesavi-vtt-desktop-only" title="Return to DM view">Exit POV</button>` : ''}
           <button type="button" id="vtt-btn-fs" class="hesavi-vtt-tool-btn ${ui.fullscreen ? 'is-open' : ''}">${ui.fullscreen ? 'Exit Full' : 'Full'}</button>
         </div>
@@ -1125,33 +1270,46 @@ export function mountBattlemapView(container, initialSess, app) {
     const viewBarEl = shellEl.querySelector('#vtt-view-bar');
     if (viewBarEl) viewBarEl.innerHTML = '';
 
+    const setTool = (nextTool) => {
+      ui.tool = nextTool;
+      ui.rulerMenuOpen = false;
+      ui.drawMenuOpen = false;
+      if (canvasEl) canvasEl.classList.toggle('is-crosshair', ui.tool !== 'move');
+      updateTopBadge(activeMap);
+      renderChrome();
+    };
     const toggleEncounter = () => {
       ui.rulerMenuOpen = false;
+      ui.drawMenuOpen = false;
       ui.drawer = ui.drawer === 'encounter' ? null : 'encounter';
       renderChrome();
     };
     const toggleAssets = () => {
       ui.rulerMenuOpen = false;
+      ui.drawMenuOpen = false;
       ui.drawer = ui.drawer === 'assets' ? null : 'assets';
       if (ui.drawer === 'assets') refreshStorage();
       renderChrome();
     };
     const toggleTokens = () => {
       ui.rulerMenuOpen = false;
+      ui.drawMenuOpen = false;
       ui.drawer = ui.drawer === 'tokens' ? null : 'tokens';
       renderChrome();
     };
     const toggleGrid = () => {
       ui.rulerMenuOpen = false;
+      ui.drawMenuOpen = false;
       ui.drawer = ui.drawer === 'grid' ? null : 'grid';
       renderChrome();
     };
-    const toggleSnap = () => { ui.snap = !ui.snap; ui.rulerMenuOpen = false; renderChrome(); };
+    const toggleSnap = () => { ui.snap = !ui.snap; ui.rulerMenuOpen = false; ui.drawMenuOpen = false; renderChrome(); };
     const togglePov = () => {
       ui.playerViewPreview = !ui.playerViewPreview;
       ui.rulerMenuOpen = false;
+      ui.drawMenuOpen = false;
       if (ui.playerViewPreview) {
-        if (ui.tool === 'fog-reveal' || ui.tool === 'fog-hide') ui.tool = 'move';
+        if (ui.tool === 'fog-reveal' || ui.tool === 'fog-hide' || ui.tool === 'draw') ui.tool = 'move';
         ui.drawer = null;
         ui.selectedTokenId = null;
       }
@@ -1161,6 +1319,7 @@ export function mountBattlemapView(container, initialSess, app) {
     const toggleFs = () => {
       ui.fullscreen = !ui.fullscreen;
       ui.rulerMenuOpen = false;
+      ui.drawMenuOpen = false;
       shellEl.classList.toggle('hesavi-vtt-fullscreen', ui.fullscreen);
       renderChrome();
       scheduleDraw();
@@ -1169,6 +1328,45 @@ export function mountBattlemapView(container, initialSess, app) {
     toolbarEl.querySelector('#vtt-btn-encounter')?.addEventListener('click', toggleEncounter);
     toolbarEl.querySelector('#vtt-btn-assets')?.addEventListener('click', toggleAssets);
     toolbarEl.querySelector('#vtt-btn-tokens')?.addEventListener('click', toggleTokens);
+    toolbarEl.querySelector('#vtt-btn-draw')?.addEventListener('click', () => {
+      if (ui.tool !== 'draw') {
+        ui.tool = 'draw';
+        ui.drawMenuOpen = true;
+      } else {
+        ui.drawMenuOpen = !ui.drawMenuOpen;
+      }
+      ui.rulerMenuOpen = false;
+      if (canvasEl) canvasEl.classList.add('is-crosshair');
+      updateTopBadge(activeMap);
+      renderChrome();
+    });
+    toolbarEl.querySelector('#vtt-draw-off')?.addEventListener('click', () => setTool('move'));
+    toolbarEl.querySelectorAll('[data-vtt-draw-shape]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const shape = btn.getAttribute('data-vtt-draw-shape') || 'circle';
+        if (ui.tool === 'draw' && ui.drawShape === shape) setTool('move');
+        else { ui.drawShape = shape; setTool('draw'); }
+      });
+    });
+    toolbarEl.querySelectorAll('[data-vtt-draw-color]').forEach((btn) => {
+      btn.addEventListener('click', () => { ui.drawColor = btn.getAttribute('data-vtt-draw-color') || '#ef4444'; renderChrome(); });
+    });
+    toolbarEl.querySelector('#vtt-draw-opacity')?.addEventListener('input', (ev) => {
+      ui.drawOpacity = Math.max(0.15, Math.min(0.75, (Number(ev.target.value) || 35) / 100));
+      const lbl = toolbarEl.querySelector('#vtt-draw-op-val');
+      if (lbl) lbl.textContent = `${Math.round(ui.drawOpacity * 100)}%`;
+    });
+    toolbarEl.querySelector('#vtt-draw-undo')?.addEventListener('click', () => {
+      if (!activeMap) return;
+      const list = getDrawingsForMap(sess.sharedDoc, activeMap.id);
+      if (list.length > 0) deleteBattlemapDrawing(sess.sharedDoc, list[list.length - 1].id);
+      renderChrome(); scheduleDraw();
+    });
+    toolbarEl.querySelector('#vtt-draw-clear')?.addEventListener('click', () => {
+      if (!activeMap) return;
+      clearBattlemapDrawings(sess.sharedDoc, activeMap.id);
+      renderChrome(); scheduleDraw();
+    });
     toolbarEl.querySelector('#vtt-btn-ruler')?.addEventListener('click', () => {
       if (ui.tool !== 'ruler') {
         ui.tool = 'ruler';
@@ -1176,34 +1374,25 @@ export function mountBattlemapView(container, initialSess, app) {
       } else {
         ui.rulerMenuOpen = !ui.rulerMenuOpen;
       }
+      ui.drawMenuOpen = false;
       if (canvasEl) canvasEl.classList.add('is-crosshair');
       updateTopBadge(activeMap);
       renderChrome();
     });
-    toolbarEl.querySelector('#vtt-btn-fog-mode')?.addEventListener('click', () => {
-      ui.tool = isFogTool ? 'move' : 'fog-reveal';
-      ui.rulerMenuOpen = false;
-      if (canvasEl) canvasEl.classList.toggle('is-crosshair', ui.tool !== 'move');
-      updateTopBadge(activeMap);
-      renderChrome();
-    });
+    toolbarEl.querySelector('#vtt-ruler-off')?.addEventListener('click', () => setTool('move'));
+    toolbarEl.querySelector('#vtt-btn-fog-mode')?.addEventListener('click', () => setTool(isFogTool ? 'move' : 'fog-reveal'));
     toolbarEl.querySelectorAll('[data-vtt-tool]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        ui.tool = btn.getAttribute('data-vtt-tool') || 'move';
-        ui.rulerMenuOpen = false;
-        if (canvasEl) canvasEl.classList.toggle('is-crosshair', ui.tool !== 'move');
-        updateTopBadge(activeMap);
-        renderChrome();
+        const target = btn.getAttribute('data-vtt-tool') || 'move';
+        // Toggle off active tool back to implicit default Move
+        setTool(ui.tool === target ? 'move' : target);
       });
     });
     toolbarEl.querySelectorAll('[data-vtt-ruler-shape]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        ui.tool = 'ruler';
-        ui.rulerShape = btn.getAttribute('data-vtt-ruler-shape') || 'line';
-        ui.rulerMenuOpen = false;
-        if (canvasEl) canvasEl.classList.add('is-crosshair');
-        updateTopBadge(activeMap);
-        renderChrome();
+        const shape = btn.getAttribute('data-vtt-ruler-shape') || 'line';
+        if (ui.tool === 'ruler' && ui.rulerShape === shape) setTool('move');
+        else { ui.rulerShape = shape; setTool('ruler'); }
       });
     });
     toolbarEl.querySelector('#vtt-btn-fit')?.addEventListener('click', () => { fitCameraToMap(activeMap); });
@@ -1211,6 +1400,7 @@ export function mountBattlemapView(container, initialSess, app) {
     toolbarEl.querySelector('#vtt-btn-grid')?.addEventListener('click', toggleGrid);
     toolbarEl.querySelector('#vtt-btn-pov')?.addEventListener('click', togglePov);
     toolbarEl.querySelector('#vtt-btn-fs')?.addEventListener('click', toggleFs);
+    void activeDrawShape;
   }
 
   function renderEncounterDrawer(activeMap) {
@@ -1784,8 +1974,39 @@ export function mountBattlemapView(container, initialSess, app) {
             <button type="button" id="vtt-tok-del" class="h-7 px-2 rounded bg-rose-950/70 border border-rose-500/40 text-[11px] font-bold text-rose-200 ml-auto">Delete</button>
           ` : ''}
         </div>
+        ${(canEdit || (Array.isArray(tok.conditions) && tok.conditions.length > 0)) ? `
+          <div class="pt-1.5 border-t border-[#2a303c] flex flex-wrap items-center gap-1">
+            ${(Array.isArray(tok.conditions) ? tok.conditions : []).map((c) => (
+              canEdit
+                ? `<button type="button" data-vtt-tok-cond-del="${esc(c)}" class="hesavi-vtt-cond-chip" title="Remove ${esc(c)}">${esc(c)} &times;</button>`
+                : `<span class="hesavi-vtt-cond-chip">${esc(c)}</span>`
+            )).join('')}
+            ${canEdit ? `
+              <select id="vtt-tok-cond-add" aria-label="Add condition" class="h-6 px-1.5 rounded bg-[#0f1218] border border-[#323949] text-[11px] font-bold text-slate-300">
+                <option value="">+ Cond</option>
+                ${VTT_CONDITIONS.filter((c) => !(tok.conditions || []).includes(c)).map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join('')}
+              </select>
+            ` : ''}
+          </div>
+        ` : ''}
       </div>
     `;
+
+    const applyConditions = (nextList) => {
+      const clean = Array.from(new Set((Array.isArray(nextList) ? nextList : []).filter(Boolean))).slice(0, 12);
+      const resolvedInitId = resolveTokenInitId(tok, getInitiativeState(sess.sharedDoc).entries);
+      setCombatantConditions(sess, app, { charId: tok.charId || '', initId: resolvedInitId || '', conditions: clean });
+      upsertBattlemapToken(
+        sess.sharedDoc,
+        sess.dmOnlyDoc,
+        Object.assign({ id: tok.id, conditions: clean }, resolvedInitId && resolvedInitId !== tok.initId ? { initId: resolvedInitId } : {}),
+        { hidden: Boolean(tok.isHidden) }
+      );
+      tok.conditions = clean;
+      renderChrome();
+      scheduleDraw();
+      return clean;
+    };
 
     tokenBarEl.querySelector('#vtt-tok-close')?.addEventListener('click', () => {
       ui.selectedTokenId = null;
@@ -1793,7 +2014,32 @@ export function mountBattlemapView(container, initialSess, app) {
       scheduleDraw();
     });
     tokenBarEl.querySelector('#vtt-tok-open-sheet')?.addEventListener('click', () => { if (app && app.openCampaignCharacterDrawer) app.openCampaignCharacterDrawer(tok.charId); });
-    tokenBarEl.querySelector('#vtt-tok-open-mon')?.addEventListener('click', () => { if (canViewStat) openMonsterStat(tok.monsterName); });
+    tokenBarEl.querySelector('#vtt-tok-open-mon')?.addEventListener('click', () => {
+      if (!canViewStat) return;
+      openMonsterStat(tok.monsterName, canEdit ? {
+        tokenId: tok.id,
+        tokenName: tok.name,
+        conditions: Array.isArray(tok.conditions) ? tok.conditions.slice() : [],
+        onToggleCondition: (cond) => {
+          const cur = Array.isArray(tok.conditions) ? tok.conditions : [];
+          const next = cur.includes(cond) ? cur.filter((x) => x !== cond) : cur.concat(cond);
+          return applyConditions(next);
+        }
+      } : null);
+    });
+    if (canEdit) {
+      tokenBarEl.querySelector('#vtt-tok-cond-add')?.addEventListener('change', (ev) => {
+        const val = String(ev.target.value || '').trim();
+        if (!val) return;
+        applyConditions((Array.isArray(tok.conditions) ? tok.conditions : []).concat(val));
+      });
+      tokenBarEl.querySelectorAll('[data-vtt-tok-cond-del]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const target = btn.getAttribute('data-vtt-tok-cond-del');
+          applyConditions((Array.isArray(tok.conditions) ? tok.conditions : []).filter((x) => x !== target));
+        });
+      });
+    }
     positionTokenPopover(activeMap);
     if (canEdit) {
       const resolveLiveInitId = () => resolveTokenInitId(tok, getInitiativeState(sess.sharedDoc).entries);
@@ -1946,10 +2192,29 @@ export function mountBattlemapView(container, initialSess, app) {
   }
 
   const unsubEphemeral = subscribeEphemeral((msg) => {
-    if (!msg || msg.kind !== 'vtt-ping') return;
+    if (!msg) return;
     const activeMap = getActiveMap();
     if (!activeMap || msg.mapId !== activeMap.id) return;
-    triggerPing(Number(msg.x) || 0, Number(msg.y) || 0, { broadcast: false, color: msg.color, actor: msg.actor });
+    if (msg.kind === 'vtt-ping') {
+      triggerPing(Number(msg.x) || 0, Number(msg.y) || 0, { broadcast: false, color: msg.color, actor: msg.actor });
+    } else if (msg.kind === 'vtt-ruler' && msg.peerId && msg.peerId !== localRulerPeerId) {
+      if (msg.active) {
+        remoteRulers.set(String(msg.peerId), {
+          mapId: activeMap.id,
+          shape: msg.shape || 'line',
+          x1: Number(msg.x1) || 0,
+          y1: Number(msg.y1) || 0,
+          x2: Number(msg.x2) || 0,
+          y2: Number(msg.y2) || 0,
+          color: msg.color || '#38bdf8',
+          actor: String(msg.actor || ''),
+          ts: Date.now()
+        });
+      } else {
+        remoteRulers.delete(String(msg.peerId));
+      }
+      scheduleDraw();
+    }
   });
 
   const unsubBlobs = subscribeBlobs((info) => {

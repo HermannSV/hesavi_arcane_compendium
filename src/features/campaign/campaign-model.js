@@ -370,7 +370,10 @@ export function upsertInitiativeEntry(sharedDoc, raw) {
     cr: raw.cr !== undefined ? String(raw.cr || '') : (prev ? (prev.cr || '') : ''),
     monsterName: raw.monsterName
       ? String(raw.monsterName).trim().slice(0, 80)
-      : (prev ? (prev.monsterName || '') : '')
+      : (prev ? (prev.monsterName || '') : ''),
+    conditions: Array.isArray(raw.conditions)
+      ? raw.conditions.filter((x) => typeof x === 'string' && x.trim()).map((x) => x.trim().slice(0, 40)).slice(0, 12)
+      : (prev && Array.isArray(prev.conditions) ? prev.conditions : [])
   };
 
   const nextList = cur.entries.slice();
@@ -392,6 +395,23 @@ export function setInitiativeController(sharedDoc, id, controllerCharId) {
   const cur = getInitiativeState(sharedDoc);
   const nextList = cur.entries.map((e) => (e.id === id ? Object.assign({}, e, { controllerCharId: String(controllerCharId || '') }) : e));
   initMap.set('entries', nextList);
+}
+
+export function setInitiativeConditions(sharedDoc, id, conditions) {
+  if (!sharedDoc || !id) return false;
+  const clean = Array.isArray(conditions)
+    ? Array.from(new Set(conditions.filter((x) => typeof x === 'string' && x.trim()).map((x) => x.trim().slice(0, 40)))).slice(0, 12)
+    : [];
+  const initMap = sharedDoc.getMap('initiative');
+  const cur = getInitiativeState(sharedDoc);
+  let found = false;
+  const nextList = cur.entries.map((e) => {
+    if (e.id !== id) return e;
+    found = true;
+    return Object.assign({}, e, { conditions: clean });
+  });
+  if (found) initMap.set('entries', nextList);
+  return found;
 }
 
 export function renameInitiativeEntry(sharedDoc, id, nextName) {

@@ -74,6 +74,9 @@ function normalizeToken(raw = {}) {
     avatarDataUrl,
     hp: raw.hp !== undefined && raw.hp !== null && raw.hp !== '' ? Math.max(0, Number(raw.hp) || 0) : null,
     maxHp: raw.maxHp !== undefined && raw.maxHp !== null && raw.maxHp !== '' ? Math.max(1, Number(raw.maxHp) || 1) : null,
+    conditions: Array.isArray(raw.conditions)
+      ? Array.from(new Set(raw.conditions.filter((x) => typeof x === 'string' && x.trim()).map((x) => x.trim().slice(0, 40)))).slice(0, 12)
+      : [],
     updatedAt: Number(raw.updatedAt || Date.now())
   };
 }
@@ -133,6 +136,13 @@ export function deleteBattlemap(sharedDoc, dmOnlyDoc, mapId) {
       if (tok && tok.mapId === id) toRemove.push(key);
     });
     toRemove.forEach((k) => sharedTokens.delete(k));
+
+    const drawings = sharedDoc.getMap('battlemapDrawings');
+    const drawRemove = [];
+    drawings.forEach((d, key) => {
+      if (d && d.mapId === id) drawRemove.push(key);
+    });
+    drawRemove.forEach((k) => drawings.delete(k));
 
     const meta = sharedDoc.getMap('battlemapMeta');
     if (String(meta.get('activeMapId') || '') === id) {
@@ -515,14 +525,78 @@ export function syncBattlemapTokenVitals(token, rosterById = new Map(), initById
   const maxHp = r && r.maxHp !== undefined ? r.maxHp : (it && it.maxHp !== null && it.maxHp !== undefined ? it.maxHp : token.maxHp);
   const ac = r && r.ac !== undefined ? r.ac : (it && it.ac !== null && it.ac !== undefined ? it.ac : null);
   const controllerCharId = (it && it.controllerCharId) || token.controllerCharId || '';
+  const conditions = (r && Array.isArray(r.conditions))
+    ? r.conditions
+    : ((it && Array.isArray(it.conditions)) ? it.conditions : (Array.isArray(token.conditions) ? token.conditions : []));
   return Object.assign({}, token, {
     hp: hp !== undefined ? hp : null,
     maxHp: maxHp !== undefined ? maxHp : null,
     ac,
     controllerCharId,
     avatarDataUrl: (r && r.avatarDataUrl) ? r.avatarDataUrl : token.avatarDataUrl,
-    conditions: (r && Array.isArray(r.conditions)) ? r.conditions : []
+    conditions
   });
+}
+
+// ============================================================================
+// Persistent AoE Drawings (sharedDoc)
+// ============================================================================
+
+function normalizeDrawing(raw) {
+  const shape = ['line', 'circle', 'cone', 'square'].includes(raw && raw.shape) ? raw.shape : 'circle';
+  const color = /^#[0-9a-fA-F]{3,8}$/.test(String((raw && raw.color) || '')) ? String(raw.color) : '#ef4444';
+  const opacityNum = Number(raw && raw.opacity);
+  const opacity = Number.isFinite(opacityNum) ? Math.max(0.1, Math.min(0.85, Number(opacityNum.toFixed(2)))) : 0.35;
+  return {
+    id: String((raw && raw.id) || makeId('drv')),
+    mapId: String((raw && raw.mapId) || ''),
+    shape,
+    x1: Number(Number((raw && raw.x1) || 0).toFixed(2)),
+    y1: Number(Number((raw && raw.y1) || 0).toFixed(2)),
+    x2: Number(Number((raw && raw.x2) || 0).toFixed(2)),
+    y2: Number(Number((raw && raw.y2) || 0).toFixed(2)),
+    color,
+    opacity,
+    createdAt: Number((raw && raw.createdAt) || Date.now())
+  };
+}
+
+export function getDrawingsForMap(sharedDoc, mapId) {
+  if (!sharedDoc || !mapId) return [];
+  const target = String(mapId);
+  const out = [];
+  sharedDoc.getMap('battlemapDrawings').forEach((d) => {
+    if (d && d.id && d.mapId === target) out.push(d);
+  });
+  return out.sort((a, b) => Number(a.createdAt || 0) - Number(b.createdAt || 0));
+}
+
+export function upsertBattlemapDrawing(sharedDoc, raw) {
+  if (!sharedDoc || !raw || !raw.mapId) return null;
+  const drv = normalizeDrawing(raw);
+  sharedDoc.getMap('battlemapDrawings').set(drv.id, drv);
+  return drv;
+}
+
+export function deleteBattlemapDrawing(sharedDoc, id) {
+  if (!sharedDoc || !id) return;
+  sharedDoc.getMap('battlemapDrawings').delete(String(id));
+}
+
+export function clearBattlemapDrawings(sharedDoc, mapId) {
+  if (!sharedDoc || !mapId) return 0;
+  const target = String(mapId);
+  const map = sharedDoc.getMap('battlemapDrawings');
+  const keys = [];
+  map.forEach((d, k) => {
+    if (d && d.mapId === target) keys.push(k);
+  });
+  if (keys.length > 0) {
+    sharedDoc.transact(() => {
+      keys.forEach((k) => map.delete(k));
+    });
+  }
+  return keys.length;
 }
 
 // ============================================================================
@@ -533,6 +607,8 @@ export function exportBattlemapSnapshotData(sharedDoc) {
   const maps = getBattlemaps(sharedDoc);
   const tokens = [];
   sharedDoc.getMap('battlemapTokens').forEach((t) => { if (t && t.id) tokens.push(t); });
+  const drawings = [];
+  sharedDoc.getMap('battlemapDrawings').forEach((d) => { if (d && d.id) drawings.push(d); });
   const fog = {};
   sharedDoc.getMap('battlemapFog').forEach((v, k) => {
     if (v && Array.isArray(v.revealed)) fog[k] = { revealed: v.revealed.slice(0, MAX_FOG_CELLS) };
@@ -541,6 +617,7 @@ export function exportBattlemapSnapshotData(sharedDoc) {
     activeMapId: getActiveBattlemapId(sharedDoc),
     maps,
     tokens,
+    drawings,
     fog
   };
 }
@@ -568,6 +645,14 @@ export function importBattlemapSnapshotData(sharedDoc, data) {
         if (!cur || Number(norm.updatedAt || 0) >= Number(cur.updatedAt || 0)) {
           tokMap.set(norm.id, norm);
         }
+      });
+    }
+    const drvMap = sharedDoc.getMap('battlemapDrawings');
+    if (Array.isArray(data.drawings)) {
+      data.drawings.forEach((d) => {
+        if (!d || !d.id || !d.mapId) return;
+        const norm = normalizeDrawing(d);
+        drvMap.set(norm.id, norm);
       });
     }
     if (data.fog && typeof data.fog === 'object') {

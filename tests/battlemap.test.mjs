@@ -7,13 +7,16 @@ import { openCampaignDocs } from '../src/sync/crdt-store.js';
 import { connectP2PRoom } from '../src/sync/p2p-transport.js';
 import { putBlob, getBlob, sha256Bytes } from '../src/sync/blob-cache.js';
 import {
+  clearBattlemapDrawings,
   computeGridDistanceFeet,
   computeRulerGeometry,
   deleteBattlemap,
+  deleteBattlemapDrawing,
   deleteBattlemapToken,
   filterTokensForView,
   getActiveBattlemapId,
   getBattlemaps,
+  getDrawingsForMap,
   getFogRevealedSet,
   getMapGridDimensions,
   getTokensForMap,
@@ -28,6 +31,7 @@ import {
   snapToGrid,
   syncBattlemapTokenVitals,
   upsertBattlemap,
+  upsertBattlemapDrawing,
   upsertBattlemapToken
 } from '../src/features/battlemap/battlemap-model.js';
 import { formatBytes, getBattlemapStorageSummary } from '../src/features/battlemap/battlemap-assets.js';
@@ -375,6 +379,40 @@ test('7. Token initId relink/resolve, 5ft-snapped multi-shape Ruler geometry, an
   });
   assert.ok(viewSrc.includes('data-vtt-ruler-shape'), 'Toolbar/dropdown must expose ruler shapes');
   assert.ok(viewSrc.includes('dragTokenMoved') && viewSrc.includes('pendingTokenClickId'), 'Token popover must open only on single click without drag');
+  assert.ok(viewSrc.includes('wasSelectedTokenId'), 'Token popover must toggle closed on repeat single-click');
+  assert.ok(!viewSrc.includes('data-vtt-tool="move"'), 'Move button must be removed (implicit default)');
+  assert.ok(viewSrc.includes("kind: 'vtt-ruler'") && viewSrc.includes('remoteRulers'), 'Live ruler must broadcast ephemerally');
+  assert.ok(viewSrc.includes('id="vtt-btn-draw"') && viewSrc.includes('id="vtt-draw-dropdown"'), 'DM Draw AoE tool must exist');
+  assert.ok(viewSrc.indexOf('hesavi-vtt-dm-rail') < viewSrc.indexOf('aria-label="Player tools"'), 'DM rail must precede right-aligned Player tools');
+
+  // Persistent AoE drawings CRUD, snapshot round-trip, and deleteBattlemap cleanup
+  const d1 = upsertBattlemapDrawing(dm.sharedDoc, { id: 'drv_1', mapId: m.id, shape: 'circle', x1: 70, y1: 70, x2: 210, y2: 70, color: '#ef4444', opacity: 0.4 });
+  assert.equal(d1.opacity, 0.4);
+  upsertBattlemapDrawing(dm.sharedDoc, { id: 'drv_2', mapId: m.id, shape: 'cone', x1: 0, y1: 0, x2: 140, y2: 0, opacity: 2 });
+  assert.equal(getDrawingsForMap(dm.sharedDoc, m.id).length, 2);
+  assert.equal(getDrawingsForMap(dm.sharedDoc, m.id)[1].opacity, 0.85, 'Drawing opacity must clamp to 0.85');
+  deleteBattlemapDrawing(dm.sharedDoc, 'drv_2');
+  assert.equal(getDrawingsForMap(dm.sharedDoc, m.id).length, 1);
+  const snap = exportCampaignSnapshotData(dm.sharedDoc);
+  assert.equal(snap.battlemap.drawings.length, 1);
+  const target = new Y.Doc();
+  importCampaignSnapshotData(target, snap);
+  assert.equal(getDrawingsForMap(target, m.id).length, 1);
+  assert.equal(clearBattlemapDrawings(dm.sharedDoc, m.id), 1);
+  assert.equal(getDrawingsForMap(dm.sharedDoc, m.id).length, 0);
+  upsertBattlemapDrawing(dm.sharedDoc, { id: 'drv_3', mapId: m.id, shape: 'square', x1: 0, y1: 0, x2: 70, y2: 70 });
+  deleteBattlemap(dm.sharedDoc, dm.dmOnlyDoc, m.id);
+  assert.equal(getDrawingsForMap(dm.sharedDoc, m.id).length, 0, 'Deleting a map must remove its drawings');
+
+  // Condition hydration priority: roster -> initiative -> token
+  assert.deepEqual(
+    syncBattlemapTokenVitals({ id: 't1', initId: 'npc_1', conditions: ['Prone'] }, new Map(), new Map([['npc_1', { conditions: ['Stunned'] }]])).conditions,
+    ['Stunned']
+  );
+  assert.deepEqual(
+    syncBattlemapTokenVitals({ id: 't2', conditions: ['Poisoned'] }, new Map(), new Map()).conditions,
+    ['Poisoned']
+  );
 });
 
 

@@ -36,6 +36,7 @@ import {
   setDmPrivateNotes,
   setHiddenMonsterInit,
   setInitiativeBannerActive,
+  setInitiativeConditions,
   setInitiativeValue,
   sortInitiativeByRoll,
   startCombat,
@@ -52,6 +53,7 @@ import {
   adjustCombatantHp,
   closeCampaignSession,
   openCampaignSession,
+  setCombatantConditions,
   setCombatantHp,
   syncLocalCharactersToCampaign
 } from '../src/features/campaign/campaign-session.js';
@@ -687,6 +689,15 @@ test('8. Live HP sync (including 0 HP & DM/Spectator), adjustCombatantHp, setCom
     assert.equal(hm.name, 'Risen Guard');
     assert.equal(hm.hp, 10);
     assert.equal(hm.maxHp, 20);
+
+    // setCombatantConditions syncs PC character sheet, roster, and NPC initiative entries
+    assert.equal(setCombatantConditions(sess, app, { charId: 'c_emen', initId: 'pc_c_emen', conditions: ['Blessed', 'Prone'] }), true);
+    assert.deepEqual(hero.conditions, ['Blessed', 'Prone']);
+    assert.deepEqual(getPartyRoster(sess.sharedDoc)[0].conditions, ['Blessed', 'Prone']);
+    assert.equal(setCombatantConditions(sess, app, { initId: 'npc_z1', conditions: ['Restrained'] }), true);
+    assert.deepEqual(getInitiativeState(sess.sharedDoc).entries.find((e) => e.id === 'npc_z1').conditions, ['Restrained']);
+    assert.equal(setInitiativeConditions(sess.sharedDoc, 'npc_z1', ['Blinded']), true);
+    assert.deepEqual(getInitiativeState(sess.sharedDoc).entries.find((e) => e.id === 'npc_z1').conditions, ['Blinded']);
 
     await closeCampaignSession();
     assert.equal(globalThis.__hesaviCampaignDiceBridge, null);

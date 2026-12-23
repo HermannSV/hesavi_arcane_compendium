@@ -10309,12 +10309,12 @@ function openCampaignCharacterDrawer(charId) {
   renderCampaignSidePanel();
 }
 
-function openCampaignMonsterDrawer(monsterName) {
+function openCampaignMonsterDrawer(monsterName, context = null) {
   const cleanName = String(monsterName || '').trim();
   if (!cleanName) return;
   state.activeTab = 'campaign';
   state.searchDrawerOpen = false;
-  state.campaignDrawer = { type: 'monster', monsterName: cleanName };
+  state.campaignDrawer = { type: 'monster', monsterName: cleanName, context: context || null };
   renderCampaignSidePanel();
 }
 
@@ -10375,6 +10375,24 @@ function renderCampaignSidePanel() {
       state.campaignDrawer = null;
       return;
     }
+    const ctx = drawer.context && typeof drawer.context.onToggleCondition === 'function' ? drawer.context : null;
+    const activeConds = ctx && Array.isArray(ctx.conditions) ? ctx.conditions : [];
+    const condHtml = ctx ? `
+      <div class="mb-3 p-2.5 rounded-lg bg-[#14171f] border border-[#2a303c] space-y-2">
+        <div class="flex items-center justify-between gap-2 flex-wrap">
+          <span class="text-[11px] font-extrabold uppercase tracking-wider text-amber-300">Conditions${ctx.tokenName ? ` &middot; ${escHtml(ctx.tokenName)}` : ''}</span>
+          <select id="monster-drawer-cond-add" aria-label="Add condition" class="h-7 px-2 rounded bg-[#0f1218] border border-[#323949] text-[11px] font-bold text-slate-200">
+            <option value="">+ Condition...</option>
+            ${STANDARD_CONDITIONS.filter((c) => !activeConds.includes(c)).map((c) => `<option value="${escHtml(c)}">${escHtml(c)}</option>`).join('')}
+          </select>
+        </div>
+        ${activeConds.length > 0 ? `
+          <div class="flex flex-wrap gap-1.5">
+            ${activeConds.map((c) => `<button type="button" data-monster-cond-toggle="${escHtml(c)}" class="px-2 py-0.5 rounded-full bg-rose-500/20 border border-rose-500/50 text-[11px] font-bold text-rose-200 hover:bg-rose-500/30">${escHtml(c)} &times;</button>`).join('')}
+          </div>
+        ` : `<div class="text-[11px] text-slate-400">No active conditions.</div>`}
+      </div>
+    ` : '';
     root.innerHTML = `
       <div class="ui-side-backdrop" role="dialog" aria-modal="true" aria-label="${escHtml(m.name)} Stat Block" onclick="closeCampaignDrawer()">
         <div class="ui-side-panel" onclick="event.stopPropagation()">
@@ -10386,11 +10404,29 @@ function renderCampaignSidePanel() {
             <button type="button" onclick="closeCampaignDrawer()" class="h-8 px-3 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-xs font-bold text-slate-200 hover:text-white shrink-0" aria-label="Close Monster Drawer">&times; Close</button>
           </div>
           <div class="ui-side-panel-body">
+            ${condHtml}
             ${renderMonsterStatblockHtml(m)}
           </div>
         </div>
       </div>
     `;
+    if (ctx) {
+      root.querySelector('#monster-drawer-cond-add')?.addEventListener('change', (ev) => {
+        const val = String(ev.target.value || '').trim();
+        if (!val) return;
+        const next = ctx.onToggleCondition(val);
+        if (Array.isArray(next)) ctx.conditions = next;
+        renderCampaignSidePanel();
+      });
+      root.querySelectorAll('[data-monster-cond-toggle]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const val = btn.getAttribute('data-monster-cond-toggle');
+          const next = ctx.onToggleCondition(val);
+          if (Array.isArray(next)) ctx.conditions = next;
+          renderCampaignSidePanel();
+        });
+      });
+    }
   }
 
   try {

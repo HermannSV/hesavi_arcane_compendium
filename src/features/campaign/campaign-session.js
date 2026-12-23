@@ -10,6 +10,7 @@ import {
   getSharedDiceFeed,
   initCampaignMeta,
   pushSharedDiceRoll,
+  setInitiativeConditions,
   updateInitiativeHp,
   updatePartyRosterHp,
   upsertInitiativeEntry,
@@ -352,6 +353,38 @@ export function setCombatantHp(session, app, { charId = '', initId = '', hp, max
     }
     updateInitiativeHp(session.sharedDoc, initId, nextHpVal, false);
     return true;
+  }
+  return false;
+}
+
+export function setCombatantConditions(session, app, { charId = '', initId = '', conditions = [] } = {}) {
+  if (!session || !session.sharedDoc) return false;
+  const clean = Array.isArray(conditions)
+    ? Array.from(new Set(conditions.filter((x) => typeof x === 'string' && x.trim()).map((x) => x.trim().slice(0, 40)))).slice(0, 12)
+    : [];
+  if (charId) {
+    const chars = (app && app.state && Array.isArray(app.state.characters)) ? app.state.characters : [];
+    const ch = chars.find((c) => c && c.id === charId);
+    if (ch) {
+      ch.conditions = clean;
+      ch.updatedAt = Math.max(Date.now(), Number(ch.updatedAt || 0) + 1);
+      if (typeof app.saveCharacters === 'function') app.saveCharacters(false, ch.id);
+      syncLocalCharactersToCampaign(app, session);
+      if (typeof app.renderCampaignSidePanel === 'function') app.renderCampaignSidePanel();
+      return true;
+    }
+    const roster = session.sharedDoc.getMap('roster');
+    const curCard = roster.get(String(charId));
+    if (curCard) {
+      upsertPartyRosterCard(session.sharedDoc, Object.assign({}, curCard, {
+        conditions: clean,
+        updatedAt: Math.max(Date.now(), Number(curCard.updatedAt || 0) + 1)
+      }));
+      return true;
+    }
+  }
+  if (initId) {
+    return setInitiativeConditions(session.sharedDoc, initId, clean);
   }
   return false;
 }
