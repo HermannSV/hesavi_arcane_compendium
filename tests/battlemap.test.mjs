@@ -262,14 +262,14 @@ test('5. filterTokensForView hides DM-hidden and fogged tokens in Player POV mod
   assert.deepEqual(noFogTokens.map((t) => t.id), ['pc_lit', 'npc_fog']);
 });
 
-test('6. VTT .hidden cascade fix, mobile 2-way switcher, removed VTT dice drawer, Campaign CSS, and zero inline handlers', () => {
+test('6. VTT .hidden cascade fix, floating Initiative popover, standardized Campaign width, and zero inline handlers', () => {
   const root = process.cwd();
   const css = fs.readFileSync(path.join(root, 'src/styles/app.css'), 'utf8');
   const viewSrc = fs.readFileSync(path.join(root, 'src/features/battlemap/battlemap-view.js'), 'utf8');
   const campSrc = fs.readFileSync(path.join(root, 'src/features/campaign/campaign-view.js'), 'utf8');
 
   const povBannerIdx = css.indexOf('.hesavi-vtt-pov-banner {');
-  const hiddenRuleIdx = css.indexOf('.hesavi-vtt-side-drawer.hidden');
+  const hiddenRuleIdx = css.indexOf('.hesavi-vtt-init-popover.hidden');
   assert.ok(povBannerIdx > 0, '.hesavi-vtt-pov-banner rule must exist');
   assert.ok(hiddenRuleIdx > povBannerIdx, 'VTT .hidden override must appear after .hesavi-vtt-pov-banner');
 
@@ -278,17 +278,23 @@ test('6. VTT .hidden cascade fix, mobile 2-way switcher, removed VTT dice drawer
   assert.ok(hiddenRuleBlock.includes('.hesavi-vtt-overlay-badge.hidden'), 'Overlay badge .hidden override must be present');
   assert.ok(/display\s*:\s*none/.test(hiddenRuleBlock), 'VTT .hidden override must set display: none');
 
-  assert.ok(css.includes('.hesavi-vtt-mobile-tabs'), 'Mobile 2-way switcher CSS must exist');
-  assert.ok(css.includes('.hesavi-vtt-shell.is-mobile-panel-open .hesavi-vtt-map-only'), 'Mobile panel-open rule must hide map-only chrome');
-  assert.ok(css.includes('.hesavi-vtt-workspace.is-mobile-panel-open .hesavi-vtt-canvas-wrap'), 'Mobile panel-open rule must hide canvas');
+  assert.ok(css.includes('.hesavi-vtt-init-fab'), 'Floating Initiative corner trigger CSS must exist');
+  assert.ok(css.includes('.hesavi-vtt-init-popover'), 'Floating Initiative popover CSS must exist');
+  assert.ok(!css.includes('.hesavi-vtt-mobile-tabs'), 'Legacy mobile 2-way switcher CSS must be removed');
+  assert.ok(!css.includes('is-mobile-panel-open'), 'Canvas-hiding panel-open rules must be removed');
   assert.ok(css.includes('.hesavi-roster-mosaic'), 'Campaign roster mosaic CSS must exist');
+  assert.ok(css.includes('.hesavi-overview-panels'), 'Overview 3-column panels CSS must exist');
   assert.ok(css.includes('.hesavi-camp-bar'), 'Compact Campaign bar CSS must exist');
   assert.ok(css.includes('.hesavi-overview-tabs'), 'Mobile overview tabs CSS must exist');
-  assert.ok(css.includes('body.in-campaign-hub'), 'in-campaign-hub desktop/mobile layout CSS must exist');
+  assert.ok(!css.includes('body.in-campaign-hub #app-main'), 'Campaign Hub must use standard #app-main container width');
+  assert.ok(!css.includes('1920px'), 'One-off 1920px Campaign Hub override must be removed');
 
-  assert.ok(viewSrc.includes('id="vtt-mobile-tabs"'), 'battlemap-view.js must render #vtt-mobile-tabs');
-  assert.ok(viewSrc.includes('id="vtt-mobile-tab-map"'), 'battlemap-view.js must render Map mobile tab');
-  assert.ok(viewSrc.includes('id="vtt-mobile-tab-init"'), 'battlemap-view.js must render Init mobile tab');
+  const wrapIdx = viewSrc.indexOf('id="vtt-canvas-wrap"');
+  const fabIdx = viewSrc.indexOf('id="vtt-init-fab"');
+  const panelIdx = viewSrc.indexOf('id="vtt-init-panel"');
+  assert.ok(wrapIdx > 0 && fabIdx > wrapIdx && panelIdx > fabIdx, '#vtt-init-fab and #vtt-init-panel must live inside #vtt-canvas-wrap');
+  assert.ok(!viewSrc.includes('vtt-mobile-tabs'), 'Legacy #vtt-mobile-tabs must be removed');
+  assert.ok(!viewSrc.includes('vtt-btn-init-panel'), 'Toolbar #vtt-btn-init-panel must be removed in favor of corner trigger');
   assert.ok(!viewSrc.includes('vtt-dice-panel'), 'Redundant #vtt-dice-panel must be removed');
   assert.ok(!viewSrc.includes('vtt-mobile-tab-dice'), 'Redundant #vtt-mobile-tab-dice must be removed');
 

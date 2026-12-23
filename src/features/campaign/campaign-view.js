@@ -360,7 +360,7 @@ function renderActiveHubHtml(sess, app) {
   };
 
   return `
-    <div class="space-y-2.5">
+    <div class="space-y-3">
       <!-- UNIFIED COMPACT SESSION BAR -->
       <div class="ddb-card hesavi-camp-bar">
         <div class="hesavi-camp-bar-row">

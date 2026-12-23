@@ -1376,11 +1376,11 @@ test('Wave 3 UI refinements: navigation, tokens, data bugs, modals, hierarchy, a
   const vttJs = fs.readFileSync(new URL('../src/features/battlemap/battlemap-view.js', import.meta.url), 'utf8');
   const p2pJs = fs.readFileSync(new URL('../src/ui/p2p-sync-panel.js', import.meta.url), 'utf8');
 
-  // F17: Header bar not shrunk on Sheet/Campaign outside compact phone-landscape; wide campaign layout intact
+  // F17: Header bar not shrunk on Sheet/Campaign outside compact phone-landscape; standardized container width
   const landscapeMarker = appCss.indexOf('@media (orientation: landscape) and (max-height: 560px)');
   assert.ok(landscapeMarker !== -1 && appCss.indexOf('body.in-character-sheet header nav') > landscapeMarker, 'Only compact phone-landscape header rule should remain');
   assert.ok(!appCss.includes('body.in-campaign-hub header nav'), 'Campaign header height must match top nav');
-  assert.ok(appCss.includes('body.in-campaign-hub'), 'Campaign wide layout class should remain');
+  assert.ok(!appCss.includes('body.in-campaign-hub #app-main'), 'Campaign Hub must share standard #app-main width');
 
   // F20: Hardcoded dark surfaces mapped to --ddb-* tokens
   assert.ok(appCss.includes('var(--ddb-input-bg) !important'), 'Legacy dark surface classes should map to --ddb-input-bg token');

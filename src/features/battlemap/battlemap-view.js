@@ -131,29 +131,28 @@ export function mountBattlemapView(container, initialSess, app) {
 
   container.innerHTML = `
     <div id="vtt-shell" class="hesavi-vtt-shell">
-      <div id="vtt-mobile-tabs" class="hesavi-vtt-mobile-tabs" role="tablist" aria-label="Maps view"></div>
-      <div id="vtt-toolbar" class="hesavi-vtt-toolbar hesavi-vtt-map-only"></div>
-      <div id="vtt-view-bar" class="hesavi-vtt-map-only empty:hidden"></div>
-      <div id="vtt-drawer" class="hesavi-vtt-map-only empty:hidden"></div>
-      <div id="vtt-token-bar" class="hesavi-vtt-map-only empty:hidden"></div>
+      <div id="vtt-toolbar" class="hesavi-vtt-toolbar"></div>
+      <div id="vtt-view-bar" class="empty:hidden"></div>
+      <div id="vtt-drawer" class="empty:hidden"></div>
+      <div id="vtt-token-bar" class="empty:hidden"></div>
       <div id="vtt-workspace" class="hesavi-vtt-workspace">
-        <aside id="vtt-init-panel" class="hesavi-vtt-side-drawer is-left hidden" aria-label="Initiative Tracker"></aside>
         <div id="vtt-canvas-wrap" class="hesavi-vtt-canvas-wrap flex-1">
           <canvas id="vtt-canvas" class="hesavi-vtt-canvas"></canvas>
           <button type="button" id="vtt-pov-banner" class="hesavi-vtt-pov-banner hidden">Viewing as Player &middot; Exit POV</button>
           <div id="vtt-badge-tl" class="hesavi-vtt-overlay-badge hesavi-vtt-badge-tl hidden"></div>
           <div id="vtt-badge-br" class="hesavi-vtt-overlay-badge hesavi-vtt-badge-bl ui-num">100%</div>
+          <button type="button" id="vtt-init-fab" class="hesavi-vtt-init-fab" aria-expanded="false" aria-controls="vtt-init-panel"></button>
+          <aside id="vtt-init-panel" class="hesavi-vtt-init-popover hidden" role="dialog" aria-label="Initiative Tracker"></aside>
         </div>
       </div>
     </div>
   `;
 
   const shellEl = container.querySelector('#vtt-shell');
-  const mobileTabsEl = container.querySelector('#vtt-mobile-tabs');
   const toolbarEl = container.querySelector('#vtt-toolbar');
   const drawerEl = container.querySelector('#vtt-drawer');
   const tokenBarEl = container.querySelector('#vtt-token-bar');
-  const workspaceEl = container.querySelector('#vtt-workspace');
+  const initFabEl = container.querySelector('#vtt-init-fab');
   const initPanelEl = container.querySelector('#vtt-init-panel');
   const wrapEl = container.querySelector('#vtt-canvas-wrap');
   const canvasEl = container.querySelector('#vtt-canvas');
@@ -800,9 +799,17 @@ export function mountBattlemapView(container, initialSess, app) {
   }
 
   function onKeyDown(e) {
-    if (e.key === 'Escape' && ui.fullscreen) {
-      const hasOpenOverlay = app && app.state && (app.state.campaignDrawer || app.state.sourcebooksModalOpen || app.state.sheetEditModal);
-      if (hasOpenOverlay) return;
+    if (e.key !== 'Escape') return;
+    const hasOpenOverlay = app && app.state && (app.state.campaignDrawer || app.state.sourcebooksModalOpen || app.state.sheetEditModal || app.state.inlinePanel);
+    if (hasOpenOverlay) return;
+    if (ui.initPanelOpen) {
+      e.preventDefault();
+      ui.initPanelOpen = false;
+      renderChrome();
+      scheduleDraw();
+      return;
+    }
+    if (ui.fullscreen) {
       ui.fullscreen = false;
       shellEl.classList.remove('hesavi-vtt-fullscreen');
       renderChrome();
@@ -810,36 +817,28 @@ export function mountBattlemapView(container, initialSess, app) {
     }
   }
 
-  function renderMobileTabs() {
-    if (!mobileTabsEl) return;
+  function renderInitFab() {
+    if (!initFabEl) return;
     const effDM = effectiveDM();
     const initState = getInitiativeState(sess.sharedDoc);
     const hiddenCount = effDM ? getHiddenMonsters(sess.dmOnlyDoc).length : 0;
     const totalInit = initState.entries.length + hiddenCount;
-    const activeView = ui.initPanelOpen ? 'init' : 'map';
-
-    mobileTabsEl.innerHTML = `
-      <button type="button" id="vtt-mobile-tab-map" role="tab" aria-selected="${activeView === 'map'}" class="hesavi-vtt-mobile-tab ${activeView === 'map' ? 'is-active' : ''}">Map</button>
-      <button type="button" id="vtt-mobile-tab-init" role="tab" aria-selected="${activeView === 'init'}" class="hesavi-vtt-mobile-tab ${activeView === 'init' ? 'is-active' : ''}">${initState.combatStarted ? `Init &middot; R${initState.round}` : `Init (${totalInit})`}</button>
-    `;
-
-    mobileTabsEl.querySelector('#vtt-mobile-tab-map')?.addEventListener('click', () => {
-      ui.initPanelOpen = false;
-      renderChrome();
-      scheduleDraw();
-    });
-    mobileTabsEl.querySelector('#vtt-mobile-tab-init')?.addEventListener('click', () => {
-      ui.initPanelOpen = true;
-      renderChrome();
-    });
+    const activeTurn = initState.combatStarted ? initState.entries[initState.activeIndex] : null;
+    initFabEl.classList.toggle('is-open', Boolean(ui.initPanelOpen));
+    initFabEl.classList.toggle('is-combat', Boolean(initState.combatStarted));
+    initFabEl.setAttribute('aria-expanded', String(Boolean(ui.initPanelOpen)));
+    initFabEl.title = initState.combatStarted
+      ? `Initiative Tracker — Round ${initState.round}`
+      : 'Initiative Tracker';
+    const iconSvg = '<svg class="w-3.5 h-3.5 shrink-0" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><line x1="9" y1="6" x2="20" y2="6"/><line x1="9" y1="12" x2="20" y2="12"/><line x1="9" y1="18" x2="20" y2="18"/><circle cx="4.5" cy="6" r="1.25" fill="currentColor" stroke="none"/><circle cx="4.5" cy="12" r="1.25" fill="currentColor" stroke="none"/><circle cx="4.5" cy="18" r="1.25" fill="currentColor" stroke="none"/></svg>';
+    initFabEl.innerHTML = initState.combatStarted
+      ? `${iconSvg}<span>R${initState.round}</span>${activeTurn ? `<span class="hesavi-vtt-init-fab-turn">${esc(activeTurn.name)}</span>` : ''}<span class="ui-num ui-fab-badge">${totalInit}</span>`
+      : `${iconSvg}<span>Init</span><span class="ui-num ui-fab-badge">${totalInit}</span>`;
   }
 
   function renderToolbar(maps, activeMap) {
     const effDM = effectiveDM();
     const storageLabel = ui.storageSummary ? formatBytes(ui.storageSummary.vttBytes) : '...';
-    const initState = getInitiativeState(sess.sharedDoc);
-    const hiddenCount = effDM ? getHiddenMonsters(sess.dmOnlyDoc).length : 0;
-    const totalInit = initState.entries.length + hiddenCount;
     const isFogTool = ui.tool === 'fog-reveal' || ui.tool === 'fog-hide';
     const primaryTools = [
       { id: 'move', label: 'Move' },
@@ -848,7 +847,6 @@ export function mountBattlemapView(container, initialSess, app) {
     ];
 
     toolbarEl.innerHTML = `
-      <button type="button" id="vtt-btn-init-panel" class="hesavi-vtt-tool-btn hesavi-vtt-desktop-only ${ui.initPanelOpen ? 'is-open' : ''}">${initState.combatStarted ? `Init &middot; R${initState.round}` : `Init (${totalInit})`}</button>
       ${maps.length > 1 ? `
         <select id="vtt-map-select" aria-label="Active battlemap" class="h-8 px-2 rounded-lg bg-[#0f1218] border border-[#323949] text-xs font-bold text-white hesavi-vtt-map-label shrink-0">
           ${maps.map((m) => `<option value="${esc(m.id)}" ${activeMap && activeMap.id === m.id ? 'selected' : ''}>${esc(m.name)}</option>`).join('')}
@@ -887,12 +885,6 @@ export function mountBattlemapView(container, initialSess, app) {
         </div>
       ` : '';
     }
-
-    toolbarEl.querySelector('#vtt-btn-init-panel')?.addEventListener('click', () => {
-      ui.initPanelOpen = !ui.initPanelOpen;
-      renderChrome();
-      scheduleDraw();
-    });
     const togglePov = () => {
       ui.playerViewPreview = !ui.playerViewPreview;
       ui.viewMenuOpen = false;
@@ -982,7 +974,7 @@ export function mountBattlemapView(container, initialSess, app) {
         </div>
         <button type="button" id="vtt-init-close" class="px-2 py-0.5 rounded bg-[#232833] border border-[#384152] text-[10px] font-bold text-slate-300">&times;</button>
       </div>
-      <div class="hesavi-vtt-side-drawer-body space-y-2.5 text-xs">
+      <div class="hesavi-vtt-init-popover-body space-y-2.5 text-xs">
         ${effDM ? `
           <div class="flex flex-wrap items-center gap-1">
             ${initState.combatStarted ? `
@@ -1680,14 +1672,11 @@ export function mountBattlemapView(container, initialSess, app) {
 
   function renderChrome({ preserveFocus = false } = {}) {
     if (destroyed) return;
-    const mobilePanelOpen = Boolean(ui.initPanelOpen);
-    shellEl?.classList.toggle('is-mobile-panel-open', mobilePanelOpen);
-    workspaceEl?.classList.toggle('is-mobile-panel-open', mobilePanelOpen);
     const maps = getBattlemaps(sess.sharedDoc);
     const activeMap = getActiveMap();
     if (activeMap) ensureMapBlob(activeMap);
-    renderMobileTabs();
     renderToolbar(maps, activeMap);
+    renderInitFab();
     const activeEl = document.activeElement;
     const drawerFocused = preserveFocus && activeEl && drawerEl && drawerEl.contains(activeEl) && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'SELECT');
     const initFocused = preserveFocus && activeEl && initPanelEl && initPanelEl.contains(activeEl) && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA');
@@ -1697,6 +1686,16 @@ export function mountBattlemapView(container, initialSess, app) {
     updateTopBadge(activeMap);
   }
 
+  const stopCanvasEvent = (ev) => { ev.stopPropagation(); };
+  initFabEl?.addEventListener('pointerdown', stopCanvasEvent);
+  initFabEl?.addEventListener('wheel', stopCanvasEvent, { passive: true });
+  initFabEl?.addEventListener('click', () => {
+    ui.initPanelOpen = !ui.initPanelOpen;
+    renderChrome();
+    scheduleDraw();
+  });
+  initPanelEl?.addEventListener('pointerdown', stopCanvasEvent);
+  initPanelEl?.addEventListener('wheel', stopCanvasEvent, { passive: true });
   povBannerEl?.addEventListener('click', () => {
     ui.playerViewPreview = false;
     renderChrome();
