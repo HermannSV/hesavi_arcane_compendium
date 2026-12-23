@@ -124,7 +124,6 @@ export function mountBattlemapView(container, initialSess, app) {
     showLocalGrid: true,
     fullscreen: false,
     drawer: (isDM && initialMaps.length === 0) ? 'assets' : null, // 'encounter' | 'assets' | 'tokens' | 'grid' | null
-    mobileMenuOpen: false,
     initBannerCollapsed: false,
     playerViewPreview: false,
     initMonsterQuery: '',
@@ -253,11 +252,6 @@ export function mountBattlemapView(container, initialSess, app) {
     tokenBarEl.style.visibility = '';
     const vw = wrapEl.clientWidth || 0;
     const vh = wrapEl.clientHeight || 0;
-    if (vw < 640) {
-      tokenBarEl.style.left = '';
-      tokenBarEl.style.top = '';
-      return;
-    }
     const tok = getHydratedTokens(map).find((t) => t.id === ui.selectedTokenId);
     if (!tok) return;
     const gs = Math.max(16, Number(map.gridSize) || 70);
@@ -945,9 +939,8 @@ export function mountBattlemapView(container, initialSess, app) {
     if (e.key !== 'Escape') return;
     const hasOpenOverlay = app && app.state && (app.state.campaignDrawer || app.state.sourcebooksModalOpen || app.state.sheetEditModal || app.state.inlinePanel);
     if (hasOpenOverlay) return;
-    if (ui.mobileMenuOpen || ui.rulerMenuOpen) {
+    if (ui.rulerMenuOpen) {
       e.preventDefault();
-      ui.mobileMenuOpen = false;
       ui.rulerMenuOpen = false;
       renderChrome();
       return;
@@ -1079,28 +1072,10 @@ export function mountBattlemapView(container, initialSess, app) {
     const hiddenCount = effDM ? getHiddenMonsters(sess.dmOnlyDoc).length : 0;
     const totalInit = initState.entries.length + hiddenCount;
     const isFogTool = ui.tool === 'fog-reveal' || ui.tool === 'fog-hide';
-    const primaryTools = [
-      { id: 'move', label: 'Move' },
-      { id: 'ping', label: 'Ping' }
-    ];
     const activeRulerShape = RULER_SHAPES.find((s) => s.id === ui.rulerShape) || RULER_SHAPES[0];
-    const activeToolLabel = ui.tool === 'fog-reveal'
-      ? 'Fog: Reveal'
-      : (ui.tool === 'fog-hide'
-        ? 'Fog: Hide'
-        : (ui.tool === 'ruler'
-          ? `Ruler: ${activeRulerShape.label}`
-          : (primaryTools.find((t) => t.id === ui.tool)?.label || 'Move')));
-    const mapPickerHtml = (effDM && maps.length > 1)
-      ? `<select id="vtt-map-select" aria-label="Active battlemap" class="h-8 px-2 rounded-lg bg-[#0f1218] border border-[#323949] text-xs font-bold text-white hesavi-vtt-map-label shrink-0">${maps.map((m) => `<option value="${esc(m.id)}" ${activeMap && activeMap.id === m.id ? 'selected' : ''}>${esc(m.name)}</option>`).join('')}</select>`
-      : (activeMap ? `<span class="px-2 py-1 rounded-lg bg-[#14171f] border border-[#2a303c] text-[11px] font-bold text-amber-300 truncate hesavi-vtt-map-label shrink-0">${esc(activeMap.name)}</span>` : `<span class="text-[11px] text-slate-400 font-bold">No Map</span>`);
-    const mobileMapLabel = activeMap
-      ? `<span class="px-2 py-1 rounded-lg bg-[#14171f] border border-[#2a303c] text-[11px] font-bold text-amber-300 truncate hesavi-vtt-map-label shrink-0">${esc(activeMap.name)}</span>`
-      : `<span class="text-[11px] text-slate-400 font-bold">No Map</span>`;
 
     toolbarEl.innerHTML = `
-      <div class="hesavi-vtt-toolbar hesavi-vtt-toolbar-desktop w-full">
-        ${mapPickerHtml}
+      <div class="hesavi-vtt-toolbar w-full">
         <div class="hesavi-vtt-toolbar-group" role="group" aria-label="Player tools">
           <button type="button" data-vtt-tool="move" class="hesavi-vtt-tool-btn ${ui.tool === 'move' ? 'is-active' : ''}">Move</button>
           <div class="hesavi-vtt-tool-menu">
@@ -1141,40 +1116,8 @@ export function mountBattlemapView(container, initialSess, app) {
           </div>
         ` : ''}
         <div class="hesavi-vtt-toolbar-group hesavi-vtt-toolbar-right">
-          ${isDM && ui.playerViewPreview ? `<button type="button" id="vtt-btn-pov" class="hesavi-vtt-tool-btn is-open" title="Return to DM view">Exit POV</button>` : ''}
+          ${isDM && ui.playerViewPreview ? `<button type="button" id="vtt-btn-pov" class="hesavi-vtt-tool-btn is-open hesavi-vtt-desktop-only" title="Return to DM view">Exit POV</button>` : ''}
           <button type="button" id="vtt-btn-fs" class="hesavi-vtt-tool-btn ${ui.fullscreen ? 'is-open' : ''}">${ui.fullscreen ? 'Exit Full' : 'Full'}</button>
-        </div>
-      </div>
-
-      <div class="hesavi-vtt-mobile-bar w-full">
-        <div class="flex items-center gap-1.5 min-w-0 flex-1">
-          ${mobileMapLabel}
-          <span class="px-2 py-0.5 rounded-full bg-[#14171f] border border-[#2e3543] text-[11px] font-bold text-slate-200 shrink-0">${esc(activeToolLabel)}</span>
-        </div>
-        <div class="hesavi-vtt-mobile-menu shrink-0">
-          <button type="button" id="vtt-btn-mobile-menu" class="hesavi-vtt-tool-btn ${ui.mobileMenuOpen ? 'is-open' : ''}" aria-expanded="${Boolean(ui.mobileMenuOpen)}">Tools &#x25BE;</button>
-          ${ui.mobileMenuOpen ? `
-            <div id="vtt-mobile-dropdown" class="hesavi-vtt-mobile-dropdown" role="menu" aria-label="Battlemap tools">
-              <div class="space-y-1">
-                <div class="text-[11px] font-extrabold uppercase tracking-wider text-amber-300">Canvas Tools</div>
-                <div class="hesavi-vtt-mobile-dropdown-grid">
-                  ${primaryTools.map((t) => `<button type="button" data-vtt-tool="${t.id}" class="hesavi-vtt-tool-btn ${ui.tool === t.id ? 'is-active' : ''}">${t.label}</button>`).join('')}
-                </div>
-              </div>
-              <div class="space-y-1 pt-1.5 border-t border-[#2a303c]">
-                <div class="text-[11px] font-extrabold uppercase tracking-wider text-amber-300">Ruler (5 ft)</div>
-                <div class="hesavi-vtt-mobile-dropdown-grid">
-                  ${RULER_SHAPES.map((s) => `<button type="button" data-vtt-ruler-shape="${s.id}" class="hesavi-vtt-tool-btn inline-flex items-center justify-center gap-1.5 ${ui.tool === 'ruler' && ui.rulerShape === s.id ? 'is-active' : ''}">${s.icon}<span>${s.label}</span></button>`).join('')}
-                </div>
-              </div>
-              <div class="space-y-1 pt-1.5 border-t border-[#2a303c]">
-                <div class="text-[11px] font-extrabold uppercase tracking-wider text-amber-300">View</div>
-                <div class="hesavi-vtt-mobile-dropdown-grid">
-                  <button type="button" id="vtt-m-fs" class="hesavi-vtt-tool-btn col-span-2 ${ui.fullscreen ? 'is-open' : ''}">${ui.fullscreen ? 'Exit Full' : 'Fullscreen'}</button>
-                </div>
-              </div>
-            </div>
-          ` : ''}
         </div>
       </div>
     `;
@@ -1182,42 +1125,30 @@ export function mountBattlemapView(container, initialSess, app) {
     const viewBarEl = shellEl.querySelector('#vtt-view-bar');
     if (viewBarEl) viewBarEl.innerHTML = '';
 
-    const onMapPick = (e) => {
-      setActiveBattlemapId(sess.sharedDoc, e.target.value);
-      ui.selectedTokenId = null;
-      const next = getActiveMap();
-      if (next) { ensureMapBlob(next); fitCameraToMap(next); }
-      renderChrome();
-    };
     const toggleEncounter = () => {
-      ui.mobileMenuOpen = false;
       ui.rulerMenuOpen = false;
       ui.drawer = ui.drawer === 'encounter' ? null : 'encounter';
       renderChrome();
     };
     const toggleAssets = () => {
-      ui.mobileMenuOpen = false;
       ui.rulerMenuOpen = false;
       ui.drawer = ui.drawer === 'assets' ? null : 'assets';
       if (ui.drawer === 'assets') refreshStorage();
       renderChrome();
     };
     const toggleTokens = () => {
-      ui.mobileMenuOpen = false;
       ui.rulerMenuOpen = false;
       ui.drawer = ui.drawer === 'tokens' ? null : 'tokens';
       renderChrome();
     };
     const toggleGrid = () => {
-      ui.mobileMenuOpen = false;
       ui.rulerMenuOpen = false;
       ui.drawer = ui.drawer === 'grid' ? null : 'grid';
       renderChrome();
     };
-    const toggleSnap = () => { ui.snap = !ui.snap; ui.mobileMenuOpen = false; ui.rulerMenuOpen = false; renderChrome(); };
+    const toggleSnap = () => { ui.snap = !ui.snap; ui.rulerMenuOpen = false; renderChrome(); };
     const togglePov = () => {
       ui.playerViewPreview = !ui.playerViewPreview;
-      ui.mobileMenuOpen = false;
       ui.rulerMenuOpen = false;
       if (ui.playerViewPreview) {
         if (ui.tool === 'fog-reveal' || ui.tool === 'fog-hide') ui.tool = 'move';
@@ -1229,14 +1160,12 @@ export function mountBattlemapView(container, initialSess, app) {
     };
     const toggleFs = () => {
       ui.fullscreen = !ui.fullscreen;
-      ui.mobileMenuOpen = false;
       ui.rulerMenuOpen = false;
       shellEl.classList.toggle('hesavi-vtt-fullscreen', ui.fullscreen);
       renderChrome();
       scheduleDraw();
     };
 
-    toolbarEl.querySelector('#vtt-map-select')?.addEventListener('change', onMapPick);
     toolbarEl.querySelector('#vtt-btn-encounter')?.addEventListener('click', toggleEncounter);
     toolbarEl.querySelector('#vtt-btn-assets')?.addEventListener('click', toggleAssets);
     toolbarEl.querySelector('#vtt-btn-tokens')?.addEventListener('click', toggleTokens);
@@ -1247,7 +1176,6 @@ export function mountBattlemapView(container, initialSess, app) {
       } else {
         ui.rulerMenuOpen = !ui.rulerMenuOpen;
       }
-      ui.mobileMenuOpen = false;
       if (canvasEl) canvasEl.classList.add('is-crosshair');
       updateTopBadge(activeMap);
       renderChrome();
@@ -1262,7 +1190,6 @@ export function mountBattlemapView(container, initialSess, app) {
     toolbarEl.querySelectorAll('[data-vtt-tool]').forEach((btn) => {
       btn.addEventListener('click', () => {
         ui.tool = btn.getAttribute('data-vtt-tool') || 'move';
-        ui.mobileMenuOpen = false;
         ui.rulerMenuOpen = false;
         if (canvasEl) canvasEl.classList.toggle('is-crosshair', ui.tool !== 'move');
         updateTopBadge(activeMap);
@@ -1273,7 +1200,6 @@ export function mountBattlemapView(container, initialSess, app) {
       btn.addEventListener('click', () => {
         ui.tool = 'ruler';
         ui.rulerShape = btn.getAttribute('data-vtt-ruler-shape') || 'line';
-        ui.mobileMenuOpen = false;
         ui.rulerMenuOpen = false;
         if (canvasEl) canvasEl.classList.add('is-crosshair');
         updateTopBadge(activeMap);
@@ -1285,8 +1211,6 @@ export function mountBattlemapView(container, initialSess, app) {
     toolbarEl.querySelector('#vtt-btn-grid')?.addEventListener('click', toggleGrid);
     toolbarEl.querySelector('#vtt-btn-pov')?.addEventListener('click', togglePov);
     toolbarEl.querySelector('#vtt-btn-fs')?.addEventListener('click', toggleFs);
-    toolbarEl.querySelector('#vtt-m-fs')?.addEventListener('click', toggleFs);
-    toolbarEl.querySelector('#vtt-btn-mobile-menu')?.addEventListener('click', () => { ui.mobileMenuOpen = !ui.mobileMenuOpen; renderChrome(); });
   }
 
   function renderEncounterDrawer(activeMap) {
