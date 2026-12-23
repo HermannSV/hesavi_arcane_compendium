@@ -279,14 +279,16 @@ test('6. VTT .hidden cascade fix, BG3 Initiative banner, Encounter split, mobile
   assert.ok(hiddenRuleBlock.includes('.hesavi-vtt-pov-banner.hidden'), 'POV banner .hidden override must be present');
   assert.ok(hiddenRuleBlock.includes('.hesavi-vtt-overlay-badge.hidden'), 'Overlay badge .hidden override must be present');
   assert.ok(hiddenRuleBlock.includes('.hesavi-vtt-init-toggle-pill.hidden'), 'Init toggle pill .hidden override must be present');
+  assert.ok(hiddenRuleBlock.includes('.hesavi-vtt-token-popover.hidden'), 'Token popover .hidden override must be present');
   assert.ok(/display\s*:\s*none/.test(hiddenRuleBlock), 'VTT .hidden override must set display: none');
 
   assert.ok(css.includes('.hesavi-vtt-init-banner'), 'BG3 Initiative banner CSS must exist');
   assert.ok(css.includes('.hesavi-vtt-init-toggle-pill'), 'Init toggle pill CSS must exist');
+  assert.ok(css.includes('.hesavi-vtt-token-popover'), 'Floating token inspector popover CSS must exist');
   assert.ok(css.includes('.hesavi-vtt-mobile-dropdown'), 'Mobile Tools dropdown CSS must exist');
   assert.ok(css.includes('.hesavi-vtt-badge-br'), 'Bottom-right zoom badge CSS must exist');
   assert.ok(css.includes('.hesavi-camp-subtabs'), 'Campaign sub-tabs CSS must exist');
-  assert.ok(css.includes('left: 0.75rem;'), 'Global floating dock must anchor on the left edge');
+  assert.ok(css.includes('bottom: 1rem;') && css.includes('left: 0.75rem;') && !css.includes('top: 0.8rem;'), 'Global floating dock must stay bottom-left on all viewports');
   assert.ok(!css.includes('.hesavi-vtt-mobile-tabs'), 'Legacy mobile 2-way switcher CSS must be removed');
   assert.ok(!css.includes('is-mobile-panel-open'), 'Canvas-hiding panel-open rules must be removed');
   assert.ok(css.includes('.hesavi-roster-mosaic'), 'Campaign roster mosaic CSS must exist');
@@ -299,13 +301,15 @@ test('6. VTT .hidden cascade fix, BG3 Initiative banner, Encounter split, mobile
   const wrapIdx = viewSrc.indexOf('id="vtt-canvas-wrap"');
   const bannerIdx = viewSrc.indexOf('id="vtt-init-banner"');
   const pillIdx = viewSrc.indexOf('id="vtt-init-toggle-pill"');
-  assert.ok(wrapIdx > 0 && bannerIdx > wrapIdx && pillIdx > bannerIdx, '#vtt-init-banner and #vtt-init-toggle-pill must live inside #vtt-canvas-wrap');
+  const tokBarIdx = viewSrc.indexOf('id="vtt-token-bar"');
+  assert.ok(wrapIdx > 0 && bannerIdx > wrapIdx && pillIdx > bannerIdx && tokBarIdx > pillIdx, '#vtt-init-banner, #vtt-init-toggle-pill, and #vtt-token-bar must live inside #vtt-canvas-wrap');
   assert.ok(viewSrc.includes('id="vtt-btn-encounter"'), 'Encounter Designer header button must exist');
   assert.ok(viewSrc.includes('id="vtt-btn-mobile-menu"'), 'Mobile Tools dropdown trigger must exist');
   assert.ok(viewSrc.includes('id="vtt-tok-hp-input"'), 'Direct numeric token HP input must exist');
   assert.ok(viewSrc.includes('id="vtt-tok-name-input"'), 'Direct token name input must exist');
   assert.ok(viewSrc.includes('id="vtt-tok-controller"'), 'DM controller grant dropdown must exist');
   assert.ok(viewSrc.includes('canViewStat'), 'Monster statblock access must be gated by canViewStat');
+  assert.ok(!viewSrc.includes('id="vtt-init-form"'), 'Custom encounter form row must be removed');
   assert.ok(!viewSrc.includes('id="vtt-init-fab"'), 'Legacy #vtt-init-fab must be removed');
   assert.ok(!viewSrc.includes('vtt-mobile-tabs'), 'Legacy #vtt-mobile-tabs must be removed');
   assert.ok(!viewSrc.includes('data-vtt-tok-hp'), 'Legacy +/- token HP stepper buttons must be removed');

@@ -1231,7 +1231,7 @@
     }
 
     /* ========================================================================
-       Responsive Bottom-Right Floating Drawer Stack & Game Log Badges
+       Responsive Bottom-Left Floating Drawer Stack & Game Log Badges
        ======================================================================== */
     .ui-floating-stack {
       position: fixed;
@@ -1249,9 +1249,9 @@
     }
     @media (min-width: 640px) {
       .ui-floating-stack {
-        left: 1.5rem;
+        left: 1.25rem;
         right: auto;
-        max-width: calc(100vw - 3rem);
+        max-width: calc(100vw - 2.5rem);
       }
     }
     @media (max-width: 767px) {
@@ -1263,26 +1263,10 @@
       }
     }
     @media (min-width: 768px) {
-      .ui-floating-stack {
-        top: 0.8rem;
-        bottom: auto;
-        left: 1rem;
-        right: auto;
-        flex-direction: column-reverse;
-        align-items: flex-start;
-        max-height: calc(100dvh - 1.25rem - env(safe-area-inset-top, 0px));
-      }
       .ui-fab-dock {
         height: 2.35rem;
         box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
         margin-bottom: 0;
-      }
-    }
-    @media (min-width: 768px) and (max-width: 1159px) {
-      header nav {
-        margin-left: 11.25rem;
-        margin-right: 0.75rem;
-        max-width: none;
       }
     }
     .ui-floating-drawers {
@@ -1300,7 +1284,7 @@
     @media (min-width: 768px) {
       .ui-floating-drawers {
         flex-direction: row;
-        align-items: flex-start;
+        align-items: flex-end;
         justify-content: flex-start;
       }
     }
@@ -1690,7 +1674,6 @@
       display: flex;
       align-items: center;
       gap: 0.25rem;
-      shrink: 0;
       flex-shrink: 0;
     }
     .hesavi-vtt-init-strip {
@@ -1852,10 +1835,22 @@
     .hesavi-vtt-init-banner:not(.hidden) ~ .hesavi-vtt-pov-banner:not(.hidden) ~ .hesavi-vtt-badge-tl {
       top: 7.0rem;
     }
+    .hesavi-vtt-token-popover {
+      position: absolute;
+      z-index: 18;
+      width: min(21rem, calc(100% - 1rem));
+      padding: 0.5rem 0.6rem;
+      border-radius: 0.75rem;
+      background: color-mix(in srgb, var(--ddb-header-bg) 96%, transparent);
+      border: 1px solid var(--ddb-border);
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.58);
+      backdrop-filter: blur(8px);
+    }
     .hesavi-vtt-init-banner.hidden,
     .hesavi-vtt-init-toggle-pill.hidden,
     .hesavi-vtt-pov-banner.hidden,
-    .hesavi-vtt-overlay-badge.hidden {
+    .hesavi-vtt-overlay-badge.hidden,
+    .hesavi-vtt-token-popover.hidden {
       display: none;
     }
     @media (min-width: 768px) {
@@ -1893,8 +1888,11 @@
         min-height: 360px;
       }
       .hesavi-vtt-init-banner {
-        padding: 0.25rem 0.35rem;
-        gap: 0.3rem;
+        padding: 0.25rem 0.3rem;
+        gap: 0.25rem;
+      }
+      .hesavi-vtt-init-banner-cap {
+        gap: 0.2rem;
       }
       .hesavi-init-card {
         width: auto;
@@ -1917,6 +1915,15 @@
       }
     }
     @media (max-width: 639px) {
+      .hesavi-vtt-token-popover {
+        left: 0.5rem !important;
+        right: 0.5rem !important;
+        bottom: 0.5rem !important;
+        top: auto !important;
+        width: auto;
+        max-height: 48%;
+        overflow-y: auto;
+      }
       .hesavi-vtt-pov-banner {
         left: 0.625rem;
         transform: none;

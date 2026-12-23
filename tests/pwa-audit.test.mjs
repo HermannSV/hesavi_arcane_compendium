@@ -1250,9 +1250,9 @@ test('Wave 1 UI ergonomics, a11y, draft safety, and 6-theme WCAG AA contrast', a
   assert.ok(/id="roll-toast"[^>]*aria-live="polite"/.test(rawHtml), '#roll-toast needs aria-live="polite"');
   // F1: .prof-dot base geometry exists
   assert.ok(/\.prof-dot\s*\{[^}]*width:\s*0\.55rem/.test(css), '.prof-dot must define visible dimensions');
-  // F4: desktop header right rail keeps #bottom-right-stack class
+  // F4: floating dock stays bottom-left across all viewports so it never overlaps top controls or right-side drawers
   assert.ok(rawHtml.includes('id="bottom-right-stack" class="ui-floating-stack"'));
-  assert.ok(css.includes('top: 0.8rem;') && css.includes('flex-direction: column-reverse;'), 'desktop dock should anchor to top-right header rail');
+  assert.ok(css.includes('bottom: 1rem;') && css.includes('left: 0.75rem;') && !css.includes('top: 0.8rem;'), 'floating dock should stay anchored bottom-left');
   // F14: campaign toggle & DM roll checkbox wording
   assert.ok(campJs.includes("sess.isConnected ? 'Pause Sync' : 'Go Live'"), 'camp-conn-toggle must not use inverted Offline/Live label');
   assert.ok(!campJs.includes("? 'Offline' : 'Live'"), 'inverted Offline/Live label must be removed');
