@@ -8,6 +8,7 @@ import { connectP2PRoom } from '../src/sync/p2p-transport.js';
 import { putBlob, getBlob, sha256Bytes } from '../src/sync/blob-cache.js';
 import {
   computeGridDistanceFeet,
+  computeRulerGeometry,
   deleteBattlemap,
   deleteBattlemapToken,
   filterTokensForView,
@@ -19,6 +20,8 @@ import {
   hideBattlemapToken,
   moveBattlemapToken,
   paintFogCells,
+  relinkBattlemapTokensInitId,
+  resolveTokenInitId,
   revealBattlemapToken,
   setActiveBattlemapId,
   setAllFog,
@@ -323,4 +326,46 @@ test('6. VTT .hidden cascade fix, BG3 Initiative banner, Encounter split, mobile
   assert.ok(!/\bon(?:click|change|input|submit|keydown|keyup)=/.test(viewSrc), 'battlemap-view.js must have zero inline event handlers');
   assert.ok(!/\bon(?:click|change|input|submit|keydown|keyup)=/.test(campSrc), 'campaign-view.js must have zero inline event handlers');
 });
+
+test('7. Token initId relink/resolve, 5ft-snapped multi-shape Ruler geometry, and click-vs-drag wiring', () => {
+  const dm = openCampaignDocs('bm-sync-ruler', { isDM: true, persist: false });
+  const m = upsertBattlemap(dm.sharedDoc, { id: 'm_r', name: 'Arena', width: 1400, height: 1050, gridSize: 70, feetPerSquare: 5 });
+  upsertBattlemapToken(dm.sharedDoc, dm.dmOnlyDoc, { id: 't_hid', mapId: m.id, name: 'Zombie', initId: 'hid_z1', x: 35, y: 35 }, { hidden: true });
+  assert.equal(relinkBattlemapTokensInitId(dm.sharedDoc, dm.dmOnlyDoc, 'hid_z1', 'npc_hid_z1'), 1);
+  assert.equal(getTokensForMap(dm.sharedDoc, dm.dmOnlyDoc, m.id, true)[0].initId, 'npc_hid_z1');
+
+  assert.equal(resolveTokenInitId({ initId: 'hid_z1' }, [{ id: 'npc_hid_z1', name: 'Zombie' }]), 'npc_hid_z1');
+  assert.equal(resolveTokenInitId({ charId: 'pc_1' }, [{ id: 'pc_pc_1', charId: 'pc_1' }]), 'pc_pc_1');
+  assert.equal(resolveTokenInitId({ initId: 'missing' }, [{ id: 'npc_other' }]), '');
+
+  // All 4 ruler shapes snap strictly to 5ft integer grid squares
+  const line = computeRulerGeometry({ shape: 'line', x1: 10, y1: 10, x2: 240, y2: 295 }, m);
+  assert.equal(line.squares, 4);
+  assert.equal(line.feet, 20);
+  assert.equal(line.label, '20 ft (4 sq)');
+
+  const circle = computeRulerGeometry({ shape: 'circle', x1: 35, y1: 35, x2: 175, y2: 35 }, m);
+  assert.equal(circle.radiusSquares, 2);
+  assert.equal(circle.feet, 10);
+  assert.equal(circle.label, '10 ft radius');
+  assert.ok(circle.cells.length > 0);
+
+  const cone = computeRulerGeometry({ shape: 'cone', x1: 35, y1: 35, x2: 245, y2: 35 }, m);
+  assert.equal(cone.lengthSquares, 3);
+  assert.equal(cone.feet, 15);
+  assert.equal(cone.label, '15 ft cone');
+  assert.ok(cone.cells.length > 0);
+
+  const cube = computeRulerGeometry({ shape: 'square', x1: 35, y1: 35, x2: 175, y2: 105 }, m);
+  assert.equal(cube.sideSquares, 3);
+  assert.equal(cube.feet, 15);
+  assert.equal(cube.label, '15\u00d715 ft cube');
+  assert.equal(cube.cells.length, 9);
+
+  const viewSrc = fs.readFileSync(path.join(process.cwd(), 'src/features/battlemap/battlemap-view.js'), 'utf8');
+  assert.ok(viewSrc.includes('renameInitiativeEntry('), 'Token rename must use renameInitiativeEntry');
+  assert.ok(viewSrc.includes('data-vtt-ruler-shape'), 'Toolbar/dropdown must expose ruler shapes');
+  assert.ok(viewSrc.includes('dragTokenMoved') && viewSrc.includes('pendingTokenClickId'), 'Token popover must open only on single click without drag');
+});
+
 

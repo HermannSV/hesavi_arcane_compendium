@@ -28,6 +28,7 @@ import {
   moveInitiativeEntry,
   nextInitiativeMonsterLabel,
   removeSharedListItem,
+  renameInitiativeEntry,
   revealHiddenMonster,
   rollHiddenMonstersInitiative,
   rollInitiativeEntries,
@@ -39,6 +40,7 @@ import {
   sortInitiativeByRoll,
   startCombat,
   toggleQuestDone,
+  updateHiddenMonsterFields,
   updateHiddenMonsterHp,
   updateLootQty,
   upsertHiddenMonster,
@@ -669,6 +671,22 @@ test('8. Live HP sync (including 0 HP & DM/Spectator), adjustCombatantHp, setCom
     assert.equal(globalThis.__hesaviCampaignDiceBridge.getFeed().length, 1, 'Private DM roll must stay out of bridge feed');
     globalThis.__hesaviCampaignDiceBridge.clearFeed();
     assert.equal(globalThis.__hesaviCampaignDiceBridge.getFeed().length, 0);
+
+    // renameInitiativeEntry updates existing NPC in place and never creates phantom entries
+    upsertInitiativeEntry(sess.sharedDoc, { id: 'npc_z1', name: 'Zombie', type: 'npc', hp: 22, maxHp: 22 });
+    assert.equal(renameInitiativeEntry(sess.sharedDoc, 'npc_z1', 'Zombie Captain'), true);
+    assert.equal(getInitiativeState(sess.sharedDoc).entries.find((e) => e.id === 'npc_z1').name, 'Zombie Captain');
+    const beforeCount = getInitiativeState(sess.sharedDoc).entries.length;
+    assert.equal(renameInitiativeEntry(sess.sharedDoc, 'npc_missing', 'Ghost'), false);
+    assert.equal(getInitiativeState(sess.sharedDoc).entries.length, beforeCount, 'renameInitiativeEntry must never insert a new entry');
+
+    // updateHiddenMonsterFields updates name and clamps HP safely
+    upsertHiddenMonster(sess.dmOnlyDoc, { id: 'hid_z', name: 'Zombie', hp: 22, maxHp: 22, ac: 8 });
+    assert.equal(updateHiddenMonsterFields(sess.dmOnlyDoc, 'hid_z', { name: 'Risen Guard', hp: 10, maxHp: 20 }), true);
+    const hm = getHiddenMonsters(sess.dmOnlyDoc).find((m) => m.id === 'hid_z');
+    assert.equal(hm.name, 'Risen Guard');
+    assert.equal(hm.hp, 10);
+    assert.equal(hm.maxHp, 20);
 
     await closeCampaignSession();
     assert.equal(globalThis.__hesaviCampaignDiceBridge, null);

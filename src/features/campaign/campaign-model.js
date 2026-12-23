@@ -394,6 +394,22 @@ export function setInitiativeController(sharedDoc, id, controllerCharId) {
   initMap.set('entries', nextList);
 }
 
+export function renameInitiativeEntry(sharedDoc, id, nextName) {
+  if (!sharedDoc || !id) return false;
+  const clean = String(nextName || '').trim().slice(0, 80);
+  if (!clean) return false;
+  const initMap = sharedDoc.getMap('initiative');
+  const cur = getInitiativeState(sharedDoc);
+  let found = false;
+  const nextList = cur.entries.map((e) => {
+    if (e.id !== id) return e;
+    found = true;
+    return Object.assign({}, e, { name: clean });
+  });
+  if (found) initMap.set('entries', nextList);
+  return found;
+}
+
 export function setInitiativeValue(sharedDoc, id, val) {
   const initMap = sharedDoc.getMap('initiative');
   const cur = getInitiativeState(sharedDoc);
@@ -702,6 +718,26 @@ export function updateHiddenMonsterHp(dmOnlyDoc, id, delta) {
   if (!cur) return;
   const nextHp = Math.max(0, Math.min(Number(cur.maxHp || 9999), Number(cur.hp || 0) + Number(delta || 0)));
   map.set(id, Object.assign({}, cur, { hp: nextHp }));
+}
+
+export function updateHiddenMonsterFields(dmOnlyDoc, id, patch = {}) {
+  if (!dmOnlyDoc || !id || !patch || typeof patch !== 'object') return false;
+  const map = dmOnlyDoc.getMap('hiddenMonsters');
+  const cur = map.get(id);
+  if (!cur) return false;
+  const next = Object.assign({}, cur);
+  if (patch.name !== undefined) {
+    const clean = String(patch.name || '').trim().slice(0, 80);
+    if (clean) next.name = clean;
+  }
+  if (patch.maxHp !== undefined && patch.maxHp !== null && patch.maxHp !== '') {
+    next.maxHp = Math.max(1, Math.round(Number(patch.maxHp) || 1));
+  }
+  if (patch.hp !== undefined && patch.hp !== null && patch.hp !== '') {
+    next.hp = Math.max(0, Math.min(Number(next.maxHp || 9999), Math.round(Number(patch.hp) || 0)));
+  }
+  map.set(id, next);
+  return true;
 }
 
 export function removeHiddenMonster(dmOnlyDoc, id) {

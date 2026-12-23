@@ -356,10 +356,161 @@ export function computeGridDistanceFeet(x1, y1, x2, y2, feetPerSquare = 5) {
   };
 }
 
+export function resolveTokenInitId(token, initEntries = []) {
+  if (!token || !Array.isArray(initEntries) || initEntries.length === 0) return '';
+  if (token.initId) {
+    const exact = initEntries.find((e) => e && e.id === token.initId);
+    if (exact) return exact.id;
+    const stripped = token.initId.replace(/^npc_/, '');
+    const prefixed = `npc_${stripped}`;
+    const alias = initEntries.find((e) => e && (e.id === stripped || e.id === prefixed));
+    if (alias) return alias.id;
+  }
+  if (token.charId) {
+    const byChar = initEntries.find((e) => e && e.charId === token.charId);
+    if (byChar) return byChar.id;
+  }
+  return '';
+}
+
+export function relinkBattlemapTokensInitId(sharedDoc, dmOnlyDoc, oldInitId, newInitId) {
+  if (!oldInitId || !newInitId || oldInitId === newInitId) return 0;
+  const oldStr = String(oldInitId);
+  const newStr = String(newInitId);
+  let count = 0;
+  const patchMap = (doc, mapKey) => {
+    if (!doc) return;
+    const map = doc.getMap(mapKey);
+    const updates = [];
+    map.forEach((tok, id) => {
+      if (tok && tok.initId === oldStr) updates.push([id, Object.assign({}, tok, { initId: newStr, updatedAt: Date.now() })]);
+    });
+    if (updates.length > 0) {
+      doc.transact(() => {
+        updates.forEach(([id, next]) => { map.set(id, next); count++; });
+      });
+    }
+  };
+  patchMap(sharedDoc, 'battlemapTokens');
+  patchMap(dmOnlyDoc, 'dmHiddenTokens');
+  return count;
+}
+
+export function snapRulerPointToCell(worldX, worldY, map) {
+  const gs = Math.max(16, Number(map && map.gridSize) || 70);
+  const ox = Number(map && map.gridOffsetX) || 0;
+  const oy = Number(map && map.gridOffsetY) || 0;
+  const col = Math.floor((Number(worldX || 0) - ox) / gs);
+  const row = Math.floor((Number(worldY || 0) - oy) / gs);
+  return {
+    col,
+    row,
+    x: ox + (col + 0.5) * gs,
+    y: oy + (row + 0.5) * gs
+  };
+}
+
+export function computeRulerGeometry(ruler, map) {
+  const gs = Math.max(16, Number(map && map.gridSize) || 70);
+  const ox = Number(map && map.gridOffsetX) || 0;
+  const oy = Number(map && map.gridOffsetY) || 0;
+  const fps = Math.max(1, Number(map && map.feetPerSquare) || 5);
+  const shape = ['line', 'circle', 'cone', 'square'].includes(ruler && ruler.shape) ? ruler.shape : 'line';
+  const start = snapRulerPointToCell(ruler && ruler.x1, ruler && ruler.y1, map);
+  const end = snapRulerPointToCell(ruler && ruler.x2, ruler && ruler.y2, map);
+  const dx = end.col - start.col;
+  const dy = end.row - start.row;
+  const maxDim = Math.max(Math.abs(dx), Math.abs(dy));
+  const euclidSq = Math.hypot(dx, dy);
+  const cells = [];
+
+  if (shape === 'line') {
+    const feet = maxDim * fps;
+    return {
+      shape, start, end, squares: maxDim, feet,
+      label: `${feet} ft (${maxDim} sq)`,
+      cells
+    };
+  }
+
+  if (shape === 'circle') {
+    const radiusSquares = Math.max(1, Math.round(euclidSq));
+    const radiusFeet = radiusSquares * fps;
+    const radiusPx = radiusSquares * gs;
+    for (let r = start.row - radiusSquares; r <= start.row + radiusSquares; r++) {
+      for (let c = start.col - radiusSquares; c <= start.col + radiusSquares; c++) {
+        if (Math.hypot(c - start.col, r - start.row) <= radiusSquares + 0.01) {
+          cells.push({ col: c, row: r, x: ox + c * gs, y: oy + r * gs, size: gs });
+        }
+      }
+    }
+    return {
+      shape, start, end, radiusSquares, radiusPx, feet: radiusFeet,
+      label: `${radiusFeet} ft radius`,
+      cells
+    };
+  }
+
+  if (shape === 'cone') {
+    const lengthSquares = Math.max(1, Math.round(euclidSq));
+    const lengthFeet = lengthSquares * fps;
+    const lengthPx = lengthSquares * gs;
+    const angle = (dx === 0 && dy === 0) ? 0 : Math.atan2(dy, dx);
+    // Standard 5e cone: width at any distance equals the distance (half-angle = atan(0.5))
+    const halfAngle = Math.atan(0.5);
+    const pad = lengthSquares;
+    for (let r = start.row - pad; r <= start.row + pad; r++) {
+      for (let c = start.col - pad; c <= start.col + pad; c++) {
+        if (c === start.col && r === start.row) continue;
+        const cdx = c - start.col;
+        const cdy = r - start.row;
+        const dist = Math.hypot(cdx, cdy);
+        if (dist > lengthSquares + 0.01) continue;
+        let diff = Math.atan2(cdy, cdx) - angle;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        if (Math.abs(diff) <= halfAngle + 0.05) {
+          cells.push({ col: c, row: r, x: ox + c * gs, y: oy + r * gs, size: gs });
+        }
+      }
+    }
+    return {
+      shape, start, end, lengthSquares, lengthPx, angle, halfAngle, feet: lengthFeet,
+      label: `${lengthFeet} ft cone`,
+      cells
+    };
+  }
+
+  // square (cube) anchored at start cell extending into drag quadrant (inclusive of start & end squares)
+  const sideSquares = maxDim + 1;
+  const sideFeet = sideSquares * fps;
+  const dirX = dx < 0 ? -1 : 1;
+  const dirY = dy < 0 ? -1 : 1;
+  const minCol = dirX > 0 ? start.col : start.col - sideSquares + 1;
+  const minRow = dirY > 0 ? start.row : start.row - sideSquares + 1;
+  for (let r = minRow; r < minRow + sideSquares; r++) {
+    for (let c = minCol; c < minCol + sideSquares; c++) {
+      cells.push({ col: c, row: r, x: ox + c * gs, y: oy + r * gs, size: gs });
+    }
+  }
+  return {
+    shape, start, end, sideSquares, feet: sideFeet,
+    boxX: ox + minCol * gs,
+    boxY: oy + minRow * gs,
+    boxSize: sideSquares * gs,
+    label: `${sideFeet}\u00d7${sideFeet} ft cube`,
+    cells
+  };
+}
+
 export function syncBattlemapTokenVitals(token, rosterById = new Map(), initById = new Map()) {
   if (!token) return token;
   const r = token.charId ? rosterById.get(token.charId) : null;
-  const it = token.initId ? initById.get(token.initId) : null;
+  let it = token.initId ? initById.get(token.initId) : null;
+  if (!it && token.initId) {
+    const stripped = token.initId.replace(/^npc_/, '');
+    it = initById.get(stripped) || initById.get(`npc_${stripped}`) || null;
+  }
   const hp = r && r.hp !== undefined ? r.hp : (it && it.hp !== null && it.hp !== undefined ? it.hp : token.hp);
   const maxHp = r && r.maxHp !== undefined ? r.maxHp : (it && it.maxHp !== null && it.maxHp !== undefined ? it.maxHp : token.maxHp);
   const ac = r && r.ac !== undefined ? r.ac : (it && it.ac !== null && it.ac !== undefined ? it.ac : null);
