@@ -88,8 +88,20 @@ export function getCampaignMeta(sharedDoc) {
   return {
     id: String(meta.get('id') || ''),
     name: String(meta.get('name') || 'Campaign'),
+    summary: String(meta.get('summary') || ''),
     updatedAt: Number(meta.get('updatedAt') || 0)
   };
+}
+
+export function setCampaignSummary(sharedDoc, summary) {
+  if (!sharedDoc) return '';
+  const clean = String(summary || '').trim().slice(0, 4000);
+  const meta = sharedDoc.getMap('meta');
+  sharedDoc.transact(() => {
+    meta.set('summary', clean);
+    meta.set('updatedAt', Date.now());
+  });
+  return clean;
 }
 
 function sameJson(a, b) {
@@ -225,6 +237,72 @@ function sortInitiativeEntries(entries) {
   });
 }
 
+const CR_XP_TABLE = {
+  '0': 10, '1/8': 25, '0.125': 25, '1/4': 50, '0.25': 50, '1/2': 100, '0.5': 100,
+  '1': 200, '2': 450, '3': 700, '4': 1100, '5': 1800, '6': 2300, '7': 2900, '8': 3900,
+  '9': 5000, '10': 5900, '11': 7200, '12': 8400, '13': 10000, '14': 11500, '15': 13000,
+  '16': 15000, '17': 18000, '18': 20000, '19': 22000, '20': 25000, '21': 33000, '22': 41000,
+  '23': 50000, '24': 62000, '25': 75000, '26': 90000, '27': 105000, '28': 120000, '29': 135000, '30': 155000
+};
+
+const LEVEL_XP_THRESHOLDS = {
+  1: [25, 50, 75, 100], 2: [50, 100, 150, 200], 3: [75, 150, 225, 400], 4: [125, 250, 375, 500],
+  5: [250, 500, 750, 1100], 6: [300, 600, 900, 1400], 7: [350, 750, 1100, 1700], 8: [450, 900, 1400, 2100],
+  9: [550, 1100, 1600, 2400], 10: [600, 1200, 1900, 2800], 11: [800, 1600, 2400, 3600], 12: [1000, 2000, 3000, 4500],
+  13: [1100, 2200, 3400, 5100], 14: [1250, 2500, 3800, 5700], 15: [1400, 2800, 4300, 6400], 16: [1600, 3200, 4800, 7200],
+  17: [2000, 3900, 5900, 8800], 18: [2100, 4200, 6300, 9500], 19: [2400, 4900, 7300, 10900], 20: [2800, 5700, 8500, 12700]
+};
+
+export function getCombatantHealthStatus(hp, maxHp) {
+  if (hp === null || hp === undefined || maxHp === null || maxHp === undefined || Number(maxHp) <= 0) return null;
+  const cur = Math.max(0, Number(hp) || 0);
+  const max = Math.max(1, Number(maxHp) || 1);
+  if (cur <= 0) return { label: 'Down', tone: 'down', pct: 0 };
+  const pct = Math.min(100, Math.round((cur / max) * 100));
+  if (pct <= 25) return { label: 'Critical', tone: 'critical', pct };
+  if (pct <= 50) return { label: 'Bloodied', tone: 'bloodied', pct };
+  return { label: 'Healthy', tone: 'healthy', pct };
+}
+
+export function computeEncounterDifficulty(partyLevels = [], monsterCrs = []) {
+  const levels = (Array.isArray(partyLevels) ? partyLevels : []).map((l) => Math.max(1, Math.min(20, Math.round(Number(l) || 1))));
+  const thresholds = [0, 0, 0, 0];
+  for (const lvl of levels) {
+    const t = LEVEL_XP_THRESHOLDS[lvl] || LEVEL_XP_THRESHOLDS[1];
+    thresholds[0] += t[0]; thresholds[1] += t[1]; thresholds[2] += t[2]; thresholds[3] += t[3];
+  }
+  const crs = Array.isArray(monsterCrs) ? monsterCrs : [];
+  let totalXp = 0;
+  for (const raw of crs) {
+    const key = String(raw ?? '').trim().replace(/^CR\s*/i, '');
+    totalXp += CR_XP_TABLE[key] || 0;
+  }
+  const count = crs.length;
+  let multiplier = count <= 0 ? 1 : (count === 1 ? 1 : (count === 2 ? 1.5 : (count <= 6 ? 2 : (count <= 10 ? 2.5 : (count <= 14 ? 3 : 4)))));
+  if (count > 0 && levels.length > 0 && levels.length < 3) {
+    const steps = [0.5, 1, 1.5, 2, 2.5, 3, 4, 5];
+    multiplier = steps[Math.min(steps.length - 1, Math.max(0, steps.indexOf(multiplier) + 1))];
+  } else if (count > 0 && levels.length >= 6) {
+    const steps = [0.5, 1, 1.5, 2, 2.5, 3, 4, 5];
+    multiplier = steps[Math.max(0, steps.indexOf(multiplier) - 1)];
+  }
+  const adjustedXp = Math.round(totalXp * multiplier);
+  let difficulty = 'None';
+  if (count > 0 && levels.length > 0) {
+    difficulty = adjustedXp >= thresholds[3] ? 'Deadly'
+      : (adjustedXp >= thresholds[2] ? 'Hard'
+        : (adjustedXp >= thresholds[1] ? 'Medium'
+          : (adjustedXp >= thresholds[0] ? 'Easy' : 'Trivial')));
+  }
+  return {
+    totalXp,
+    adjustedXp,
+    multiplier,
+    difficulty,
+    thresholds: { easy: thresholds[0], medium: thresholds[1], hard: thresholds[2], deadly: thresholds[3] }
+  };
+}
+
 export function getInitiativeState(sharedDoc) {
   const initMap = sharedDoc.getMap('initiative');
   const rawEntries = Array.isArray(initMap.get('entries')) ? initMap.get('entries') : [];
@@ -233,7 +311,15 @@ export function getInitiativeState(sharedDoc) {
   const rawIdx = Number(initMap.get('activeIndex') || 0);
   const activeIndex = entries.length > 0 ? Math.min(entries.length - 1, Math.max(0, rawIdx)) : 0;
   const combatStarted = Boolean(initMap.get('combatStarted'));
-  return { round, activeIndex, combatStarted, entries };
+  const bannerActive = Boolean(initMap.get('bannerActive'));
+  return { round, activeIndex, combatStarted, bannerActive, entries };
+}
+
+export function setInitiativeBannerActive(sharedDoc, active) {
+  if (!sharedDoc) return false;
+  const next = Boolean(active);
+  sharedDoc.getMap('initiative').set('bannerActive', next);
+  return next;
 }
 
 export function computeMonsterInitBonus(monster) {
@@ -278,6 +364,10 @@ export function upsertInitiativeEntry(sharedDoc, raw) {
       : (prev ? prev.ac : null),
     type: raw.type === 'npc' ? 'npc' : (raw.type === 'pc' ? 'pc' : (prev ? prev.type : 'pc')),
     charId: incomingCharId || (prev ? (prev.charId || '') : ''),
+    controllerCharId: raw.controllerCharId !== undefined
+      ? String(raw.controllerCharId || '')
+      : (prev ? (prev.controllerCharId || '') : ''),
+    cr: raw.cr !== undefined ? String(raw.cr || '') : (prev ? (prev.cr || '') : ''),
     monsterName: raw.monsterName
       ? String(raw.monsterName).trim().slice(0, 80)
       : (prev ? (prev.monsterName || '') : '')
@@ -294,6 +384,14 @@ export function upsertInitiativeEntry(sharedDoc, raw) {
     if (!initMap.has('round')) initMap.set('round', 1);
   });
   return entry;
+}
+
+export function setInitiativeController(sharedDoc, id, controllerCharId) {
+  if (!sharedDoc || !id) return;
+  const initMap = sharedDoc.getMap('initiative');
+  const cur = getInitiativeState(sharedDoc);
+  const nextList = cur.entries.map((e) => (e.id === id ? Object.assign({}, e, { controllerCharId: String(controllerCharId || '') }) : e));
+  initMap.set('entries', nextList);
 }
 
 export function setInitiativeValue(sharedDoc, id, val) {
@@ -367,8 +465,9 @@ export function startCombat(sharedDoc) {
     initMap.set('round', 1);
     initMap.set('activeIndex', 0);
     initMap.set('combatStarted', true);
+    initMap.set('bannerActive', true);
   });
-  return { round: 1, activeIndex: 0, combatStarted: true, entries: nextList };
+  return { round: 1, activeIndex: 0, combatStarted: true, bannerActive: true, entries: nextList };
 }
 
 export function endCombat(sharedDoc) {
@@ -585,6 +684,7 @@ export function hidePublicInitiativeEntry(dmOnlyDoc, sharedDoc, entryId) {
     id: found.id.replace(/^npc_/, ''),
     name: found.name,
     monsterName: found.monsterName || found.name,
+    cr: found.cr || '',
     ac: found.ac !== null ? found.ac : 10,
     hp: found.hp !== null ? found.hp : 10,
     maxHp: found.maxHp !== null ? found.maxHp : 10,
@@ -633,6 +733,7 @@ export function revealHiddenMonster(dmOnlyDoc, sharedDoc, monsterId) {
     hp: mon.hp,
     maxHp: mon.maxHp,
     ac: mon.ac,
+    cr: mon.cr || '',
     type: 'npc',
     monsterName: mon.monsterName || mon.name
   });
@@ -664,6 +765,7 @@ export function importCampaignSnapshotData(sharedDoc, snap) {
       const meta = sharedDoc.getMap('meta');
       if (snap.meta.id && !meta.has('id')) meta.set('id', String(snap.meta.id));
       if (snap.meta.name) meta.set('name', String(snap.meta.name).slice(0, 100));
+      if (snap.meta.summary !== undefined) meta.set('summary', String(snap.meta.summary || '').slice(0, 4000));
       meta.set('updatedAt', Math.max(Number(meta.get('updatedAt') || 0), Number(snap.meta.updatedAt || Date.now())));
     }
     if (Array.isArray(snap.roster)) {
@@ -681,6 +783,7 @@ export function importCampaignSnapshotData(sharedDoc, snap) {
       initMap.set('round', Math.max(1, Number(snap.initiative.round || 1)));
       initMap.set('activeIndex', Math.max(0, Number(snap.initiative.activeIndex || 0)));
       initMap.set('combatStarted', Boolean(snap.initiative.combatStarted));
+      initMap.set('bannerActive', Boolean(snap.initiative.bannerActive));
       initMap.set('entries', Array.isArray(snap.initiative.entries) ? snap.initiative.entries.filter((e) => e && e.name) : []);
     }
     ['quests', 'partyLoot', 'notes'].forEach((listName) => {

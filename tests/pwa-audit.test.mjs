@@ -1311,8 +1311,8 @@ test('Wave 2 UI declutter, toast tones, sync status, statblocks, presets, VTT to
   assert.ok(appSrc.includes("label: 'Gear & Notes'") && !appSrc.includes("label: 'Resting'"));
   assert.ok(appSrc.includes('id="sheet-left-pane-select"') && appSrc.includes('id="sheet-right-pane-select"'));
 
-  // F15: VTT toolbar uses .is-open for drawers/toggles, contextual Fog, and mobile View bar
-  assert.ok(vttJs.includes('id="vtt-btn-fog-mode"') && vttJs.includes('id="vtt-btn-view-menu"') && vttJs.includes('id="vtt-view-bar"'));
+  // F15: VTT toolbar uses .is-open for drawers/toggles, contextual Fog, and mobile Tools dropdown
+  assert.ok(vttJs.includes('id="vtt-btn-fog-mode"') && vttJs.includes('id="vtt-btn-mobile-menu"') && vttJs.includes('id="vtt-view-bar"'));
 
   // F16: Homebrew Workshop & Spell Picker use centered .ui-sheet-modal-card without duplicate select
   assert.ok(!appSrc.includes('Homebrew Category</label>'));

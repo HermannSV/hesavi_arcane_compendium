@@ -205,12 +205,13 @@ test('4. Live vitals sync, storage summary formatting, and snapshot export exclu
   const hydrated = syncBattlemapTokenVitals(
     tok,
     new Map([['pc_1', { hp: 33, maxHp: 40, ac: 17, avatarDataUrl: 'data:image/webp;base64,ABC', conditions: ['Blessed'] }]]),
-    new Map([['init_1', { hp: 5, maxHp: 20, ac: 12 }]])
+    new Map([['init_1', { hp: 5, maxHp: 20, ac: 12, controllerCharId: 'pc_ctrl' }]])
   );
   assert.equal(hydrated.hp, 33);
   assert.equal(hydrated.maxHp, 40);
   assert.equal(hydrated.ac, 17);
   assert.equal(hydrated.avatarDataUrl, 'data:image/webp;base64,ABC');
+  assert.equal(hydrated.controllerCharId, 'pc_ctrl');
   assert.deepEqual(hydrated.conditions, ['Blessed']);
 
   assert.equal(formatBytes(512), '512 B');
@@ -223,7 +224,7 @@ test('4. Live vitals sync, storage summary formatting, and snapshot export exclu
   // Snapshot export includes shared battlemap data and omits dmOnlyDoc hidden tokens
   const dm = openCampaignDocs('bm-snap', { isDM: true, persist: false });
   const m = upsertBattlemap(dm.sharedDoc, { id: 'm_snap', name: 'Keep' });
-  upsertBattlemapToken(dm.sharedDoc, dm.dmOnlyDoc, { id: 'pub_tok', mapId: m.id, name: 'Scout', x: 50, y: 50 });
+  upsertBattlemapToken(dm.sharedDoc, dm.dmOnlyDoc, { id: 'pub_tok', mapId: m.id, name: 'Scout', x: 50, y: 50, controllerCharId: 'pc_1' });
   upsertBattlemapToken(dm.sharedDoc, dm.dmOnlyDoc, { id: 'sec_tok', mapId: m.id, name: 'Secret Mimic', x: 90, y: 90 }, { hidden: true });
   paintFogCells(dm.sharedDoc, m.id, ['0,0'], 'reveal');
 
@@ -231,6 +232,7 @@ test('4. Live vitals sync, storage summary formatting, and snapshot export exclu
   assert.equal(snap.battlemap.maps.length, 1);
   assert.equal(snap.battlemap.tokens.length, 1);
   assert.equal(snap.battlemap.tokens[0].name, 'Scout');
+  assert.equal(snap.battlemap.tokens[0].controllerCharId, 'pc_1');
   assert.ok(!JSON.stringify(snap).includes('Secret Mimic'));
 
   const target = new Y.Doc();
@@ -262,24 +264,29 @@ test('5. filterTokensForView hides DM-hidden and fogged tokens in Player POV mod
   assert.deepEqual(noFogTokens.map((t) => t.id), ['pc_lit', 'npc_fog']);
 });
 
-test('6. VTT .hidden cascade fix, floating Initiative popover, standardized Campaign width, and zero inline handlers', () => {
+test('6. VTT .hidden cascade fix, BG3 Initiative banner, Encounter split, mobile dropdown, editable tokens, and left dock', () => {
   const root = process.cwd();
   const css = fs.readFileSync(path.join(root, 'src/styles/app.css'), 'utf8');
   const viewSrc = fs.readFileSync(path.join(root, 'src/features/battlemap/battlemap-view.js'), 'utf8');
   const campSrc = fs.readFileSync(path.join(root, 'src/features/campaign/campaign-view.js'), 'utf8');
 
   const povBannerIdx = css.indexOf('.hesavi-vtt-pov-banner {');
-  const hiddenRuleIdx = css.indexOf('.hesavi-vtt-init-popover.hidden');
+  const hiddenRuleIdx = css.indexOf('.hesavi-vtt-init-banner.hidden');
   assert.ok(povBannerIdx > 0, '.hesavi-vtt-pov-banner rule must exist');
   assert.ok(hiddenRuleIdx > povBannerIdx, 'VTT .hidden override must appear after .hesavi-vtt-pov-banner');
 
   const hiddenRuleBlock = css.slice(hiddenRuleIdx, css.indexOf('}', hiddenRuleIdx) + 1);
   assert.ok(hiddenRuleBlock.includes('.hesavi-vtt-pov-banner.hidden'), 'POV banner .hidden override must be present');
   assert.ok(hiddenRuleBlock.includes('.hesavi-vtt-overlay-badge.hidden'), 'Overlay badge .hidden override must be present');
+  assert.ok(hiddenRuleBlock.includes('.hesavi-vtt-init-toggle-pill.hidden'), 'Init toggle pill .hidden override must be present');
   assert.ok(/display\s*:\s*none/.test(hiddenRuleBlock), 'VTT .hidden override must set display: none');
 
-  assert.ok(css.includes('.hesavi-vtt-init-fab'), 'Floating Initiative corner trigger CSS must exist');
-  assert.ok(css.includes('.hesavi-vtt-init-popover'), 'Floating Initiative popover CSS must exist');
+  assert.ok(css.includes('.hesavi-vtt-init-banner'), 'BG3 Initiative banner CSS must exist');
+  assert.ok(css.includes('.hesavi-vtt-init-toggle-pill'), 'Init toggle pill CSS must exist');
+  assert.ok(css.includes('.hesavi-vtt-mobile-dropdown'), 'Mobile Tools dropdown CSS must exist');
+  assert.ok(css.includes('.hesavi-vtt-badge-br'), 'Bottom-right zoom badge CSS must exist');
+  assert.ok(css.includes('.hesavi-camp-subtabs'), 'Campaign sub-tabs CSS must exist');
+  assert.ok(css.includes('left: 0.75rem;'), 'Global floating dock must anchor on the left edge');
   assert.ok(!css.includes('.hesavi-vtt-mobile-tabs'), 'Legacy mobile 2-way switcher CSS must be removed');
   assert.ok(!css.includes('is-mobile-panel-open'), 'Canvas-hiding panel-open rules must be removed');
   assert.ok(css.includes('.hesavi-roster-mosaic'), 'Campaign roster mosaic CSS must exist');
@@ -290,11 +297,18 @@ test('6. VTT .hidden cascade fix, floating Initiative popover, standardized Camp
   assert.ok(!css.includes('1920px'), 'One-off 1920px Campaign Hub override must be removed');
 
   const wrapIdx = viewSrc.indexOf('id="vtt-canvas-wrap"');
-  const fabIdx = viewSrc.indexOf('id="vtt-init-fab"');
-  const panelIdx = viewSrc.indexOf('id="vtt-init-panel"');
-  assert.ok(wrapIdx > 0 && fabIdx > wrapIdx && panelIdx > fabIdx, '#vtt-init-fab and #vtt-init-panel must live inside #vtt-canvas-wrap');
+  const bannerIdx = viewSrc.indexOf('id="vtt-init-banner"');
+  const pillIdx = viewSrc.indexOf('id="vtt-init-toggle-pill"');
+  assert.ok(wrapIdx > 0 && bannerIdx > wrapIdx && pillIdx > bannerIdx, '#vtt-init-banner and #vtt-init-toggle-pill must live inside #vtt-canvas-wrap');
+  assert.ok(viewSrc.includes('id="vtt-btn-encounter"'), 'Encounter Designer header button must exist');
+  assert.ok(viewSrc.includes('id="vtt-btn-mobile-menu"'), 'Mobile Tools dropdown trigger must exist');
+  assert.ok(viewSrc.includes('id="vtt-tok-hp-input"'), 'Direct numeric token HP input must exist');
+  assert.ok(viewSrc.includes('id="vtt-tok-name-input"'), 'Direct token name input must exist');
+  assert.ok(viewSrc.includes('id="vtt-tok-controller"'), 'DM controller grant dropdown must exist');
+  assert.ok(viewSrc.includes('canViewStat'), 'Monster statblock access must be gated by canViewStat');
+  assert.ok(!viewSrc.includes('id="vtt-init-fab"'), 'Legacy #vtt-init-fab must be removed');
   assert.ok(!viewSrc.includes('vtt-mobile-tabs'), 'Legacy #vtt-mobile-tabs must be removed');
-  assert.ok(!viewSrc.includes('vtt-btn-init-panel'), 'Toolbar #vtt-btn-init-panel must be removed in favor of corner trigger');
+  assert.ok(!viewSrc.includes('data-vtt-tok-hp'), 'Legacy +/- token HP stepper buttons must be removed');
   assert.ok(!viewSrc.includes('vtt-dice-panel'), 'Redundant #vtt-dice-panel must be removed');
   assert.ok(!viewSrc.includes('vtt-mobile-tab-dice'), 'Redundant #vtt-mobile-tab-dice must be removed');
 

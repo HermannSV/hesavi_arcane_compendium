@@ -1236,11 +1236,12 @@
     .ui-floating-stack {
       position: fixed;
       bottom: 1rem;
-      right: 0.75rem;
+      left: 0.75rem;
+      right: auto;
       z-index: 48;
       display: flex;
       flex-direction: column;
-      align-items: flex-end;
+      align-items: flex-start;
       gap: 0.5rem;
       max-width: calc(100vw - 1.5rem);
       max-height: calc(100dvh - 1.5rem - env(safe-area-inset-top, 0px));
@@ -1248,7 +1249,8 @@
     }
     @media (min-width: 640px) {
       .ui-floating-stack {
-        right: 1.5rem;
+        left: 1.5rem;
+        right: auto;
         max-width: calc(100vw - 3rem);
       }
     }
@@ -1264,9 +1266,10 @@
       .ui-floating-stack {
         top: 0.8rem;
         bottom: auto;
-        right: 1rem;
+        left: 1rem;
+        right: auto;
         flex-direction: column-reverse;
-        align-items: flex-end;
+        align-items: flex-start;
         max-height: calc(100dvh - 1.25rem - env(safe-area-inset-top, 0px));
       }
       .ui-fab-dock {
@@ -1277,8 +1280,8 @@
     }
     @media (min-width: 768px) and (max-width: 1159px) {
       header nav {
-        margin-left: 0.75rem;
-        margin-right: 11.25rem;
+        margin-left: 11.25rem;
+        margin-right: 0.75rem;
         max-width: none;
       }
     }
@@ -1286,7 +1289,7 @@
       pointer-events: auto;
       display: flex;
       flex-direction: column;
-      align-items: flex-end;
+      align-items: flex-start;
       gap: 0.5rem;
       min-height: 0;
       max-width: 100%;
@@ -1298,7 +1301,7 @@
       .ui-floating-drawers {
         flex-direction: row;
         align-items: flex-start;
-        justify-content: flex-end;
+        justify-content: flex-start;
       }
     }
     .ui-drawer-panel {
@@ -1643,11 +1646,15 @@
       bottom: 0.625rem;
       left: 0.625rem;
     }
+    .hesavi-vtt-badge-br {
+      bottom: 0.625rem;
+      right: 0.625rem;
+    }
     .hesavi-vtt-workspace {
       position: relative;
       flex: 1 1 auto;
-      height: min(70dvh, 620px);
-      min-height: 420px;
+      height: min(72dvh, 640px);
+      min-height: 440px;
       display: flex;
       overflow: hidden;
     }
@@ -1661,7 +1668,102 @@
       min-width: 0;
       height: 100%;
     }
-    .hesavi-vtt-init-fab {
+    /* BG3-Style Top-of-Canvas Initiative Banner */
+    .hesavi-vtt-init-banner {
+      position: absolute;
+      top: 0.5rem;
+      left: 0.5rem;
+      right: 0.5rem;
+      z-index: 15;
+      display: flex;
+      align-items: center;
+      gap: 0.4rem;
+      padding: 0.35rem 0.45rem;
+      border-radius: 0.85rem;
+      background: color-mix(in srgb, var(--ddb-header-bg) 93%, transparent);
+      border: 1px solid var(--ddb-border);
+      box-shadow: 0 10px 26px rgba(0, 0, 0, 0.55);
+      backdrop-filter: blur(8px);
+      max-width: calc(100% - 1rem);
+    }
+    .hesavi-vtt-init-banner-cap {
+      display: flex;
+      align-items: center;
+      gap: 0.25rem;
+      shrink: 0;
+      flex-shrink: 0;
+    }
+    .hesavi-vtt-init-strip {
+      flex: 1 1 auto;
+      min-width: 0;
+      display: flex;
+      align-items: stretch;
+      gap: 0.35rem;
+      overflow-x: auto;
+      scrollbar-width: thin;
+      padding-bottom: 0.1rem;
+    }
+    .hesavi-init-card {
+      position: relative;
+      flex: 0 0 auto;
+      width: 7.25rem;
+      padding: 0.3rem 0.4rem;
+      border-radius: 0.6rem;
+      background: var(--ddb-card-alt);
+      border: 1px solid var(--ddb-border);
+      display: flex;
+      flex-direction: column;
+      gap: 0.2rem;
+      text-align: left;
+      transition: border-color 140ms ease, transform 140ms ease;
+    }
+    .hesavi-init-card.is-active {
+      border-color: var(--ddb-gold);
+      background: color-mix(in srgb, var(--ddb-gold) 12%, var(--ddb-card-alt));
+      box-shadow: 0 0 0 1px color-mix(in srgb, var(--ddb-gold) 55%, transparent);
+    }
+    .hesavi-init-card.is-down {
+      opacity: 0.58;
+    }
+    .hesavi-init-card-top {
+      display: flex;
+      align-items: center;
+      gap: 0.35rem;
+      min-width: 0;
+    }
+    .hesavi-init-avatar {
+      width: 1.75rem;
+      height: 1.75rem;
+      border-radius: 9999px;
+      object-fit: cover;
+      border: 1px solid var(--ddb-border);
+      background: var(--ddb-input-bg);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 0.6875rem;
+      font-weight: 800;
+      color: var(--ddb-gold);
+      flex-shrink: 0;
+    }
+    .hesavi-init-score {
+      position: absolute;
+      top: 0.2rem;
+      right: 0.25rem;
+      padding: 0.05rem 0.3rem;
+      border-radius: 9999px;
+      background: var(--ddb-input-bg);
+      border: 1px solid var(--ddb-border);
+      color: var(--ddb-gold);
+      font-size: 0.6875rem;
+      font-weight: 800;
+      line-height: 1.1;
+    }
+    .hesavi-init-status-healthy { color: #34d399; }
+    .hesavi-init-status-bloodied { color: #fbbf24; }
+    .hesavi-init-status-critical { color: #fb7185; }
+    .hesavi-init-status-down { color: #94a3b8; }
+    .hesavi-vtt-init-toggle-pill {
       position: absolute;
       top: 0.625rem;
       right: 0.625rem;
@@ -1674,26 +1776,17 @@
       padding: 0 0.55rem 0 0.65rem;
       border-radius: 9999px;
       background: color-mix(in srgb, var(--ddb-header-bg) 94%, transparent);
-      border: 1px solid var(--ddb-border);
+      border: 1px solid color-mix(in srgb, var(--ddb-gold) 65%, var(--ddb-border));
       color: var(--ddb-gold);
       font-size: 0.72rem;
       font-weight: 800;
       white-space: nowrap;
       box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
       backdrop-filter: blur(6px);
-      transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
     }
-    .hesavi-vtt-init-fab:hover {
+    .hesavi-vtt-init-toggle-pill:hover {
       background: var(--ddb-card-alt);
       border-color: var(--ddb-gold);
-    }
-    .hesavi-vtt-init-fab.is-open {
-      background: color-mix(in srgb, var(--ddb-red) 24%, var(--ddb-header-bg));
-      border-color: var(--ddb-red);
-      color: var(--ddb-gold);
-    }
-    .hesavi-vtt-init-fab.is-combat {
-      border-color: color-mix(in srgb, var(--ddb-gold) 70%, var(--ddb-border));
     }
     .hesavi-vtt-init-fab-turn {
       max-width: 6.75rem;
@@ -1702,28 +1795,31 @@
       color: var(--ddb-text);
       font-weight: 700;
     }
-    .hesavi-vtt-init-popover {
+    .hesavi-vtt-mobile-bar {
+      display: none;
+    }
+    .hesavi-vtt-mobile-menu {
+      position: relative;
+    }
+    .hesavi-vtt-mobile-dropdown {
       position: absolute;
-      top: 3.15rem;
-      right: 0.625rem;
-      z-index: 15;
-      width: min(330px, calc(100% - 1.25rem));
-      max-height: calc(100% - 3.8rem);
+      right: 0;
+      top: calc(100% + 0.35rem);
+      z-index: 38;
+      width: min(17.5rem, calc(100vw - 2.25rem));
+      padding: 0.55rem;
+      border-radius: 0.75rem;
+      background: var(--ddb-header-bg);
+      border: 1px solid var(--ddb-border);
+      box-shadow: 0 16px 36px rgba(0, 0, 0, 0.65);
       display: flex;
       flex-direction: column;
-      overflow: hidden;
-      border-radius: 0.85rem;
-      background: color-mix(in srgb, var(--ddb-header-bg) 96%, transparent);
-      border: 1px solid var(--ddb-border);
-      box-shadow: 0 18px 40px rgba(0, 0, 0, 0.6);
-      backdrop-filter: blur(8px);
+      gap: 0.5rem;
     }
-    .hesavi-vtt-init-popover-body {
-      flex: 1 1 auto;
-      min-height: 0;
-      overflow-y: auto;
-      -webkit-overflow-scrolling: touch;
-      padding: 0.6rem;
+    .hesavi-vtt-mobile-dropdown-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 0.3rem;
     }
     .hesavi-vtt-pov-banner {
       position: absolute;
@@ -1744,10 +1840,20 @@
       white-space: nowrap;
       cursor: pointer;
     }
+    .hesavi-vtt-init-banner:not(.hidden) ~ .hesavi-vtt-pov-banner {
+      top: 4.9rem;
+    }
+    .hesavi-vtt-init-banner:not(.hidden) ~ .hesavi-vtt-badge-tl {
+      top: 4.9rem;
+    }
     .hesavi-vtt-pov-banner:not(.hidden) ~ .hesavi-vtt-badge-tl {
       top: 2.75rem;
     }
-    .hesavi-vtt-init-popover.hidden,
+    .hesavi-vtt-init-banner:not(.hidden) ~ .hesavi-vtt-pov-banner:not(.hidden) ~ .hesavi-vtt-badge-tl {
+      top: 7.0rem;
+    }
+    .hesavi-vtt-init-banner.hidden,
+    .hesavi-vtt-init-toggle-pill.hidden,
     .hesavi-vtt-pov-banner.hidden,
     .hesavi-vtt-overlay-badge.hidden {
       display: none;
@@ -1759,44 +1865,55 @@
     }
     @media (min-width: 1024px) {
       .hesavi-vtt-workspace {
-        height: calc(100dvh - 12.25rem);
-        min-height: 480px;
+        height: calc(100dvh - 14.5rem);
+        min-height: 460px;
       }
     }
     @media (max-width: 767px) {
+      .hesavi-vtt-toolbar-desktop {
+        display: none;
+      }
+      .hesavi-vtt-mobile-bar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.4rem;
+      }
       .hesavi-vtt-desktop-only {
         display: none;
       }
       .hesavi-vtt-mobile-only {
         display: inline-flex;
       }
-      .hesavi-vtt-toolbar {
-        flex-wrap: nowrap;
-        overflow-x: auto;
-        -webkit-overflow-scrolling: touch;
-        scrollbar-width: none;
-        gap: 0.3rem;
-        padding-bottom: 0.1rem;
-        padding-right: 1rem;
-        -webkit-mask-image: linear-gradient(to right, #000 92%, transparent);
-        mask-image: linear-gradient(to right, #000 92%, transparent);
-      }
-      .hesavi-vtt-toolbar::-webkit-scrollbar {
-        display: none;
-      }
-      .hesavi-vtt-toolbar-group {
-        flex-wrap: nowrap;
-        flex-shrink: 0;
-      }
-      .hesavi-vtt-toolbar-right {
-        margin-left: 0;
-      }
       .hesavi-vtt-tool-btn {
         flex-shrink: 0;
       }
       .hesavi-vtt-workspace {
-        height: calc(100dvh - 11.75rem);
+        height: calc(100dvh - 13.75rem);
         min-height: 360px;
+      }
+      .hesavi-vtt-init-banner {
+        padding: 0.25rem 0.35rem;
+        gap: 0.3rem;
+      }
+      .hesavi-init-card {
+        width: auto;
+        min-width: 5.5rem;
+        max-width: 8.5rem;
+        padding: 0.22rem 0.42rem;
+        gap: 0.12rem;
+      }
+      .hesavi-init-avatar {
+        display: none;
+      }
+      .hesavi-init-score {
+        position: static;
+        padding: 0 0.25rem;
+        font-size: 0.6875rem;
+      }
+      .hesavi-vtt-init-banner:not(.hidden) ~ .hesavi-vtt-pov-banner,
+      .hesavi-vtt-init-banner:not(.hidden) ~ .hesavi-vtt-badge-tl {
+        top: 3.6rem;
       }
     }
     @media (max-width: 639px) {
@@ -1806,6 +1923,36 @@
         max-width: calc(100% - 8.5rem);
         overflow: hidden;
         text-overflow: ellipsis;
+      }
+    }
+
+    /* Prominent Overview / Maps Sub-Tab Bar (matches Sheet section pills) */
+    .hesavi-camp-subtabs {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 0.375rem;
+      padding: 0.3rem;
+      border-radius: 0.85rem;
+      background: var(--ddb-card);
+      border: 1px solid var(--ddb-border);
+    }
+    .hesavi-camp-subtabs .ui-pill {
+      width: 100%;
+      justify-content: center;
+      min-height: 2.3rem;
+      font-size: 0.8rem;
+      font-weight: 800;
+      gap: 0.45rem;
+    }
+    @media (min-width: 640px) {
+      .hesavi-camp-subtabs {
+        display: inline-flex;
+        width: auto;
+        align-self: flex-start;
+      }
+      .hesavi-camp-subtabs .ui-pill {
+        width: auto;
+        padding: 0.45rem 1.25rem;
       }
     }
 

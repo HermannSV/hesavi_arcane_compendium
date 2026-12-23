@@ -9,6 +9,7 @@ import {
   getSharedList,
   importCampaignSnapshotData,
   removeSharedListItem,
+  setCampaignSummary,
   toggleQuestDone,
   updateLootQty
 } from './campaign-model.js';
@@ -35,6 +36,8 @@ const viewState = {
   heroMenuOpen: false,
   scanning: false,
   overviewPanel: 'quests', // 'quests' | 'loot' | 'journal'
+  summaryOpen: null, // null = auto (open if non-empty), true/false = manual override
+  summaryEditing: false,
   createCode: '',
   createName: '',
   joinCode: '',
@@ -202,16 +205,50 @@ function renderLobbyHtml(app) {
   `;
 }
 
-function renderOverviewSubTab(sess, _isDM, app) {
+function renderOverviewSubTab(sess, isDM, app) {
+  const meta = getCampaignMeta(sess.sharedDoc);
   const roster = getPartyRoster(sess.sharedDoc);
   const quests = getSharedList(sess.sharedDoc, 'quests');
   const loot = getSharedList(sess.sharedDoc, 'partyLoot');
   const notes = getSharedList(sess.sharedDoc, 'notes');
   const localCharIds = new Set(((app && app.state && app.state.characters) || []).map((h) => h && h.id).filter(Boolean));
   const activePanel = viewState.overviewPanel || 'quests';
+  const summaryText = String(meta.summary || '').trim();
+  const isSummaryOpen = viewState.summaryEditing || (viewState.summaryOpen !== null ? viewState.summaryOpen : Boolean(summaryText));
+  const summaryPreview = summaryText ? summaryText.replace(/\s+/g, ' ').slice(0, 96) + (summaryText.length > 96 ? '...' : '') : (isDM ? 'Add setting context, goals, and world state...' : 'No campaign brief posted yet.');
 
   return `
-    <div class="space-y-2.5">
+    <div class="space-y-3">
+      <!-- COLLAPSIBLE CAMPAIGN OVERVIEW BRIEF -->
+      <div class="ddb-card overflow-hidden">
+        <div class="px-3 py-2 flex items-center justify-between gap-2">
+          <button type="button" id="camp-summary-toggle" class="flex items-center gap-2 min-w-0 flex-1 text-left" aria-expanded="${Boolean(isSummaryOpen)}">
+            <svg class="w-4 h-4 text-slate-400 shrink-0 transition-transform ${isSummaryOpen ? 'rotate-180' : ''}" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></svg>
+            <h2 class="text-[11px] font-extrabold uppercase tracking-wider text-white shrink-0">Campaign Overview</h2>
+            ${!isSummaryOpen ? `<span class="text-xs text-slate-400 truncate min-w-0">${esc(summaryPreview)}</span>` : ''}
+          </button>
+          ${isDM && !viewState.summaryEditing ? `
+            <button type="button" id="camp-summary-edit" class="px-2.5 py-1 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-[11px] font-bold text-amber-300 shrink-0">${summaryText ? 'Edit' : 'Write'}</button>
+          ` : ''}
+        </div>
+        ${isSummaryOpen ? `
+          <div class="px-3 pb-3 pt-1 border-t border-[#2a303c]">
+            ${viewState.summaryEditing && isDM ? `
+              <form id="camp-summary-form" class="space-y-2">
+                <textarea id="camp-summary-input" rows="4" maxlength="4000" aria-label="Campaign Overview" placeholder="Describe the campaign premise, current world crisis, overarching goals, and tone..." class="w-full p-2.5 rounded-lg bg-[#0f1218] border border-[#323949] focus:border-amber-400 focus:outline-none text-xs text-slate-100 leading-relaxed">${esc(meta.summary || '')}</textarea>
+                <div class="flex items-center justify-end gap-2">
+                  <button type="button" id="camp-summary-cancel" class="px-3 py-1 rounded-lg bg-[#232833] border border-[#384152] text-xs font-bold text-slate-300">Cancel</button>
+                  <button type="submit" class="px-3.5 py-1 rounded-lg ddb-btn-primary text-xs font-bold">Save Overview</button>
+                </div>
+              </form>
+            ` : (summaryText
+              ? `<div class="text-xs text-slate-200 leading-relaxed whitespace-pre-line">${esc(summaryText)}</div>`
+              : `<div class="text-xs text-slate-400">${isDM ? 'Share what this campaign is about, what the world is going through, and what the party is working toward.' : 'The DM has not posted a campaign overview yet.'}</div>`
+            )}
+          </div>
+        ` : ''}
+      </div>
+
       <!-- PARTY ROSTER MOSAIC -->
       <div class="ddb-card p-2.5 space-y-2">
         <div class="flex items-center justify-between gap-2">
@@ -369,10 +406,6 @@ function renderActiveHubHtml(sess, app) {
             <h1 class="text-xs sm:text-sm font-extrabold text-white truncate">${esc(meta.name || sess.record.name)}</h1>
             <span class="px-1.5 py-0.5 rounded text-[11px] font-extrabold uppercase shrink-0 ${isDM ? 'bg-amber-500/20 border border-amber-500/50 text-amber-300' : 'bg-sky-500/20 border border-sky-500/40 text-sky-300'}">${isDM ? 'DM' : 'Player'}</span>
             <span id="camp-live-status-pill" class="hesavi-sync-pill ${statusPillClass(sess.statusState)}">${esc(sess.statusText)}</span>
-            <div class="hesavi-subtab-switch shrink-0" role="tablist" aria-label="Campaign views">
-              <button type="button" data-camp-subtab="overview" role="tab" aria-selected="${sess.subTab === 'overview'}" class="hesavi-subtab-pill ${sess.subTab === 'overview' ? 'is-active' : ''}">Overview</button>
-              <button type="button" data-camp-subtab="maps" role="tab" aria-selected="${sess.subTab === 'maps'}" class="hesavi-subtab-pill ${sess.subTab === 'maps' ? 'is-active' : ''}">Maps</button>
-            </div>
           </div>
 
           <div class="hesavi-camp-bar-right">
@@ -468,6 +501,18 @@ function renderActiveHubHtml(sess, app) {
             ` : ''}
           </div>
         ` : ''}
+      </div>
+
+      <!-- PROMINENT SUB-TAB BAR (matches Character Sheet section pills) -->
+      <div class="hesavi-camp-subtabs" role="tablist" aria-label="Campaign views">
+        <button type="button" data-camp-subtab="overview" role="tab" aria-selected="${sess.subTab === 'overview'}" class="ui-pill ${sess.subTab === 'overview' ? 'active' : ''}">
+          <svg class="w-4 h-4 shrink-0" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg>
+          <span>Overview</span>
+        </button>
+        <button type="button" data-camp-subtab="maps" role="tab" aria-selected="${sess.subTab === 'maps'}" class="ui-pill ${sess.subTab === 'maps' ? 'active' : ''}">
+          <svg class="w-4 h-4 shrink-0" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"/><line x1="8" y1="2" x2="8" y2="18"/><line x1="16" y1="6" x2="16" y2="22"/></svg>
+          <span>Maps</span>
+        </button>
       </div>
 
       ${sess.subTab === 'maps'
@@ -716,6 +761,35 @@ function bindActiveEvents(root, sess, app) {
       viewState.overviewPanel = btn.getAttribute('data-overview-panel') || 'quests';
       renderCampaignRoot(root, app);
     });
+  });
+
+  // Campaign Overview brief (collapsible, DM-editable)
+  root.querySelector('#camp-summary-toggle')?.addEventListener('click', () => {
+    const meta = getCampaignMeta(sess.sharedDoc);
+    const curOpen = viewState.summaryOpen !== null ? viewState.summaryOpen : Boolean(meta.summary);
+    viewState.summaryOpen = !curOpen;
+    if (!viewState.summaryOpen) viewState.summaryEditing = false;
+    renderCampaignRoot(root, app);
+  });
+  root.querySelector('#camp-summary-edit')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    viewState.summaryOpen = true;
+    viewState.summaryEditing = true;
+    renderCampaignRoot(root, app);
+    setTimeout(() => { root.querySelector('#camp-summary-input')?.focus(); }, 20);
+  });
+  root.querySelector('#camp-summary-cancel')?.addEventListener('click', () => {
+    viewState.summaryEditing = false;
+    renderCampaignRoot(root, app);
+  });
+  root.querySelector('#camp-summary-form')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const val = root.querySelector('#camp-summary-input')?.value || '';
+    setCampaignSummary(sess.sharedDoc, val);
+    viewState.summaryEditing = false;
+    viewState.summaryOpen = Boolean(val.trim());
+    app.showStatusToast('Saved Campaign Overview!');
+    renderCampaignRoot(root, app);
   });
 
   // Overview events (Party Roster + Quests + Party Loot + Journal)

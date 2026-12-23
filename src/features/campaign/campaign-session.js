@@ -307,6 +307,55 @@ export function adjustCombatantHp(session, app, { charId = '', initId = '', delt
   return false;
 }
 
+export function setCombatantHp(session, app, { charId = '', initId = '', hp, maxHp } = {}) {
+  if (!session || !session.sharedDoc) return false;
+  const nextHpVal = Math.max(0, Math.round(Number(hp)));
+  if (!Number.isFinite(nextHpVal)) return false;
+  const hasMax = maxHp !== undefined && maxHp !== null && maxHp !== '' && Number.isFinite(Number(maxHp));
+  const nextMaxVal = hasMax ? Math.max(1, Math.round(Number(maxHp))) : null;
+
+  if (charId) {
+    const chars = (app && app.state && Array.isArray(app.state.characters)) ? app.state.characters : [];
+    const ch = chars.find((c) => c && c.id === charId);
+    if (ch) {
+      if (nextMaxVal !== null) ch.maxHp = nextMaxVal;
+      const cap = Math.max(1, Number(ch.maxHp) || 1);
+      ch.currentHp = Math.max(0, Math.min(cap, nextHpVal));
+      ch.updatedAt = Math.max(Date.now(), Number(ch.updatedAt || 0) + 1);
+      if (typeof app.saveCharacters === 'function') app.saveCharacters(false, ch.id);
+      syncLocalCharactersToCampaign(app, session);
+      if (typeof app.renderCampaignSidePanel === 'function') app.renderCampaignSidePanel();
+      return true;
+    }
+    const roster = session.sharedDoc.getMap('roster');
+    const curCard = roster.get(String(charId));
+    if (curCard) {
+      const cap = nextMaxVal !== null ? nextMaxVal : Math.max(1, Number(curCard.maxHp || 9999));
+      upsertPartyRosterCard(session.sharedDoc, Object.assign({}, curCard, {
+        hp: Math.max(0, Math.min(cap, nextHpVal)),
+        maxHp: nextMaxVal !== null ? nextMaxVal : curCard.maxHp,
+        updatedAt: Math.max(Date.now(), Number(curCard.updatedAt || 0) + 1)
+      }));
+      return true;
+    }
+  }
+  if (initId) {
+    if (nextMaxVal !== null) {
+      const curInit = getInitiativeState(session.sharedDoc).entries.find((e) => e.id === initId);
+      if (curInit) {
+        upsertInitiativeEntry(session.sharedDoc, Object.assign({}, curInit, {
+          hp: Math.max(0, Math.min(nextMaxVal, nextHpVal)),
+          maxHp: nextMaxVal
+        }));
+        return true;
+      }
+    }
+    updateInitiativeHp(session.sharedDoc, initId, nextHpVal, false);
+    return true;
+  }
+  return false;
+}
+
 function handleLocalRollHook(rollItem, app) {
   if (!_session || !_session.sharedDoc || !rollItem) return;
   if (_session.record.role === 'dm' && _session.record.dmPrivateRolls) return;
@@ -334,6 +383,7 @@ function handleLocalRollHook(rollItem, app) {
   });
 
   if (/initiative/i.test(`${rollItem.title || ''} ${rollItem.label || ''}`)) {
+    if (!getInitiativeState(_session.sharedDoc).bannerActive) return;
     const isMonsterRoll = Boolean(rollItem.isMonsterRoll) || /monster/i.test(String(rollItem.label || ''));
     if (isMonsterRoll) {
       const cleanName = String(rollItem.charName || actor || 'Monster').trim();

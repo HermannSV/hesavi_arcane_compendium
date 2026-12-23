@@ -10,10 +10,13 @@ import {
   buildPartyCardSnapshot,
   clearInitiative,
   clearSharedDiceFeed,
+  computeEncounterDifficulty,
   computeMonsterInitBonus,
   decodeCampaignSnapshot,
   encodeCampaignSnapshot,
   endCombat,
+  getCampaignMeta,
+  getCombatantHealthStatus,
   getDmPrivateNotes,
   getHiddenMonsters,
   getInitiativeState,
@@ -28,8 +31,10 @@ import {
   revealHiddenMonster,
   rollHiddenMonstersInitiative,
   rollInitiativeEntries,
+  setCampaignSummary,
   setDmPrivateNotes,
   setHiddenMonsterInit,
+  setInitiativeBannerActive,
   setInitiativeValue,
   sortInitiativeByRoll,
   startCombat,
@@ -45,6 +50,7 @@ import {
   adjustCombatantHp,
   closeCampaignSession,
   openCampaignSession,
+  setCombatantHp,
   syncLocalCharactersToCampaign
 } from '../src/features/campaign/campaign-session.js';
 
@@ -257,6 +263,9 @@ test('2. Two-peer P2P Campaign Hub sync propagates roster HP edits, dice rolls, 
       total: 21,
       tone: 'normal'
     });
+    // DM activates initiative banner so initiative rolls auto-insert
+    setInitiativeBannerActive(dmDocs.sharedDoc, true);
+    await new Promise((r) => setTimeout(r, 20));
     // Player rolls Initiative -> appears in diceFeed AND auto-inserts into Initiative Tracker
     globalThis.__hesaviOnLocalRoll({
       id: 'r_init',
@@ -547,7 +556,22 @@ test('7. Encounter Builder staging, sort/manual order, hidden initiative isolati
   assert.equal(getSharedDiceFeed(dm.sharedDoc).length, 0);
   await dm.destroy();
 
-  // Monster initiative roll must NOT overwrite linked PC entry in handleLocalRollHook
+  // Campaign summary, health status, and encounter difficulty helpers
+  const dm2 = openCampaignDocs('v2-helpers', { isDM: true, persist: false });
+  setCampaignSummary(dm2.sharedDoc, '  The Ashen Gate awakens.  ');
+  assert.equal(getCampaignMeta(dm2.sharedDoc).summary, 'The Ashen Gate awakens.');
+  assert.equal(getCombatantHealthStatus(10, 10).label, 'Healthy');
+  assert.equal(getCombatantHealthStatus(5, 10).label, 'Bloodied');
+  assert.equal(getCombatantHealthStatus(2, 10).label, 'Critical');
+  assert.equal(getCombatantHealthStatus(0, 10).label, 'Down');
+  const diff = computeEncounterDifficulty([5, 5, 5, 5], ['1', '1', '1', '1']);
+  assert.equal(diff.totalXp, 800);
+  assert.equal(diff.multiplier, 2);
+  assert.equal(diff.adjustedXp, 1600);
+  assert.equal(diff.difficulty, 'Easy');
+  await dm2.destroy();
+
+  // Initiative rolls stay in dice feed while bannerActive is false, then add when DM activates banner
   await withMockLocalStorage(async () => {
     const hero = { id: 'c_aria', name: 'Aria', level: 4, currentHp: 28, maxHp: 28, updatedAt: 100 };
     const app = {
@@ -559,6 +583,13 @@ test('7. Encounter Builder staging, sort/manual order, hidden initiative isolati
       app,
       { autoConnect: false, persist: false }
     );
+    assert.equal(getInitiativeState(sess.sharedDoc).bannerActive, false);
+    globalThis.__hesaviOnLocalRoll({ id: 'r_pre', charName: 'Aria', title: 'Initiative Roll', label: 'Initiative', formula: '1d20 (11)', total: 11 });
+    assert.equal(getInitiativeState(sess.sharedDoc).entries.length, 0, 'Inactive banner must not auto-add initiative rolls');
+    assert.equal(getSharedDiceFeed(sess.sharedDoc).length, 1, 'Inactive initiative roll must still appear in live dice feed');
+
+    setInitiativeBannerActive(sess.sharedDoc, true);
+    assert.equal(getInitiativeState(sess.sharedDoc).bannerActive, true);
     globalThis.__hesaviOnLocalRoll({ id: 'r_pc', charName: 'Aria', title: 'Initiative Roll', label: 'Initiative', formula: '1d20 (15)', total: 15 });
     globalThis.__hesaviOnLocalRoll({ id: 'r_mon', charName: 'Goblin', isMonsterRoll: true, title: 'Goblin Initiative', label: 'Monster Initiative', formula: '1d20 (10) + 2', total: 12 });
     const entries = getInitiativeState(sess.sharedDoc).entries;
@@ -570,7 +601,7 @@ test('7. Encounter Builder staging, sort/manual order, hidden initiative isolati
   });
 });
 
-test('8. Live HP sync (including 0 HP & DM/Spectator), adjustCombatantHp, and __hesaviCampaignDiceBridge', async () => {
+test('8. Live HP sync (including 0 HP & DM/Spectator), adjustCombatantHp, setCombatantHp, and __hesaviCampaignDiceBridge', async () => {
   await withMockLocalStorage(async () => {
     const hero = { id: 'c_emen', name: 'Emen', level: 11, currentHp: 110, maxHp: 110, updatedAt: 100 };
     let savedCharId = null;
@@ -611,6 +642,13 @@ test('8. Live HP sync (including 0 HP & DM/Spectator), adjustCombatantHp, and __
     assert.equal(savedCharId, 'c_emen');
     assert.equal(getPartyRoster(sess.sharedDoc)[0].hp, 15);
     assert.equal(getInitiativeState(sess.sharedDoc).entries[0].hp, 15);
+
+    // setCombatantHp sets exact HP & maxHp directly
+    assert.equal(setCombatantHp(sess, app, { charId: 'c_emen', initId: 'pc_c_emen', hp: 42, maxHp: 120 }), true);
+    assert.equal(hero.currentHp, 42);
+    assert.equal(hero.maxHp, 120);
+    assert.equal(getPartyRoster(sess.sharedDoc)[0].hp, 42);
+    assert.equal(getInitiativeState(sess.sharedDoc).entries[0].hp, 42);
 
     // adjustCombatantHp on remote PC updates both roster and initiative
     sess.sharedDoc.getMap('roster').set('c_remote', { id: 'c_remote', name: 'Lyra', level: 5, hp: 30, maxHp: 40, ac: 16, updatedAt: 100 });

@@ -69,6 +69,7 @@ function normalizeToken(raw = {}) {
     type,
     charId: raw.charId ? String(raw.charId) : '',
     initId: raw.initId ? String(raw.initId) : '',
+    controllerCharId: raw.controllerCharId ? String(raw.controllerCharId) : '',
     monsterName: raw.monsterName ? String(raw.monsterName).trim().slice(0, 80) : '',
     avatarDataUrl,
     hp: raw.hp !== undefined && raw.hp !== null && raw.hp !== '' ? Math.max(0, Number(raw.hp) || 0) : null,
@@ -362,10 +363,12 @@ export function syncBattlemapTokenVitals(token, rosterById = new Map(), initById
   const hp = r && r.hp !== undefined ? r.hp : (it && it.hp !== null && it.hp !== undefined ? it.hp : token.hp);
   const maxHp = r && r.maxHp !== undefined ? r.maxHp : (it && it.maxHp !== null && it.maxHp !== undefined ? it.maxHp : token.maxHp);
   const ac = r && r.ac !== undefined ? r.ac : (it && it.ac !== null && it.ac !== undefined ? it.ac : null);
+  const controllerCharId = (it && it.controllerCharId) || token.controllerCharId || '';
   return Object.assign({}, token, {
     hp: hp !== undefined ? hp : null,
     maxHp: maxHp !== undefined ? maxHp : null,
     ac,
+    controllerCharId,
     avatarDataUrl: (r && r.avatarDataUrl) ? r.avatarDataUrl : token.avatarDataUrl,
     conditions: (r && Array.isArray(r.conditions)) ? r.conditions : []
   });
