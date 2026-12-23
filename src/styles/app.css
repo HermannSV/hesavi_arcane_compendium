@@ -720,6 +720,57 @@
         min-width: 2.15rem;
       }
     }
+    .ui-toast {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.65rem;
+      max-width: min(92vw, 30rem);
+      padding: 0.5rem 0.75rem;
+      border-radius: 0.6rem;
+      border: 1px solid #10b981;
+      background-color: rgba(6, 78, 59, 0.96);
+      color: #d1fae5;
+      box-shadow: 0 14px 32px rgba(0, 0, 0, 0.5);
+      font-size: 0.75rem;
+      font-weight: 600;
+    }
+    .ui-toast.hidden {
+      display: none;
+    }
+    .ui-toast.is-warn {
+      border-color: #f59e0b;
+      background-color: rgba(69, 26, 3, 0.96);
+      color: #fef3c7;
+    }
+    .ui-toast.is-error {
+      border-color: #f43f5e;
+      background-color: rgba(76, 5, 25, 0.96);
+      color: #ffe4e6;
+    }
+    .ui-toast-close {
+      min-width: 1.5rem;
+      min-height: 1.5rem;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: 0.35rem;
+      font-size: 0.95rem;
+      line-height: 1;
+      opacity: 0.8;
+    }
+    .ui-toast-close:hover {
+      opacity: 1;
+      background-color: rgba(255, 255, 255, 0.12);
+    }
+    .ui-stat-abbr {
+      display: none;
+    }
+    .sheet-dual-columns .ui-stat-full {
+      display: none;
+    }
+    .sheet-dual-columns .ui-stat-abbr {
+      display: inline;
+    }
     .ui-sticky-footer {
       position: sticky;
       bottom: 0;
@@ -1580,10 +1631,37 @@
       border-color: var(--ddb-gold);
       background: var(--ddb-card-alt);
     }
+    .hesavi-vtt-tool-btn.is-open {
+      background: var(--ddb-card-alt);
+      border-color: var(--ddb-gold);
+      color: var(--ddb-gold);
+    }
     .hesavi-vtt-tool-btn.is-active {
       background: var(--ddb-red);
       border-color: var(--ddb-red);
-      color: #ffffff;
+      color: var(--ddb-accent-ink);
+    }
+    .hesavi-vtt-mobile-only {
+      display: none;
+    }
+    .hesavi-vtt-view-popover {
+      position: absolute;
+      right: 0;
+      top: calc(100% + 0.35rem);
+      z-index: 35;
+      min-width: 11rem;
+      padding: 0.35rem;
+      border-radius: 0.65rem;
+      background: var(--ddb-header-bg);
+      border: 1px solid var(--ddb-border);
+      box-shadow: 0 14px 30px rgba(0, 0, 0, 0.55);
+      display: flex;
+      flex-direction: column;
+      gap: 0.25rem;
+    }
+    .hesavi-vtt-view-popover button {
+      width: 100%;
+      justify-content: space-between;
     }
     .hesavi-vtt-overlay-badge {
       position: absolute;
@@ -1693,6 +1771,9 @@
       .hesavi-vtt-desktop-only {
         display: none;
       }
+      .hesavi-vtt-mobile-only {
+        display: inline-flex;
+      }
       .hesavi-vtt-toolbar {
         flex-wrap: nowrap;
         overflow-x: auto;
@@ -1700,6 +1781,9 @@
         scrollbar-width: none;
         gap: 0.3rem;
         padding-bottom: 0.1rem;
+        padding-right: 1rem;
+        -webkit-mask-image: linear-gradient(to right, #000 92%, transparent);
+        mask-image: linear-gradient(to right, #000 92%, transparent);
       }
       .hesavi-vtt-toolbar::-webkit-scrollbar {
         display: none;

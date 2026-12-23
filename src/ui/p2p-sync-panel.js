@@ -26,7 +26,7 @@ export const P2P_SYNC_STORAGE_KEY = 'dnd5e_companion_p2p_sync_v1';
 
 const uiState = {
   pairCode: '',
-  includeBooks: false,
+  includeBooks: true,
   statusState: 'idle',
   statusText: 'Ready (Zero Server)',
   qrSvg: '',
@@ -417,6 +417,8 @@ export async function startPersonalP2PSession(
       if (mySeq !== _sessionSeq) return;
       uiState.statusState = state;
       uiState.statusText = text;
+      globalThis.__hesaviP2pStatus = state;
+      if (app && typeof app.updateVaultStatusDomBadge === 'function') app.updateVaultStatusDomBadge();
       renderIntoCurrentRoot(app);
     }
   });
@@ -436,6 +438,7 @@ export async function stopPersonalP2PSession({ disableAutoReconnect = true, pers
   uiState.pairUrl = '';
   uiState.statusState = 'idle';
   uiState.statusText = 'Disconnected';
+  globalThis.__hesaviP2pStatus = 'idle';
   if (disableAutoReconnect && persist) {
     saveP2PSyncConfig({ pairCode: uiState.pairCode, includeBooks: uiState.includeBooks, enabled: false });
   }
@@ -482,11 +485,11 @@ function renderPanel(root, app) {
       <div class="flex flex-wrap items-start justify-between gap-2">
         <div class="space-y-0.5">
           <div class="flex items-center gap-2 flex-wrap">
-            <span class="px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-500/40 text-[10px] font-extrabold uppercase tracking-wider text-emerald-300">P2P &bull; Zero Server</span>
-            <h4 class="text-sm font-extrabold text-white">Device-to-Device Sync (No Account Needed)</h4>
+            <span class="px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-500/40 text-[10px] font-extrabold uppercase tracking-wider text-emerald-300">P2P &bull; No Account</span>
+            <h3 class="text-sm font-extrabold text-white">Live Device-to-Device Sync</h3>
           </div>
           <p class="text-xs text-slate-300 leading-relaxed">
-            Sync directly between your desktop, tablet, and phone using end-to-end encrypted WebRTC &amp; Yjs CRDTs. No logins, no servers.
+            Sync characters, campaigns, homebrew, and maps directly between your desktop, tablet, and phone over an encrypted peer link.
           </p>
         </div>
         <span class="hesavi-sync-pill ${pillCls}">${esc(uiState.statusText)}</span>
@@ -495,7 +498,7 @@ function renderPanel(root, app) {
       <div class="flex flex-col sm:flex-row gap-2">
         <input id="hesavi-p2p-code-input" type="text" aria-label="P2P room code" value="${esc(uiState.pairCode)}" placeholder="Room code (e.g. arcane-7x9k)" class="flex-1 h-9 px-3 rounded-lg bg-[#0e0e11] border border-[#323949] focus:border-emerald-400 focus:outline-none text-xs font-mono text-emerald-300 placeholder-slate-500" />
         <div class="flex items-center gap-1.5 shrink-0">
-          <button type="button" id="hesavi-p2p-gen-btn" class="h-9 px-2.5 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-[11px] font-bold text-amber-300 whitespace-nowrap">+ Code</button>
+          <button type="button" id="hesavi-p2p-gen-btn" class="h-9 px-2.5 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-[11px] font-bold text-amber-300 whitespace-nowrap">New Code</button>
           <button type="button" id="hesavi-p2p-start-btn" class="h-9 px-3.5 rounded-lg ddb-btn-primary text-xs font-extrabold whitespace-nowrap">${_activeRoom ? 'Stop Pair' : 'Start Pair'}</button>
         </div>
       </div>
@@ -517,13 +520,13 @@ function renderPanel(root, app) {
       ` : ''}
 
       <div class="pt-2 border-t border-[#2a303c] flex flex-wrap items-center gap-2">
-        <button type="button" id="hesavi-offline-toggle-btn" class="px-3 py-1.5 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-[11px] font-bold text-sky-300">Offline Local Wi-Fi / QR Handshake</button>
-        <button type="button" id="hesavi-snap-export-btn" class="px-3 py-1.5 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-[11px] font-bold text-slate-200">Export .hesavi-sync</button>
+        <button type="button" id="hesavi-offline-toggle-btn" class="px-3 py-1.5 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-[11px] font-bold text-sky-300">Offline Local Wi-Fi / QR</button>
+        <button type="button" id="hesavi-snap-export-btn" class="px-3 py-1.5 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-[11px] font-bold text-slate-200">Export Backup (.hesavi-sync)</button>
         <label class="px-3 py-1.5 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-[11px] font-bold text-slate-200 cursor-pointer">
-          Import .hesavi-sync
+          Import Backup
           <input id="hesavi-snap-import-input" type="file" accept=".hesavi-sync,.hesavi-campaign,.gz" class="sr-only" />
         </label>
-        <button type="button" id="hesavi-turn-toggle-btn" class="ml-auto px-2.5 py-1.5 rounded-lg bg-[#1b1f27] border border-[#323949] text-[11px] font-semibold text-slate-400 hover:text-white">TURN / ICE</button>
+        <button type="button" id="hesavi-turn-toggle-btn" class="ml-auto px-2.5 py-1.5 rounded-lg bg-[#1b1f27] border border-[#323949] text-[11px] font-semibold text-slate-400 hover:text-white">Network (TURN)</button>
       </div>
 
       ${uiState.offlineOpen ? `

@@ -67,8 +67,9 @@
   <div id="ui-tag-tooltip" role="tooltip" aria-hidden="true"></div>
 
   <!-- GENERAL TOAST NOTIFICATION -->
-  <div id="status-toast" role="status" aria-live="polite" aria-atomic="true" class="fixed top-20 left-1/2 -translate-x-1/2 z-50 hidden bg-emerald-900/95 border border-emerald-500 text-emerald-100 px-4 py-2 rounded-lg shadow-xl text-xs font-semibold">
-    Saved!
+  <div id="status-toast" role="status" aria-live="polite" aria-atomic="true" class="fixed top-20 left-1/2 -translate-x-1/2 z-50 hidden ui-toast is-success">
+    <span id="status-toast-text">Saved!</span>
+    <button type="button" onclick="hideStatusToast()" aria-label="Dismiss notification" class="ui-toast-close">&times;</button>
   </div>
 
   <!-- BOTTOM-RIGHT FLOATING DICE & GAME LOG STACK (OPENS VERTICALLY UPWARD FROM BUTTON) -->

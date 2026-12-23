@@ -1278,3 +1278,96 @@ test('Wave 1 UI ergonomics, a11y, draft safety, and 6-theme WCAG AA contrast', a
   }
 });
 
+test('Wave 2 UI declutter, toast tones, sync status, statblocks, presets, VTT toolbar, and modals', async () => {
+  const rawHtml = entryHtml;
+  const p2pJs = fs.readFileSync(new URL('../src/ui/p2p-sync-panel.js', import.meta.url), 'utf8');
+  const vttJs = fs.readFileSync(new URL('../src/features/battlemap/battlemap-view.js', import.meta.url), 'utf8');
+
+  // F7: semantic toast structure + dismiss button + error tone detection
+  assert.ok(rawHtml.includes('id="status-toast-text"') && rawHtml.includes('hideStatusToast()'), '#status-toast should support dismiss button and text span');
+  const inferMatch = appSrc.match(/function inferStatusToastTone\(msg, opts\)\s*\{[\s\S]*?\n\}/);
+  assert.ok(inferMatch, 'inferStatusToastTone helper should exist');
+  const toastCtx = {};
+  vm.runInNewContext(`${inferMatch[0]}\nglobalThis.infer = inferStatusToastTone;`, toastCtx);
+  assert.equal(toastCtx.infer('Saved hero!'), 'success');
+  assert.equal(toastCtx.infer('Error: Could not import file'), 'error');
+  assert.equal(toastCtx.infer('Setup needed: enter code'), 'warn');
+
+  // F9: P2P sync copy & includeBooks default aligned
+  assert.ok(p2pJs.includes('includeBooks: true'), 'P2P includeBooks should default to true like Arcane Vault');
+  assert.ok(!p2pJs.includes('WebRTC &amp; Yjs CRDTs'), 'Technical WebRTC/CRDT jargon should be simplified');
+  assert.ok(p2pJs.includes('New Code'), '+ Code should be renamed New Code');
+
+  // F10: Compendium monster details & Character Extras reuse renderMonsterStatblockHtml
+  const compMonsterFn = appSrc.match(/if \(kind === 'monster'\) \{[\s\S]*?\n  \}/);
+  assert.ok(compMonsterFn && compMonsterFn[0].includes('renderMonsterStatblockHtml(m)'), 'Compendium monster detail must reuse renderMonsterStatblockHtml');
+
+  // F11: Compendium landing drops redundant 4-tile KPI dashboard
+  const searchTabFn = appSrc.match(/function renderSearchTab\(opts\) \{[\s\S]*?\n\}/);
+  assert.ok(searchTabFn && !searchTabFn[0].includes('ui-kpi-grid'), 'Compendium landing should not duplicate actions in a 4-tile ui-kpi-grid');
+
+  // F12 & F13: Dual-col stat/sense classes + Gear & Notes preset + inline pane selectors
+  assert.ok(appCss.includes('.sheet-dual-columns .ui-stat-full') && appSrc.includes('ui-stat-abbr'));
+  assert.ok(appSrc.includes("label: 'Gear & Notes'") && !appSrc.includes("label: 'Resting'"));
+  assert.ok(appSrc.includes('id="sheet-left-pane-select"') && appSrc.includes('id="sheet-right-pane-select"'));
+
+  // F15: VTT toolbar uses .is-open for drawers/toggles, contextual Fog, and mobile View bar
+  assert.ok(vttJs.includes('id="vtt-btn-fog-mode"') && vttJs.includes('id="vtt-btn-view-menu"') && vttJs.includes('id="vtt-view-bar"'));
+
+  // F16: Homebrew Workshop & Spell Picker use centered .ui-sheet-modal-card without duplicate select
+  assert.ok(!appSrc.includes('Homebrew Category</label>'));
+  assert.ok(appSrc.includes('aria-label="Homebrew Workshop"') && appSrc.includes('aria-label="Compendium Spell Picker"'));
+
+  // F8 & F9 live boot check: Local-only hero hides amber Sync dot on Sheet; Settings shows Data, Storage & Backup
+  const elements = {};
+  const listeners = {};
+  const makeEl = (id) => {
+    if (!elements[id]) {
+      elements[id] = {
+        id, innerHTML: '', textContent: '', value: '', title: '', style: { setProperty() {} }, className: '',
+        classList: {
+          _set: new Set(),
+          toggle(c, f) { if (f === undefined) { this._set.has(c) ? this._set.delete(c) : this._set.add(c); } else if (f) this._set.add(c); else this._set.delete(c); },
+          add(c) { this._set.add(c); }, remove(c) { this._set.delete(c); }, contains(c) { return this._set.has(c); }
+        },
+        setAttribute() {}, removeAttribute() {}, getAttribute() { return ''; }, addEventListener() {}, querySelector() { return null; }, querySelectorAll() { return []; }
+      };
+    }
+    return elements[id];
+  };
+  [
+    'app-main', 'global-inline-drawers', 'bottom-right-drawers', 'search-side-panel-root',
+    'campaign-side-panel-root', 'sourcebooks-modal-root', 'sheet-edit-modal-root', 'ui-tag-tooltip',
+    'game-log-count-badge', 'btn-game-log', 'btn-quick-dice',
+    'nav-search', 'nav-characters', 'nav-campaign', 'nav-settings', 'header-title', 'header-subtitle',
+    'roll-toast', 'roll-toast-label', 'roll-toast-title', 'roll-toast-Formula', 'roll-toast-total', 'roll-toast-actions'
+  ].forEach(makeEl);
+  const storage = new Map();
+  const sandbox = {
+    console, setTimeout: () => 0, clearTimeout: () => {}, setInterval: () => 0, clearInterval: () => {},
+    Promise, Map, Set, URL, Blob, TextEncoder, TextDecoder, crypto: globalThis.crypto,
+    localStorage: { getItem: (k) => (storage.has(k) ? storage.get(k) : null), setItem: (k, v) => storage.set(k, String(v)), removeItem: (k) => storage.delete(k) },
+    navigator: { storage: { estimate: async () => ({ usage: 1000, quota: 1000000 }) } },
+    document: {
+      documentElement: makeEl('html'), body: makeEl('body'), activeElement: null,
+      getElementById: (id) => elements[id] || null, querySelector: () => null, querySelectorAll: () => [],
+      addEventListener: (ev, fn) => { (listeners['doc:' + ev] ||= []).push(fn); }
+    },
+    window: null
+  };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  sandbox.window.location = { protocol: 'https:', hostname: 'example.workers.dev' };
+  sandbox.window.addEventListener = (ev, fn) => { (listeners['win:' + ev] ||= []).push(fn); };
+  sandbox.window.matchMedia = () => ({ matches: false });
+  vm.createContext(sandbox);
+  vm.runInContext(combinedRuntimeScript, sandbox);
+  await Promise.all((listeners['win:DOMContentLoaded'] || []).map((fn) => fn()));
+
+  sandbox.switchMainTab('settings');
+  assert.ok(elements['app-main'].innerHTML.includes('Data, Storage &amp; Backup'), 'Settings should render Data, Storage & Backup meter');
+  vm.runInContext("state.characters = [validateCharacterSchema({ id: 'sync_h', name: 'Kael', classKey: 'fighter', raceKey: 'human', level: 2 })]; state.vaultSync.hasLocalUnpushedChanges = true;", sandbox);
+  sandbox.openCharacterSheet('sync_h');
+  assert.ok(!elements['app-main'].innerHTML.includes('id="sheet-manual-sync-btn"'), 'Pure-local hero sheet must not display misleading amber Sync button');
+});
+
