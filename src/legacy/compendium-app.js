@@ -7935,7 +7935,7 @@ function renderInlineSheetTopDrawer(ch, cls, sc, advEngine) {
           <button type="button" onclick="toggleSheetDrawer('hp')" class="px-2 py-0.5 rounded bg-[#232833] text-slate-300 hover:text-white font-bold">Collapse &#x25B4;</button>
         </div>
         <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
-          <input id="hp-change-input" type="number" min="1" value="5" class="w-full sm:w-28 px-3 py-2 rounded-lg bg-[#14171f] border border-[#323949] text-sm font-bold text-white text-center" />
+          <input id="hp-change-input" type="number" aria-label="Hit point amount" min="1" value="5" class="w-full sm:w-28 px-3 py-2 rounded-lg bg-[#14171f] border border-[#323949] text-sm font-bold text-white text-center" />
           <button type="button" onclick="applyHpChange('${ch.id}', 'heal')" class="flex-1 py-2 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 font-extrabold text-white">+ Heal HP</button>
           <button type="button" onclick="applyHpChange('${ch.id}', 'damage')" class="flex-1 py-2 px-3 rounded-lg bg-rose-600 hover:bg-rose-500 font-extrabold text-white">- Take Damage</button>
           <button type="button" onclick="applyHpChange('${ch.id}', 'temp')" class="flex-1 py-2 px-3 rounded-lg bg-sky-600 hover:bg-sky-500 font-extrabold text-white">Set Temp HP</button>
@@ -9234,12 +9234,14 @@ function uiSheetEditBtn(charId, section, label) {
 function openSheetEditModal(charId, section) {
   state.sheetEditModal = { charId, section, filter: '' };
   renderSheetEditModal();
+  focusModalRoot('sheet-edit-modal-root');
 }
 
 function closeSheetEditModal() {
   if (!state.sheetEditModal) return;
   state.sheetEditModal = null;
   renderSheetEditModal();
+  restoreModalFocus();
 }
 
 function updateSheetModalCharacter(charId, mutator) {
@@ -10078,9 +10080,9 @@ function renderGlobalInlineDrawers() {
           </div>
           ${isParty && isDM ? `
             <div class="flex flex-wrap items-center justify-between gap-1.5 pb-1.5 border-b border-[#2a303c] shrink-0">
-              <label class="inline-flex items-center gap-1.5 text-[10px] font-bold cursor-pointer ${privRolls ? 'text-amber-300' : 'text-slate-400'}">
+              <label class="inline-flex items-center gap-1.5 text-[10px] font-bold cursor-pointer ${privRolls ? 'text-amber-300' : 'text-slate-400'}" title="Hide DM rolls from players when checked">
                 <input type="checkbox" onchange="toggleCampaignDmPrivateRolls(this.checked)" ${privRolls ? 'checked' : ''} class="accent-[#c53131]" />
-                <span>${privRolls ? 'Private DM Rolls' : 'Share DM Rolls'}</span>
+                <span>Private DM Rolls</span>
               </label>
               ${partyItems.length > 0 ? (state.confirmClearPartyDice ? `
                 <div class="flex items-center gap-1">
@@ -10226,6 +10228,7 @@ function closeCampaignDrawer() {
   state.openSheetDrawer = null;
   const root = document.getElementById('campaign-side-panel-root');
   if (root) root.innerHTML = '';
+  restoreModalFocus();
 }
 
 function renderCampaignSidePanel() {
@@ -10333,6 +10336,7 @@ function openSearchSidePanel(opts) {
   renderSearchSidePanel();
   saveNavState();
   saveSessionViewState();
+  focusModalRoot('search-side-panel-root');
   setTimeout(() => {
     const inp = document.getElementById('global-search-input');
     if (inp) inp.focus();
@@ -10346,6 +10350,7 @@ function closeSearchSidePanel() {
   if (root) root.innerHTML = '';
   updateMainNavHighlight('characters');
   saveSessionViewState();
+  restoreModalFocus();
 }
 
 function renderSearchSidePanel() {
@@ -10376,7 +10381,69 @@ function renderSearchSidePanel() {
   `;
 }
 
+let _lastModalTriggerEl = null;
+function focusModalRoot(rootId) {
+  const root = document.getElementById(rootId);
+  if (!root) return;
+  const dialog = root.querySelector('[role="dialog"]');
+  if (!dialog) return;
+  if (!_lastModalTriggerEl && document.activeElement && typeof document.activeElement.focus === 'function') {
+    _lastModalTriggerEl = document.activeElement;
+  }
+  const focusable = dialog.querySelector('input:not([type="hidden"]):not([disabled]), select:not([disabled]), textarea:not([disabled]), button:not([disabled]), [tabindex="0"]');
+  if (focusable && !dialog.contains(document.activeElement)) {
+    setTimeout(() => { try { focusable.focus(); } catch (_) {} }, 20);
+  }
+}
+function restoreModalFocus() {
+  if (_lastModalTriggerEl && typeof _lastModalTriggerEl.focus === 'function' && document.contains(_lastModalTriggerEl)) {
+    try { _lastModalTriggerEl.focus(); } catch (_) {}
+  }
+  _lastModalTriggerEl = null;
+}
+function armInlineConfirm(btn, confirmText = 'Confirm?') {
+  if (!btn || !btn.dataset) return true;
+  if (btn.dataset.confirmArmed === '1') {
+    clearTimeout(Number(btn.dataset.confirmTimer || 0));
+    delete btn.dataset.confirmArmed;
+    return true;
+  }
+  const orig = btn.innerHTML;
+  btn.dataset.confirmArmed = '1';
+  btn.textContent = confirmText;
+  btn.dataset.confirmTimer = String(setTimeout(() => {
+    if (btn.dataset.confirmArmed === '1') {
+      delete btn.dataset.confirmArmed;
+      btn.innerHTML = orig;
+    }
+  }, 3500));
+  return false;
+}
+
 document.addEventListener('keydown', (e) => {
+  if (e.key === 'Tab') {
+    const activeDialog = document.querySelector('#sheet-edit-modal-root [role="dialog"], #sourcebooks-modal-root [role="dialog"], #campaign-side-panel-root [role="dialog"], #search-side-panel-root [role="dialog"]');
+    if (activeDialog) {
+      const items = [...activeDialog.querySelectorAll('button:not([disabled]), a[href], input:not([type="hidden"]):not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex="0"]')].filter(el => el.offsetParent !== null);
+      if (items.length > 0) {
+        const first = items[0];
+        const last = items[items.length - 1];
+        if (e.shiftKey && (document.activeElement === first || !activeDialog.contains(document.activeElement))) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
+      return;
+    }
+  }
+  if ((e.key === 'Enter' || e.key === ' ') && e.target && e.target.getAttribute && e.target.getAttribute('role') === 'button' && e.target.tagName !== 'BUTTON' && e.target.tagName !== 'A') {
+    e.preventDefault();
+    e.target.click();
+    return;
+  }
   if (e.key === 'Escape' && state && state.sheetEditModal) {
     closeSheetEditModal();
     return;
@@ -10413,9 +10480,6 @@ function switchMainTab(tab) {
   state.activeTab = tab;
   if (tab === 'settings') {
     refreshStorageEstimate();
-  }
-  if (tab !== 'characters') {
-    state.builder = null;
   }
   updateMainNavHighlight(tab);
   renderApp();
@@ -10674,6 +10738,7 @@ function renderTabIntroBannerHtml({ eyebrow, title, allowHtmlTitle = false, titl
 function openSourcebooksModal() {
   state.sourcebooksModalOpen = true;
   renderSourcebooksModal();
+  focusModalRoot('sourcebooks-modal-root');
 }
 
 function closeSourcebooksModal() {
@@ -10683,6 +10748,7 @@ function closeSourcebooksModal() {
   state.confirmBulkDeleteBooks = false;
   const root = document.getElementById('sourcebooks-modal-root');
   if (root) root.innerHTML = '';
+  restoreModalFocus();
 }
 
 function renderSourcebooksModal() {
@@ -11711,7 +11777,7 @@ function renderCompendiumCategorySummaryHtml(inDrawer) {
   const collapsed = isContainerCollapsed('compendium_categories');
   return `
     <div class="ddb-card overflow-hidden">
-      <div class="ui-disclosure-head ${collapsed ? 'is-collapsed' : ''}" onclick="toggleContainerCollapse('compendium_categories')">
+      <div class="ui-disclosure-head ${collapsed ? 'is-collapsed' : ''}" role="button" tabindex="0" onclick="toggleContainerCollapse('compendium_categories')">
         <div class="flex items-center gap-2 min-w-0 flex-wrap">
           <h2 class="text-xs font-extrabold uppercase tracking-wider text-white">Compendium Categories</h2>
           ${activeCatId !== 'all' ? `<span class="ui-chip border-amber-500/40 text-amber-300">${escHtml(activeCatObj.label)}</span>` : ''}
@@ -12016,7 +12082,7 @@ function renderSearchTab(opts) {
 
         <div class="flex items-center gap-2">
           <div class="relative flex-1 min-w-0">
-            <input id="global-search-input" type="text" value="${escHtml(state.globalSearchQuery)}" oninput="updateGlobalSearch(this.value)" placeholder="Search compendium..." class="w-full h-10 pl-9 pr-8 rounded-xl bg-[#14171f] border border-[#323949] focus:border-[#c53131] text-xs sm:text-sm text-white placeholder-slate-400" />
+            <input id="global-search-input" type="text" aria-label="Search compendium" value="${escHtml(state.globalSearchQuery)}" oninput="updateGlobalSearch(this.value)" placeholder="Search compendium..." class="w-full h-10 pl-9 pr-8 rounded-xl bg-[#14171f] border border-[#323949] focus:border-[#c53131] text-xs sm:text-sm text-white placeholder-slate-400" />
             <svg class="w-4 h-4 text-slate-400 absolute left-3 top-3" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
             <button id="global-search-clear-btn" type="button" onclick="updateGlobalSearch('', true)" aria-label="Clear search" class="absolute right-2.5 top-2 text-slate-400 hover:text-white text-base font-bold px-1 ${state.globalSearchQuery ? '' : 'hidden'}">&times;</button>
           </div>
@@ -13040,7 +13106,7 @@ function renderInlineCompendiumDetails(r) {
           <span class="text-[10px] text-slate-400">Source: ${escHtml(it.source)}</span>
           <div class="flex items-center gap-1.5 flex-wrap">
             <button type="button" onclick="event.stopPropagation(); copyItemByNameToRoll20('${escJsAttr(it.name)}')" class="px-2.5 py-1 rounded bg-[#c53131] hover:bg-[#df3b3b] text-[11px] font-bold text-white transition-colors">Copy to R20</button>
-            ${it.isHomebrew ? `<button type="button" onclick="openHomebrewCreatorModal('item', '${escJsAttr(it.key)}')" class="px-2.5 py-1 rounded bg-[#232833] hover:bg-[#2e3543] border border-amber-500/50 text-[11px] font-bold text-amber-300">Edit Homebrew</button><button type="button" onclick="deleteHomebrewEntry('items', '${escJsAttr(it.key)}')" class="px-2.5 py-1 rounded bg-rose-950 hover:bg-rose-800 border border-rose-700 text-[11px] font-bold text-rose-200">Delete</button>` : ''}
+            ${it.isHomebrew ? `<button type="button" onclick="openHomebrewCreatorModal('item', '${escJsAttr(it.key)}')" class="px-2.5 py-1 rounded bg-[#232833] hover:bg-[#2e3543] border border-amber-500/50 text-[11px] font-bold text-amber-300">Edit Homebrew</button><button type="button" onclick="if(!armInlineConfirm(this))return; deleteHomebrewEntry('items', '${escJsAttr(it.key)}')" class="px-2.5 py-1 rounded bg-rose-950 hover:bg-rose-800 border border-rose-700 text-[11px] font-bold text-rose-200">Delete</button>` : ''}
             ${ch ? `<button type="button" onclick="addItemToChar('${escJsAttr(ch.id)}', '${escJsAttr(it.name)}')" class="px-3 py-1 rounded ddb-btn-primary text-[11px] font-bold">+ Add to ${escHtml(ch.name)}'s Inventory</button>` : ''}
           </div>
         </div>
@@ -13058,7 +13124,7 @@ function renderInlineCompendiumDetails(r) {
           <span class="text-[10px] text-slate-400">Source: ${escHtml(f.source)}</span>
           <div class="flex items-center gap-1.5 flex-wrap">
             <button type="button" onclick="event.stopPropagation(); copyToRoll20(formatRoll20Macro('${escJsAttr(f.name)}', {'Description': '${escJsAttr(f.description)}'}, 'feature'))" class="px-2.5 py-1 rounded bg-[#c53131] hover:bg-[#df3b3b] text-[11px] font-bold text-white transition-colors">Copy to R20</button>
-            ${f.isHomebrew ? `<button type="button" onclick="openHomebrewCreatorModal('feat', '${escJsAttr(f.key)}')" class="px-2.5 py-1 rounded bg-[#232833] hover:bg-[#2e3543] border border-amber-500/50 text-[11px] font-bold text-amber-300">Edit Homebrew</button><button type="button" onclick="deleteHomebrewEntry('feats', '${escJsAttr(f.key)}')" class="px-2.5 py-1 rounded bg-rose-950 hover:bg-rose-800 border border-rose-700 text-[11px] font-bold text-rose-200">Delete</button>` : ''}
+            ${f.isHomebrew ? `<button type="button" onclick="openHomebrewCreatorModal('feat', '${escJsAttr(f.key)}')" class="px-2.5 py-1 rounded bg-[#232833] hover:bg-[#2e3543] border border-amber-500/50 text-[11px] font-bold text-amber-300">Edit Homebrew</button><button type="button" onclick="if(!armInlineConfirm(this))return; deleteHomebrewEntry('feats', '${escJsAttr(f.key)}')" class="px-2.5 py-1 rounded bg-rose-950 hover:bg-rose-800 border border-rose-700 text-[11px] font-bold text-rose-200">Delete</button>` : ''}
             ${ch ? `<button type="button" onclick="addFeatToChar('${escJsAttr(ch.id)}', '${escJsAttr(f.key)}')" class="px-3 py-1 rounded ddb-btn-primary text-[11px] font-bold">+ Add Feat to ${escHtml(ch.name)}</button>` : ''}
           </div>
         </div>
@@ -13125,7 +13191,7 @@ function renderInlineCompendiumDetails(r) {
         <div class="flex flex-wrap items-center justify-between gap-2 pt-0.5">
           <span class="text-[10px] text-slate-400">Challenge Rating: ${escHtml(m.cr)} &bull; Source: ${escHtml(m.source)}</span>
           <div class="flex items-center gap-1.5">
-            ${m.isHomebrew ? `<button type="button" onclick="openHomebrewCreatorModal('monster', '${escJsAttr(m.key || m.name)}')" class="px-2.5 py-1 rounded bg-[#232833] hover:bg-[#2e3543] border border-amber-500/50 text-[11px] font-bold text-amber-300">Edit Homebrew</button><button type="button" onclick="deleteHomebrewEntry('monsters', '${escJsAttr(m.key || m.name)}')" class="px-2.5 py-1 rounded bg-rose-950 hover:bg-rose-800 border border-rose-700 text-[11px] font-bold text-rose-200">Delete</button>` : ''}
+            ${m.isHomebrew ? `<button type="button" onclick="openHomebrewCreatorModal('monster', '${escJsAttr(m.key || m.name)}')" class="px-2.5 py-1 rounded bg-[#232833] hover:bg-[#2e3543] border border-amber-500/50 text-[11px] font-bold text-amber-300">Edit Homebrew</button><button type="button" onclick="if(!armInlineConfirm(this))return; deleteHomebrewEntry('monsters', '${escJsAttr(m.key || m.name)}')" class="px-2.5 py-1 rounded bg-rose-950 hover:bg-rose-800 border border-rose-700 text-[11px] font-bold text-rose-200">Delete</button>` : ''}
             ${ch ? `<button type="button" onclick="addCreatureToChar('${escJsAttr(ch.id)}', '${escJsAttr(m.name)}')" class="px-3 py-1 rounded ddb-btn-primary text-[11px] font-bold">+ Attach to ${escHtml(ch.name)} (Extras)</button>` : ''}
           </div>
         </div>
@@ -13500,7 +13566,7 @@ function renderGlobalSearchResults() {
         const sp = r.spellObj;
         const expanded = isSpellExpanded(sp.key, 'search');
         return `
-          <div onclick="toggleSpellExpand('${escJsAttr(sp.key)}', 'search')" class="ddb-card p-3 hover:border-[#c53131] cursor-pointer transition-colors ${expanded ? 'border-[#c53131]/70 bg-[#1f242d]' : ''}">
+          <div role="button" tabindex="0" onclick="toggleSpellExpand('${escJsAttr(sp.key)}', 'search')" class="ddb-card p-3 hover:border-[#c53131] cursor-pointer transition-colors ${expanded ? 'border-[#c53131]/70 bg-[#1f242d]' : ''}">
             <div class="flex items-center justify-between gap-3">
               <div class="min-w-0 flex-1">
                 <div class="flex items-center gap-2 flex-wrap">
@@ -13520,7 +13586,7 @@ function renderGlobalSearchResults() {
       const safeKey = String(r.key || r.title).replace(/'/g, "\\x27");
       const expanded = isCompendiumExpanded(r.kind, r.key || r.title);
       return `
-        <div onclick="toggleCompendiumExpand('${r.kind}', '${safeKey}')" class="ddb-card p-3 hover:border-[#c53131] cursor-pointer transition-colors ${expanded ? 'border-[#c53131]/70 bg-[#1f242d]' : ''} ${r.isHomebrew ? 'border-amber-500/40' : ''}">
+        <div role="button" tabindex="0" onclick="toggleCompendiumExpand('${r.kind}', '${safeKey}')" class="ddb-card p-3 hover:border-[#c53131] cursor-pointer transition-colors ${expanded ? 'border-[#c53131]/70 bg-[#1f242d]' : ''} ${r.isHomebrew ? 'border-amber-500/40' : ''}">
           <div class="flex items-center justify-between gap-3">
             <div class="min-w-0 flex-1">
               <div class="flex items-center gap-2 flex-wrap">
@@ -13799,7 +13865,7 @@ function showSpellModal(spellKey) {
     </div>
   `;
   const footer = `
-    ${sp.isHomebrew ? `<button type="button" onclick="openHomebrewCreatorModal('spell', '${escJsAttr(sp.key)}')" class="px-3 py-1.5 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-amber-500/50 text-xs font-bold text-amber-300">Edit Homebrew</button><button type="button" onclick="deleteHomebrewEntry('spells', '${escJsAttr(sp.key)}')" class="px-3 py-1.5 rounded-lg bg-rose-950 hover:bg-rose-800 border border-rose-700 text-xs font-bold text-rose-200">Delete</button>` : ''}
+    ${sp.isHomebrew ? `<button type="button" onclick="openHomebrewCreatorModal('spell', '${escJsAttr(sp.key)}')" class="px-3 py-1.5 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-amber-500/50 text-xs font-bold text-amber-300">Edit Homebrew</button><button type="button" onclick="if(!armInlineConfirm(this))return; deleteHomebrewEntry('spells', '${escJsAttr(sp.key)}')" class="px-3 py-1.5 rounded-lg bg-rose-950 hover:bg-rose-800 border border-rose-700 text-xs font-bold text-rose-200">Delete</button>` : ''}
     ${ch ? `<button type="button" onclick="addSpellToChar('${escJsAttr(ch.id)}', '${escJsAttr(sp.key)}')" class="px-3.5 py-1.5 rounded-lg ddb-btn-primary text-xs font-bold">+ Add to ${escHtml(ch.name)}</button>` : ''}
     <button type="button" onclick="closeModal()" class="px-4 py-1.5 rounded-lg bg-[#262b36] hover:bg-[#323846] text-xs font-semibold text-slate-200">Close</button>
   `;
@@ -13827,7 +13893,7 @@ function showItemModalByName(itemName) {
     </div>
   `;
   const footer = `
-    ${it.isHomebrew ? `<button type="button" onclick="openHomebrewCreatorModal('item', '${escJsAttr(it.key)}')" class="px-3 py-1.5 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-amber-500/50 text-xs font-bold text-amber-300">Edit Homebrew</button><button type="button" onclick="deleteHomebrewEntry('items', '${escJsAttr(it.key)}')" class="px-3 py-1.5 rounded-lg bg-rose-950 hover:bg-rose-800 border border-rose-700 text-xs font-bold text-rose-200">Delete</button>` : ''}
+    ${it.isHomebrew ? `<button type="button" onclick="openHomebrewCreatorModal('item', '${escJsAttr(it.key)}')" class="px-3 py-1.5 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-amber-500/50 text-xs font-bold text-amber-300">Edit Homebrew</button><button type="button" onclick="if(!armInlineConfirm(this))return; deleteHomebrewEntry('items', '${escJsAttr(it.key)}')" class="px-3 py-1.5 rounded-lg bg-rose-950 hover:bg-rose-800 border border-rose-700 text-xs font-bold text-rose-200">Delete</button>` : ''}
     ${ch ? `<button type="button" onclick="addItemToChar('${escJsAttr(ch.id)}', '${escJsAttr(it.name)}')" class="px-3.5 py-1.5 rounded-lg ddb-btn-primary text-xs font-bold">+ Add to ${escHtml(ch.name)}'s Inventory</button>` : ''}
     <button type="button" onclick="closeModal()" class="px-4 py-1.5 rounded-lg bg-[#262b36] hover:bg-[#323846] text-xs font-semibold text-slate-200">Close</button>
   `;
@@ -13847,7 +13913,7 @@ function showFeatModal(featKey) {
     </div>
   `;
   const footer = `
-    ${f.isHomebrew ? `<button type="button" onclick="openHomebrewCreatorModal('feat', '${escJsAttr(f.key)}')" class="px-3 py-1.5 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-amber-500/50 text-xs font-bold text-amber-300">Edit Homebrew</button><button type="button" onclick="deleteHomebrewEntry('feats', '${escJsAttr(f.key)}')" class="px-3 py-1.5 rounded-lg bg-rose-950 hover:bg-rose-800 border border-rose-700 text-xs font-bold text-rose-200">Delete</button>` : ''}
+    ${f.isHomebrew ? `<button type="button" onclick="openHomebrewCreatorModal('feat', '${escJsAttr(f.key)}')" class="px-3 py-1.5 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-amber-500/50 text-xs font-bold text-amber-300">Edit Homebrew</button><button type="button" onclick="if(!armInlineConfirm(this))return; deleteHomebrewEntry('feats', '${escJsAttr(f.key)}')" class="px-3 py-1.5 rounded-lg bg-rose-950 hover:bg-rose-800 border border-rose-700 text-xs font-bold text-rose-200">Delete</button>` : ''}
     ${ch ? `<button type="button" onclick="addFeatToChar('${escJsAttr(ch.id)}', '${escJsAttr(f.key)}')" class="px-3.5 py-1.5 rounded-lg ddb-btn-primary text-xs font-bold">+ Add Feat to ${escHtml(ch.name)}</button>` : ''}
     <button type="button" onclick="closeModal()" class="px-4 py-1.5 rounded-lg bg-[#262b36] hover:bg-[#323846] text-xs font-semibold text-slate-200">Close</button>
   `;
@@ -14237,7 +14303,7 @@ function showMonsterModal(monsterName) {
   const ch = getActiveOrFirstChar();
   const body = renderMonsterStatblockHtml(m);
   const footer = `
-    ${m.isHomebrew ? `<button type="button" onclick="openHomebrewCreatorModal('monster', '${escJsAttr(m.key || m.name)}')" class="px-3 py-1.5 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-amber-500/50 text-xs font-bold text-amber-300">Edit Homebrew</button><button type="button" onclick="deleteHomebrewEntry('monsters', '${escJsAttr(m.key || m.name)}')" class="px-3 py-1.5 rounded-lg bg-rose-950 hover:bg-rose-800 border border-rose-700 text-xs font-bold text-rose-200">Delete</button>` : ''}
+    ${m.isHomebrew ? `<button type="button" onclick="openHomebrewCreatorModal('monster', '${escJsAttr(m.key || m.name)}')" class="px-3 py-1.5 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-amber-500/50 text-xs font-bold text-amber-300">Edit Homebrew</button><button type="button" onclick="if(!armInlineConfirm(this))return; deleteHomebrewEntry('monsters', '${escJsAttr(m.key || m.name)}')" class="px-3 py-1.5 rounded-lg bg-rose-950 hover:bg-rose-800 border border-rose-700 text-xs font-bold text-rose-200">Delete</button>` : ''}
     ${ch ? `<button type="button" onclick="addCreatureToChar('${escJsAttr(ch.id)}', '${escJsAttr(m.name)}')" class="px-3.5 py-1.5 rounded-lg ddb-btn-primary text-xs font-bold">+ Attach to ${escHtml(ch.name)} (Extras)</button>` : ''}
     <button type="button" onclick="window._openMonsterModalName=null; closeModal()" class="px-4 py-1.5 rounded-lg bg-[#262b36] hover:bg-[#323846] text-xs font-semibold text-slate-200">Close</button>
   `;
@@ -14554,7 +14620,7 @@ function renderCharacterListCards() {
         return `
           <div class="ddb-card overflow-hidden ${isCharSelected ? 'border-[#c53131] bg-[#c53131]/10' : 'hover:border-[#c53131]'} transition-colors">
             <div class="p-2.5 sm:p-3.5 flex items-center justify-between gap-2">
-              <div class="flex items-center gap-2.5 min-w-0 flex-1 cursor-pointer" onclick="openCharacterSheet('${safeChId}')">
+              <div class="flex items-center gap-2.5 min-w-0 flex-1 cursor-pointer" role="button" tabindex="0" onclick="openCharacterSheet('${safeChId}')">
                 ${state.charRosterManage ? `
                   <input type="checkbox" ${isCharSelected ? 'checked' : ''} onchange="toggleSelectCharacter('${safeChId}')" onclick="event.stopPropagation()" class="w-4 h-4 rounded accent-[#c53131] shrink-0 cursor-pointer" aria-label="Select ${escHtml(ch.name)}" />
                 ` : ''}
@@ -14891,24 +14957,24 @@ function renderBuilderView() {
         </div>
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
-            <label class="text-xs font-semibold text-slate-300">Character Name *</label>
-            <input id="builder-char-name-input" type="text" value="${escHtml(ch.name)}" oninput="state.builder.char.name=this.value" placeholder="e.g. Kylian, Emen Bron..." class="w-full mt-1 px-3 py-2 rounded-lg bg-[#14171f] border border-[#323949] focus:border-[#c53131] focus:outline-none text-sm text-white" />
+            <label for="builder-char-name-input" class="text-xs font-semibold text-slate-300">Character Name *</label>
+            <input id="builder-char-name-input" name="characterName" type="text" value="${escHtml(ch.name)}" oninput="state.builder.char.name=this.value" placeholder="e.g. Kylian, Emen Bron..." class="w-full mt-1 px-3 py-2 rounded-lg bg-[#14171f] border border-[#323949] focus:border-[#c53131] focus:outline-none text-sm text-white" />
           </div>
           <div>
-            <label class="text-xs font-semibold text-slate-300">Character Level (1–20)</label>
-            <select onchange="onBuilderLevelChange(parseInt(this.value,10))" class="w-full mt-1 px-3 py-2 rounded-lg bg-[#14171f] border border-[#323949] text-sm text-white">
+            <label for="builder-char-level-select" class="text-xs font-semibold text-slate-300">Character Level (1–20)</label>
+            <select id="builder-char-level-select" name="characterLevel" onchange="onBuilderLevelChange(parseInt(this.value,10))" class="w-full mt-1 px-3 py-2 rounded-lg bg-[#14171f] border border-[#323949] text-sm text-white">
               ${Array.from({length: 20}, (_, i) => i + 1).map(lvl => `
                 <option value="${lvl}" ${Number(ch.level) === lvl ? 'selected' : ''}>Level ${lvl} (Proficiency +${getProfBonus(lvl)})</option>
               `).join('')}
             </select>
           </div>
           <div>
-            <label class="text-xs font-semibold text-slate-300">Campaign / Party Name (Optional)</label>
-            <input id="builder-char-campaign-input" type="text" value="${escHtml(ch.campaign)}" oninput="state.builder.char.campaign=this.value" placeholder="e.g. Hanging with the Gnomies | Campaign 1" class="w-full mt-1 px-3 py-2 rounded-lg bg-[#14171f] border border-[#323949] text-sm text-white" />
+            <label for="builder-char-campaign-input" class="text-xs font-semibold text-slate-300">Campaign / Party Name (Optional)</label>
+            <input id="builder-char-campaign-input" name="campaignName" type="text" value="${escHtml(ch.campaign)}" oninput="state.builder.char.campaign=this.value" placeholder="e.g. Hanging with the Gnomies | Campaign 1" class="w-full mt-1 px-3 py-2 rounded-lg bg-[#14171f] border border-[#323949] text-sm text-white" />
           </div>
           <div>
-            <label class="text-xs font-semibold text-slate-300">Alignment</label>
-            <select onchange="state.builder.char.alignment=this.value" class="w-full mt-1 px-3 py-2 rounded-lg bg-[#14171f] border border-[#323949] text-sm text-white">
+            <label for="builder-char-alignment-select" class="text-xs font-semibold text-slate-300">Alignment</label>
+            <select id="builder-char-alignment-select" name="alignment" onchange="state.builder.char.alignment=this.value" class="w-full mt-1 px-3 py-2 rounded-lg bg-[#14171f] border border-[#323949] text-sm text-white">
               ${['Lawful Good', 'Neutral Good', 'Chaotic Good', 'Lawful Neutral', 'True Neutral', 'Chaotic Neutral', 'Lawful Evil', 'Neutral Evil', 'Chaotic Evil', 'Unaligned'].map(al => `
                 <option value="${al}" ${ch.alignment === al ? 'selected' : ''}>${al}</option>
               `).join('')}
@@ -15491,7 +15557,7 @@ function renderBuilderView() {
 
       <div class="ui-sticky-footer flex items-center justify-between gap-2">
         <div class="flex items-center gap-2 min-w-0">
-          <button type="button" onclick="cancelCharacterBuilder()" class="h-9 px-3 rounded-xl bg-[#232833] hover:bg-[#2e3543] border border-[#323949] text-xs font-bold text-slate-300 shrink-0">Cancel</button>
+          <button type="button" onclick="if((state.builder && (state.builder.step > 1 || (state.builder.char && state.builder.char.name && state.builder.char.name.trim()))) && !armInlineConfirm(this, 'Discard?')) return; cancelCharacterBuilder();" class="h-9 px-3 rounded-xl bg-[#232833] hover:bg-[#2e3543] border border-[#323949] text-xs font-bold text-slate-300 shrink-0">Cancel</button>
           <span class="hidden sm:inline text-[11px] text-slate-400 truncate">Lvl ${ch.level} ${escHtml(formatCharacterClassSummary(ch))}</span>
         </div>
         <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
@@ -17787,7 +17853,7 @@ function renderCharacterSheetView(ch, opts) {
         </div>
 
         <div class="ddb-card p-3 sm:p-4 space-y-2.5">
-          <div onclick="toggleContainerCollapse('sec_saves')" class="flex items-center justify-between gap-2 border-b border-[#2a303c] pb-2 collapsible-header">
+          <div onclick="toggleContainerCollapse('sec_saves')" class="flex items-center justify-between gap-2 border-b border-[#2a303c] pb-2 collapsible-header" role="button" tabindex="0">
             <span class="text-xs font-extrabold uppercase tracking-wider text-white">Saving Throws</span>
             <div class="flex items-center gap-1.5 shrink-0">
               <button type="button" onclick="event.stopPropagation(); openAdvDisInspectorModal('${ch.id}')" class="text-[11px] font-bold text-amber-400 hover:underline mr-1"><span class="sm:hidden">Adv/Dis</span><span class="hidden sm:inline">Logic Breakdown</span></button>
@@ -17807,7 +17873,7 @@ function renderCharacterSheetView(ch, opts) {
               return `
                 <button type="button" onclick="rollDiceExpr('${ab.name} Save', 'Saving Throw', 20, 1, ${saveMod}, '${svNode.state}', '${escJsAttr(svReason)}')" class="ddb-card-alt h-10 px-2.5 sm:px-3 flex items-center justify-between gap-1.5 hover:border-[#c53131] transition-all">
                   <div class="flex items-center gap-1.5 sm:gap-2 min-w-0">
-                    <span class="prof-dot ${isSaveProf ? 'active' : ''} shrink-0"></span>
+                    <span class="prof-dot ${isSaveProf ? 'active' : ''} shrink-0" title="${isSaveProf ? 'Proficient' : 'Not proficient'}"><span class="sr-only">${isSaveProf ? 'Proficient' : 'Not proficient'}</span></span>
                     <span class="text-xs font-extrabold uppercase tracking-wider text-white truncate">
                       <span class="sm:hidden">${ab.key}</span>
                       <span class="hidden sm:inline">${escHtml(ab.name)}</span>
@@ -17832,7 +17898,7 @@ function renderCharacterSheetView(ch, opts) {
         </div>
 
         <div class="ddb-card p-3 sm:p-4 space-y-2.5">
-          <div onclick="toggleContainerCollapse('sec_senses')" class="flex items-center justify-between gap-2 border-b border-[#2a303c] pb-2 collapsible-header">
+          <div onclick="toggleContainerCollapse('sec_senses')" class="flex items-center justify-between gap-2 border-b border-[#2a303c] pb-2 collapsible-header" role="button" tabindex="0">
             <div class="text-xs font-extrabold uppercase tracking-wider text-white truncate">Senses <span class="text-[10px] font-normal text-slate-400 hidden sm:inline">(Includes +5/-5 Passive Adv/Dis &amp; Observant)</span></div>
             <div class="flex items-center gap-1.5 shrink-0">
               ${uiSheetEditBtn(ch.id, 'senses', 'Senses')}
@@ -17894,7 +17960,7 @@ function renderCharacterSheetView(ch, opts) {
         </div>
 
         <div class="ddb-card p-3 sm:p-4 space-y-2.5">
-          <div onclick="toggleContainerCollapse('sec_proficiencies')" class="flex items-center justify-between gap-2 border-b border-[#2a303c] pb-2 collapsible-header">
+          <div onclick="toggleContainerCollapse('sec_proficiencies')" class="flex items-center justify-between gap-2 border-b border-[#2a303c] pb-2 collapsible-header" role="button" tabindex="0">
             <span class="text-xs font-extrabold uppercase tracking-wider text-white truncate">Proficiency &amp; Training</span>
             <div class="flex items-center gap-1.5 shrink-0">
               <span class="px-2 py-0.5 rounded bg-[#14171f] border border-[#323949] text-[11px] font-extrabold text-amber-400">Prof +${prof}</span>
@@ -17932,7 +17998,7 @@ function renderCharacterSheetView(ch, opts) {
         </div>
 
         <div class="ddb-card p-3 sm:p-4 space-y-2">
-          <div onclick="toggleContainerCollapse('sec_background')" class="flex items-center justify-between gap-2 border-b border-[#2a303c] pb-2 collapsible-header">
+          <div onclick="toggleContainerCollapse('sec_background')" class="flex items-center justify-between gap-2 border-b border-[#2a303c] pb-2 collapsible-header" role="button" tabindex="0">
             <span class="text-xs font-extrabold uppercase tracking-wider text-white truncate">Background: ${escHtml(formatCleanName(bg.name))}</span>
             <div class="flex items-center gap-1.5 shrink-0">
               ${uiSheetEditBtn(ch.id, 'background', 'Background')}
@@ -17977,7 +18043,7 @@ function renderCharacterSheetView(ch, opts) {
               <div class="px-2.5 sm:px-4 py-2 flex items-center justify-between gap-1.5 sm:gap-2 hover:bg-[#232833]/60 transition-colors">
                 <div class="flex items-center gap-2 min-w-0 flex-1">
                   <button type="button" onclick="cycleSheetSkillProf('${ch.id}', '${sk.name}')" class="w-8 sm:w-10 h-7 flex items-center gap-1 text-left shrink-0" title="Cycle None -> Proficient -> Expertise">
-                    <span class="prof-dot ${isExp ? 'expertise' : (isProf ? 'active' : '')}"></span>
+                    <span class="prof-dot ${isExp ? 'expertise' : (isProf ? 'active' : '')}" title="${isExp ? 'Expertise' : (isProf ? 'Proficient' : 'Not proficient')}"><span class="sr-only">${isExp ? 'Expertise' : (isProf ? 'Proficient' : 'Not proficient')}</span></span>
                     <span class="text-[10px] font-bold text-slate-400">${isExp ? 'E' : (isProf ? 'P' : '')}</span>
                   </button>
                   <span class="w-8 text-[11px] sm:text-xs font-bold text-slate-400 shrink-0">${sk.ability}</span>
@@ -18125,7 +18191,7 @@ function renderCharacterSheetView(ch, opts) {
         </div>
 
         <div class="ddb-card p-2.5 sm:p-3 space-y-2">
-          <div onclick="toggleContainerCollapse('sec_saves_compact')" class="flex items-center justify-between gap-2 border-b border-[#2a303c] pb-1.5 collapsible-header">
+          <div onclick="toggleContainerCollapse('sec_saves_compact')" class="flex items-center justify-between gap-2 border-b border-[#2a303c] pb-1.5 collapsible-header" role="button" tabindex="0">
             <span class="text-[11px] font-extrabold uppercase tracking-wider text-white truncate">Saving Throws</span>
             <div class="flex items-center gap-1.5 shrink-0">
               <button type="button" onclick="event.stopPropagation(); openAdvDisInspectorModal('${ch.id}')" class="text-[10px] font-bold text-amber-400 hover:underline shrink-0 mr-0.5">Adv/Dis</button>
@@ -18145,7 +18211,7 @@ function renderCharacterSheetView(ch, opts) {
                 return `
                   <button type="button" onclick="rollDiceExpr('${ab.name} Save', 'Saving Throw', 20, 1, ${saveMod}, '${svNode.state}', '${escJsAttr(svReason)}')" class="ddb-card-alt h-8 px-2.5 flex items-center justify-between gap-1 hover:border-[#c53131] transition-all overflow-hidden" title="Roll ${escHtml(ab.name)} Saving Throw">
                     <div class="flex items-center gap-1 min-w-0">
-                      <span class="prof-dot ${isSaveProf ? 'active' : ''} shrink-0"></span>
+                      <span class="prof-dot ${isSaveProf ? 'active' : ''} shrink-0" title="${isSaveProf ? 'Proficient' : 'Not proficient'}"><span class="sr-only">${isSaveProf ? 'Proficient' : 'Not proficient'}</span></span>
                       <span class="text-[11px] font-extrabold uppercase text-white">${ab.key}</span>
                     </div>
                     <span class="text-xs font-extrabold text-amber-400 shrink-0">${fmtMod(saveMod)}</span>
@@ -18158,13 +18224,13 @@ function renderCharacterSheetView(ch, opts) {
 
         ${showWeaponsSection ? `
         <div class="ddb-card p-3 sm:p-4 space-y-2.5">
-          <div onclick="toggleContainerCollapse('sec_weapon_attacks')" class="flex items-center justify-between gap-2 border-b border-[#2a303c] pb-2 collapsible-header">
+          <div onclick="toggleContainerCollapse('sec_weapon_attacks')" class="flex items-center justify-between gap-2 border-b border-[#2a303c] pb-2 collapsible-header" role="button" tabindex="0">
             <div class="flex items-center gap-1.5 sm:gap-2 min-w-0">
               <span class="text-xs font-extrabold uppercase tracking-wider text-white truncate">${activeFilter === 'Bonus Action' ? 'Off-Hand &amp; Martial Arts' : 'Weapon Attacks'}</span>
               ${renderActionTypeBadge(activeFilter === 'Bonus Action' ? 'Bonus Action' : 'Action')}
             </div>
             <div class="flex items-center gap-1.5 shrink-0">
-              <span id="crit-damage-status-badge" onclick="toggleCritDamageActive(event)" title="Auto-activates on Natural 20 in rollDiceExpr (click to toggle manually)" class="${state.critDamageActive ? 'px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-500/60 text-[10px] font-extrabold text-emerald-300 uppercase tracking-wider cursor-pointer transition-colors' : 'px-2 py-0.5 rounded bg-[#14171f] hover:bg-[#232833] border border-[#323949] text-[10px] font-bold text-slate-400 uppercase tracking-wider cursor-pointer transition-colors'}">${state.critDamageActive ? 'Crit Damage: ON (Nat 20)' : 'Crit Damage: Auto'}</span>
+              <span id="crit-damage-status-badge" role="button" tabindex="0" onclick="toggleCritDamageActive(event)" title="Auto-activates on Natural 20 in rollDiceExpr (click to toggle manually)" class="${state.critDamageActive ? 'px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-500/60 text-[10px] font-extrabold text-emerald-300 uppercase tracking-wider cursor-pointer transition-colors' : 'px-2 py-0.5 rounded bg-[#14171f] hover:bg-[#232833] border border-[#323949] text-[10px] font-bold text-slate-400 uppercase tracking-wider cursor-pointer transition-colors'}">${state.critDamageActive ? 'Crit Damage: ON (Nat 20)' : 'Crit Damage: Auto'}</span>
               <span class="text-[11px] sm:text-xs font-bold text-amber-400 shrink-0"><span class="sm:hidden">${attacksPerAction} Atk</span><span class="hidden sm:inline">${attacksPerAction} Atk/Act</span></span>
               ${uiSheetEditBtn(ch.id, 'combat', 'Combat Options')}
               ${uiChevronSvg(!isContainerCollapsed('sec_weapon_attacks'))}
@@ -18383,7 +18449,7 @@ function renderCharacterSheetView(ch, opts) {
         ${renderFeatureTrackersCard(ch, true, activeFilter)}
 
         <div class="ddb-card p-4 space-y-2.5">
-          <div onclick="toggleContainerCollapse('sec_combat_actions')" class="flex items-center justify-between gap-2 collapsible-header">
+          <div onclick="toggleContainerCollapse('sec_combat_actions')" class="flex items-center justify-between gap-2 collapsible-header" role="button" tabindex="0">
             <div class="min-w-0">
               <div class="text-xs font-extrabold uppercase tracking-wider text-white">Actions in Combat &amp; Combat Features (${filteredCombatItems.length})</div>
               <div class="text-[10px] text-slate-400">Only Action, Bonus Action, Reaction &amp; Active Combat Abilities</div>
@@ -18457,7 +18523,7 @@ function renderCharacterSheetView(ch, opts) {
         ${renderActiveMagicItemBenefitsSummaryCard(ch, magicBenefits)}
 
         <div class="ddb-card overflow-hidden">
-          <div onclick="toggleContainerCollapse('sec_equipment')" class="px-3 sm:px-4 py-2.5 bg-[#151820] border-b border-[#2a303c] flex items-center justify-between gap-2 text-xs font-extrabold uppercase tracking-wider text-white collapsible-header">
+          <div onclick="toggleContainerCollapse('sec_equipment')" class="px-3 sm:px-4 py-2.5 bg-[#151820] border-b border-[#2a303c] flex items-center justify-between gap-2 text-xs font-extrabold uppercase tracking-wider text-white collapsible-header" role="button" tabindex="0">
             <span class="truncate">Equipment (${(ch.inventory || []).length}) <span class="hidden sm:inline">— Tap item for details</span></span>
             <div class="flex items-center gap-1.5 shrink-0">
               <span class="text-[10px] sm:text-xs text-slate-400"><span class="sm:hidden">Eq / Qty</span><span class="hidden sm:inline">Equip / Attune / Qty</span></span>
@@ -18594,8 +18660,8 @@ function renderCharacterSheetView(ch, opts) {
 
         <div class="flex items-center gap-1.5 sm:gap-2">
           <div class="relative flex-1 min-w-0">
-            <input id="sheet-spell-search-input" type="text" value="${escHtml(state.spellSearchQuery)}" oninput="updateSheetSpellSearch(this.value, '${ch.id}')" placeholder="Search spells by name, school, time, effect..." class="w-full h-10 pl-3 pr-8 rounded-xl bg-[#1b1f27] border border-[#2e3543] focus:border-[#c53131] focus:outline-none text-xs text-white" />
-            <button id="sheet-spell-search-clear-btn" type="button" onclick="updateSheetSpellSearch('', '${ch.id}', true)" class="absolute right-2.5 top-2.5 text-slate-400 hover:text-white text-sm ${state.spellSearchQuery ? '' : 'hidden'}">&times;</button>
+            <input id="sheet-spell-search-input" type="text" aria-label="Search character spells" value="${escHtml(state.spellSearchQuery)}" oninput="updateSheetSpellSearch(this.value, '${ch.id}')" placeholder="Search spells by name, school, time, effect..." class="w-full h-10 pl-3 pr-8 rounded-xl bg-[#1b1f27] border border-[#2e3543] focus:border-[#c53131] focus:outline-none text-xs text-white" />
+            <button id="sheet-spell-search-clear-btn" type="button" onclick="updateSheetSpellSearch('', '${ch.id}', true)" aria-label="Clear spell search" class="absolute right-2.5 top-2.5 text-slate-400 hover:text-white text-sm ${state.spellSearchQuery ? '' : 'hidden'}">&times;</button>
           </div>
           <button type="button" onclick="openSpellManagerModal('${ch.id}')" class="h-10 px-3 sm:px-4 rounded-xl ddb-btn-primary text-xs font-extrabold uppercase tracking-wider inline-flex items-center justify-center shrink-0 whitespace-nowrap">
             <span class="sm:hidden">${state.openSpellsPicker ? 'Close Picker' : '+ Spells'}</span>
@@ -18620,14 +18686,14 @@ function renderCharacterSheetView(ch, opts) {
           }
           const rangeLabel = lvlInfo.maxAvailableSpellLevel > 0 ? `Cantrips – ${getOrdinalLevelLabel(lvlInfo.maxAvailableSpellLevel)}` : 'Cantrips Only';
           return `
-            <div class="flex items-center justify-between gap-2.5 bg-[#151820] border border-[#2a303c] rounded-xl px-3 py-2">
+            <div class="ui-spell-filter-bar bg-[#151820] border border-[#2a303c] rounded-xl px-3 py-2">
               <div class="flex items-center gap-2 min-w-0">
                 <label for="sheet-spell-level-select" class="text-[11px] font-extrabold uppercase tracking-wider text-white shrink-0">Spell Level</label>
                 <span class="text-[10px] text-slate-400 hidden sm:inline truncate">&bull; ${rangeLabel}</span>
               </div>
-              <div class="flex items-center gap-1.5 shrink-0">
-                <select id="sheet-spell-level-select" onchange="setSheetSpellLevelFilter(this.value, '${ch.id}')" class="h-8 px-3 rounded-lg bg-[#1b1f27] border border-[#323949] hover:border-[#4b5563] focus:border-[#c53131] focus:outline-none text-xs font-extrabold text-white cursor-pointer">
-                  <option value="all" ${state.spellLevelFilter === 'all' ? 'selected' : ''}>All Available Levels (${lvlInfo.maxAvailableSpellLevel > 0 ? `0–${lvlInfo.maxAvailableSpellLevel}` : '0'})</option>
+              <div class="ui-spell-filter-controls">
+                <select id="sheet-spell-level-select" onchange="setSheetSpellLevelFilter(this.value, '${ch.id}')" class="h-8 px-2.5 rounded-lg bg-[#1b1f27] border border-[#323949] hover:border-[#4b5563] focus:border-[#c53131] focus:outline-none text-xs font-extrabold text-white cursor-pointer">
+                  <option value="all" ${state.spellLevelFilter === 'all' ? 'selected' : ''}>All Levels (${lvlInfo.maxAvailableSpellLevel > 0 ? `0–${lvlInfo.maxAvailableSpellLevel}` : '0'})</option>
                   ${lvlInfo.availableLevels.map(l => `
                     <option value="${l}" ${state.spellLevelFilter === l ? 'selected' : ''}>${l === '0' ? 'Cantrips (Level 0)' : `${getOrdinalLevelLabel(l)} Spells`}</option>
                   `).join('')}
@@ -18722,7 +18788,7 @@ function renderCharacterSheetView(ch, opts) {
     sectionHtml = `
       <div class="space-y-4">
         <div class="ddb-card p-4 space-y-3">
-          <div onclick="toggleContainerCollapse('sec_speed_defenses')" class="flex items-center justify-between gap-2 border-b border-[#2a303c] pb-2 collapsible-header">
+          <div onclick="toggleContainerCollapse('sec_speed_defenses')" class="flex items-center justify-between gap-2 border-b border-[#2a303c] pb-2 collapsible-header" role="button" tabindex="0">
             <span class="text-xs font-extrabold uppercase tracking-wider text-white truncate">Speed, Defenses &amp; Conditions</span>
             <div class="flex items-center gap-1.5 shrink-0">
               ${uiSheetEditBtn(ch.id, 'defenses', 'Speed & Defenses')}
@@ -18775,7 +18841,7 @@ function renderCharacterSheetView(ch, opts) {
 
         ${renderFeatureTrackersCard(ch, false)}
         <div class="ddb-card p-4 space-y-3">
-          <div onclick="toggleContainerCollapse('sec_class_features')" class="flex flex-wrap items-center justify-between gap-2 border-b border-[#2a303c] pb-2.5 collapsible-header">
+          <div onclick="toggleContainerCollapse('sec_class_features')" class="flex flex-wrap items-center justify-between gap-2 border-b border-[#2a303c] pb-2.5 collapsible-header" role="button" tabindex="0">
             <div class="min-w-0">
               <div class="text-xs font-extrabold uppercase tracking-wider text-white truncate">Class &amp; Subclass Features &bull; ${escHtml(formatCharacterClassSummary(ch))} (${clsItemKeys.length})</div>
               <div class="text-[11px] text-slate-400 mt-0.5">
@@ -18834,7 +18900,7 @@ function renderCharacterSheetView(ch, opts) {
         </div>
 
         <div class="ddb-card p-4 space-y-3">
-          <div onclick="toggleContainerCollapse('sec_racial_traits')" class="flex items-center justify-between gap-2 border-b border-[#2a303c] pb-2 collapsible-header">
+          <div onclick="toggleContainerCollapse('sec_racial_traits')" class="flex items-center justify-between gap-2 border-b border-[#2a303c] pb-2 collapsible-header" role="button" tabindex="0">
             <div class="text-xs font-extrabold uppercase tracking-wider text-white truncate">${escHtml(sr ? sr.name : race.name)} Racial Traits (${nonCombatRaceTraits.length})</div>
             <div class="flex items-center gap-1.5 shrink-0" onclick="event.stopPropagation()">
               ${!isContainerCollapsed('sec_racial_traits') && raceItemKeys.length > 0 ? `
@@ -18862,7 +18928,7 @@ function renderCharacterSheetView(ch, opts) {
         </div>
 
         <div class="ddb-card p-4 space-y-3">
-          <div onclick="toggleContainerCollapse('sec_feats_options')" class="flex items-center justify-between gap-2 border-b border-[#2a303c] pb-2 collapsible-header">
+          <div onclick="toggleContainerCollapse('sec_feats_options')" class="flex items-center justify-between gap-2 border-b border-[#2a303c] pb-2 collapsible-header" role="button" tabindex="0">
             <span class="text-xs font-extrabold uppercase tracking-wider text-white truncate">Feats &amp; Class Options (${passiveFeats.length + passiveOptions.length})</span>
             <div class="flex items-center gap-1.5 shrink-0" onclick="event.stopPropagation()">
               ${!isContainerCollapsed('sec_feats_options') && featOptItemKeys.length > 0 ? `
@@ -18944,7 +19010,7 @@ function renderCharacterSheetView(ch, opts) {
                       : String(entry.content || '').split('\n').map(l => l.trim()).find(Boolean) || 'Session Notes';
                     return `
                       <div class="ddb-card-alt rounded-lg border ${isEditing ? 'border-amber-500/60' : 'border-[#2d3446]'} overflow-hidden">
-                        <div onclick="toggleJournalEntryExpand('${escJsAttr(entry.id)}')" class="flex items-center justify-between gap-2 px-3 py-2 bg-[#1a1f2b] hover:bg-[#202636] cursor-pointer select-none transition">
+                        <div role="button" tabindex="0" onclick="toggleJournalEntryExpand('${escJsAttr(entry.id)}')" class="flex items-center justify-between gap-2 px-3 py-2 bg-[#1a1f2b] hover:bg-[#202636] cursor-pointer select-none transition">
                           <div class="flex items-center gap-2 min-w-0">
                             ${uiChevronSvg(isExpanded, 'shrink-0')}
                             <span class="px-2 py-0.5 rounded bg-amber-500/15 border border-amber-500/30 text-amber-300 text-[10px] font-extrabold tracking-wide shrink-0">${escHtml(formatJournalDateDisplay(entry.date))}</span>
@@ -18952,7 +19018,7 @@ function renderCharacterSheetView(ch, opts) {
                           </div>
                           <div class="flex items-center gap-1.5 shrink-0" onclick="event.stopPropagation()">
                             <button type="button" onclick="startEditJournalEntry('${escJsAttr(ch.id)}', '${escJsAttr(entry.id)}')" class="px-2 py-0.5 rounded bg-[#262d3d] hover:bg-amber-500/20 border border-[#364056] hover:border-amber-400/50 text-[10px] font-bold text-amber-300 transition">Edit</button>
-                            <button type="button" onclick="deleteCharJournalEntry('${escJsAttr(ch.id)}', '${escJsAttr(entry.id)}')" class="px-2 py-0.5 rounded bg-[#262d3d] hover:bg-rose-500/20 border border-[#364056] hover:border-rose-400/50 text-[10px] font-bold text-rose-300 transition">Delete</button>
+                            <button type="button" onclick="if(!armInlineConfirm(this))return; deleteCharJournalEntry('${escJsAttr(ch.id)}', '${escJsAttr(entry.id)}')" class="px-2 py-0.5 rounded bg-[#262d3d] hover:bg-rose-500/20 border border-[#364056] hover:border-rose-400/50 text-[10px] font-bold text-rose-300 transition">Delete</button>
                           </div>
                         </div>
                         ${!isExpanded ? '' : `
@@ -18991,7 +19057,7 @@ function renderCharacterSheetView(ch, opts) {
         </div>
 
         <div class="ddb-card p-3 sm:p-4 space-y-3">
-          <div onclick="toggleContainerCollapse('sec_creatures')" class="flex items-center justify-between gap-2 border-b border-[#2a303c] pb-2.5 collapsible-header">
+          <div onclick="toggleContainerCollapse('sec_creatures')" class="flex items-center justify-between gap-2 border-b border-[#2a303c] pb-2.5 collapsible-header" role="button" tabindex="0">
             <div class="min-w-0">
               <div class="text-xs sm:text-sm font-extrabold uppercase tracking-wider text-white">Creatures</div>
               <div class="text-[11px] text-slate-400">Attach any stat block from the Bestiary</div>
@@ -19020,7 +19086,7 @@ function renderCharacterSheetView(ch, opts) {
                 const isExp = Boolean(state.expandedCharCreatures && state.expandedCharCreatures[idx]);
                 return `
                   <div class="ddb-card-alt rounded-lg border ${isExp ? 'border-[#c53131]' : 'border-[#2e3543]'} overflow-hidden transition-all">
-                    <div onclick="toggleCharCreatureExpand(${idx})" class="p-3 flex items-center justify-between gap-2 cursor-pointer select-none hover:bg-white/[0.02]">
+                    <div role="button" tabindex="0" onclick="toggleCharCreatureExpand(${idx})" class="p-3 flex items-center justify-between gap-2 cursor-pointer select-none hover:bg-white/[0.02]">
                       <div class="flex items-center gap-2 min-w-0">
                         ${uiChevronSvg(isExp, 'shrink-0')}
                         <div class="min-w-0">
@@ -19028,7 +19094,7 @@ function renderCharacterSheetView(ch, opts) {
                           <div class="text-xs text-slate-400 truncate">${escHtml(m.size)} ${escHtml(m.type)} &bull; AC ${m.ac} &bull; HP ${escHtml(m.hp)} &bull; ${escHtml(m.speed)}</div>
                         </div>
                       </div>
-                      <button type="button" onclick="event.stopPropagation(); removeCreatureFromChar('${ch.id}', ${idx})" class="text-rose-400 hover:text-rose-300 text-sm font-bold px-2 shrink-0" title="Remove Creature">&times;</button>
+                      <button type="button" onclick="event.stopPropagation(); if(!armInlineConfirm(this))return; removeCreatureFromChar('${ch.id}', ${idx})" class="text-rose-400 hover:text-rose-300 text-sm font-bold px-2 shrink-0" aria-label="Remove Creature" title="Remove Creature">&times;</button>
                     </div>
                     ${!isExp ? '' : `
                       <div class="px-3 pb-3 pt-2.5 bg-[#14171f] border-t border-[#2a303c] space-y-2.5 text-xs">
@@ -19089,8 +19155,8 @@ function renderCharacterSheetView(ch, opts) {
     <div class="space-y-3 sheet-root-stack">
       <!-- TIER 1: UNIFIED CHARACTER MASTHEAD -->
       <div class="ddb-card p-2.5 sm:p-3.5 space-y-2.5 sheet-top-card">
-        <div class="flex items-center justify-between gap-2">
-          <div class="flex items-center gap-2 min-w-0 flex-1">
+        <div class="ui-sheet-masthead">
+          <div class="ui-sheet-masthead-id">
             ${inDrawer ? '' : `
               <button type="button" onclick="state.activeCharacterId=null; state.openSheetDrawer=null; renderApp();" class="h-8 px-2.5 rounded-lg bg-[#14171f] hover:bg-[#232833] border border-[#2e3543] text-xs font-bold text-slate-200 hover:text-white inline-flex items-center gap-1 shrink-0" aria-label="Back to Characters">
                 <span aria-hidden="true">&larr;</span>
@@ -19110,7 +19176,7 @@ function renderCharacterSheetView(ch, opts) {
             </div>
           </div>
 
-          <div class="flex items-center gap-1.5 shrink-0">
+          <div class="ui-sheet-masthead-actions">
             ${inDrawer ? '' : `
               <button type="button" onclick="openSearchSidePanel()" class="h-8 px-2.5 rounded-lg bg-[#14171f] hover:bg-[#232833] border border-[#2e3543] text-xs font-bold text-slate-200 hover:text-white inline-flex items-center gap-1.5 transition-colors" title="Open Compendium (Ctrl+K)" aria-label="Open Compendium">
                 <svg class="w-3.5 h-3.5" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
@@ -19993,7 +20059,7 @@ function renderActiveMagicItemBenefitsSummaryCard(ch, magicBenefits) {
 
   return `
     <div class="ddb-card overflow-hidden border-l-2 border-l-purple-400">
-      <div onclick="toggleContainerCollapse('${cKey}')" class="px-4 py-2.5 bg-[#151820] border-b border-[#2a303c] flex flex-wrap items-center justify-between gap-2 collapsible-header">
+      <div onclick="toggleContainerCollapse('${cKey}')" class="px-4 py-2.5 bg-[#151820] border-b border-[#2a303c] flex flex-wrap items-center justify-between gap-2 collapsible-header" role="button" tabindex="0">
         <div class="flex items-center gap-2">
           ${uiChevronSvg(!(collapsed))}
           <div>
@@ -20491,7 +20557,7 @@ function renderSheetSpellsResultsListHtml(ch) {
       const spGroupCollapsed = isContainerCollapsed(spGroupKey);
       return `
         <div class="ddb-card overflow-hidden">
-          <div onclick="toggleContainerCollapse('${spGroupKey}')" class="px-4 py-2.5 bg-[#151820] border-b border-[#2a303c] flex flex-wrap items-center justify-between gap-2 collapsible-header">
+          <div onclick="toggleContainerCollapse('${spGroupKey}')" class="px-4 py-2.5 bg-[#151820] border-b border-[#2a303c] flex flex-wrap items-center justify-between gap-2 collapsible-header" role="button" tabindex="0">
             <div class="flex items-center gap-2 flex-wrap">
               ${uiChevronSvg(!(spGroupCollapsed))}
               <span class="text-xs font-extrabold uppercase tracking-wider text-white">${lvl === 0 ? 'Cantrips (At Will)' : `Level ${lvl} Spells`} (${spList.length})</span>
@@ -20502,7 +20568,7 @@ function renderSheetSpellsResultsListHtml(ch) {
                 <span class="text-[11px] text-slate-400 mr-1">${slotsTotal > 0 ? 'Slots:' : 'Slot (Manual):'}</span>
                 ${Array.from({length: Math.max(slotsTotal, 1)}, (_, sIdx) => {
                   const isChecked = sIdx < slotsUsed;
-                  return `<button type="button" onclick="toggleSpellSlot('${ch.id}', ${lvl - 1}, ${sIdx})" class="w-5 h-5 rounded border ${isChecked ? 'bg-[#c53131] border-[#ef4444]' : 'bg-[#14171f] border-slate-500'} flex items-center justify-center text-[10px] text-white font-bold">${isChecked ? '×' : ''}</button>`;
+                  return `<button type="button" onclick="toggleSpellSlot('${ch.id}', ${lvl - 1}, ${sIdx})" aria-label="Level ${lvl} slot ${sIdx + 1} (${isChecked ? 'used' : 'available'})" class="ui-slot-pip rounded border ${isChecked ? 'bg-[#c53131] border-[#ef4444]' : 'bg-[#14171f] border-slate-500'} flex items-center justify-center text-[11px] text-white font-bold">${isChecked ? '×' : ''}</button>`;
                 }).join('')}
               </div>
             ` : ''}
@@ -20551,7 +20617,7 @@ function renderMagicItemSpellsSectionHtml(ch, filteredItemSpells, magicBenefits,
 
   return `
     <div class="ddb-card overflow-hidden border-l-2 border-l-purple-400">
-      <div onclick="toggleContainerCollapse('${cKey}')" class="px-4 py-2.5 bg-[#151820] border-b border-[#2a303c] flex flex-wrap items-center justify-between gap-2 collapsible-header">
+      <div onclick="toggleContainerCollapse('${cKey}')" class="px-4 py-2.5 bg-[#151820] border-b border-[#2a303c] flex flex-wrap items-center justify-between gap-2 collapsible-header" role="button" tabindex="0">
         <div class="flex items-center gap-2">
           ${uiChevronSvg(!(collapsed))}
           <div>
@@ -21694,23 +21760,64 @@ function saveAppTheme(skipVaultAutoSync) {
   if (!skipVaultAutoSync) emitLocalDataChanged('theme');
 }
 
+function parseHexRgb(hex) {
+  let clean = String(hex || '#000000').replace('#', '').trim();
+  if (clean.length === 3) clean = clean.split('').map(c => c + c).join('');
+  const num = parseInt(clean, 16);
+  if (isNaN(num)) return [0, 0, 0];
+  return [(num >> 16) & 0xff, (num >> 8) & 0xff, num & 0xff];
+}
+
+function wcagLuminance(hex) {
+  const [r, g, b] = parseHexRgb(hex).map(v => {
+    const s = v / 255;
+    return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+function wcagContrastRatio(hexA, hexB) {
+  const l1 = wcagLuminance(hexA);
+  const l2 = wcagLuminance(hexB);
+  return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+}
+
+function computeThemeContrastTokens(accentHex, headerBgHex) {
+  const accent = String(accentHex || '#e11d48');
+  const header = String(headerBgHex || '#121215');
+  const accentInk = wcagContrastRatio(accent, '#ffffff') >= 4.5 ? '#ffffff' : '#09090b';
+  let accentText = accent;
+  let [r, g, b] = parseHexRgb(accent);
+  for (let i = 0; i < 10 && wcagContrastRatio(accentText, header) < 4.8; i++) {
+    r = Math.min(255, Math.round(r + (255 - r) * 0.16));
+    g = Math.min(255, Math.round(g + (255 - g) * 0.16));
+    b = Math.min(255, Math.round(b + (255 - b) * 0.16));
+    accentText = '#' + [r, g, b].map(v => v.toString(16).padStart(2, '0')).join('');
+  }
+  return { accentText, accentInk };
+}
+
 function applyAppThemeToDom() {
   const t = Object.assign({}, DEFAULT_APP_THEME, state.theme || {});
   const root = document.documentElement;
   if (!root || !root.style) return;
+  const headerBg = t.headerBgColor || adjustHexBrightness(t.bgColor, 6);
+  const { accentText, accentInk } = computeThemeContrastTokens(t.accentColor, headerBg);
   root.style.setProperty('--ddb-bg', t.bgColor);
-  root.style.setProperty('--ddb-header-bg', t.headerBgColor || adjustHexBrightness(t.bgColor, 6));
+  root.style.setProperty('--ddb-header-bg', headerBg);
   root.style.setProperty('--ddb-card', t.cardColor);
   root.style.setProperty('--ddb-card-alt', t.cardAltColor);
   root.style.setProperty('--ddb-input-bg', t.inputBgColor || adjustHexBrightness(t.bgColor, 4));
   root.style.setProperty('--ddb-border', t.borderColor);
   root.style.setProperty('--ddb-red', t.accentColor);
   root.style.setProperty('--ddb-red-hover', adjustHexBrightness(t.accentColor, 22));
+  root.style.setProperty('--ddb-accent-text', accentText);
+  root.style.setProperty('--ddb-accent-ink', accentInk);
   root.style.setProperty('--ddb-gold', t.goldColor);
   root.style.setProperty('--ddb-text', t.textColor);
   root.style.setProperty('--ddb-text-muted', t.mutedTextColor);
   const metaTheme = document.querySelector('meta[name="theme-color"]');
-  if (metaTheme) metaTheme.setAttribute('content', t.headerBgColor || t.bgColor);
+  if (metaTheme) metaTheme.setAttribute('content', headerBg);
 }
 
 function updateThemeField(fieldKey, val) {
@@ -24161,6 +24268,9 @@ const __HESAVI_GLOBALS = {
   adjustHexBrightness,
   adjustHitDiceUsed,
   applyAppThemeToDom,
+  armInlineConfirm,
+  computeThemeContrastTokens,
+  wcagContrastRatio,
   applyBuilderItemSuggestion,
   applyBuilderSpellSuggestion,
   applyHpChange,

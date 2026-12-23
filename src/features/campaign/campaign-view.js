@@ -162,9 +162,9 @@ function renderLobbyHtml(app) {
             <h2 class="text-sm font-extrabold text-white">Create Campaign</h2>
           </div>
           <div class="space-y-2">
-            <input id="camp-create-name" type="text" value="${esc(viewState.createName)}" placeholder="Campaign name (e.g. Hyland Campaign)" class="w-full h-9 px-3 rounded-lg bg-[#0f1218] border border-[#323949] focus:border-amber-400 focus:outline-none text-xs text-white placeholder-slate-500" />
+            <input id="camp-create-name" type="text" aria-label="Campaign name" value="${esc(viewState.createName)}" placeholder="Campaign name (e.g. Hyland Campaign)" class="w-full h-9 px-3 rounded-lg bg-[#0f1218] border border-[#323949] focus:border-amber-400 focus:outline-none text-xs text-white placeholder-slate-500" />
             <div class="flex gap-1.5">
-              <input id="camp-create-code" type="text" value="${esc(viewState.createCode)}" placeholder="Room code" class="flex-1 h-9 px-3 rounded-lg bg-[#0f1218] border border-[#323949] focus:border-amber-400 focus:outline-none text-xs font-mono text-amber-300" />
+              <input id="camp-create-code" type="text" aria-label="Create campaign room code" value="${esc(viewState.createCode)}" placeholder="Room code" class="flex-1 h-9 px-3 rounded-lg bg-[#0f1218] border border-[#323949] focus:border-amber-400 focus:outline-none text-xs font-mono text-amber-300" />
               <button type="button" id="camp-create-gen-btn" class="h-9 px-2.5 rounded-lg bg-[#232833] border border-[#384152] text-[11px] font-bold text-amber-300 whitespace-nowrap">+ Code</button>
             </div>
             <button type="button" id="camp-create-submit" class="w-full py-2.5 rounded-xl ddb-btn-primary text-xs font-extrabold">Create &amp; Open Campaign</button>
@@ -177,12 +177,12 @@ function renderLobbyHtml(app) {
             <h2 class="text-sm font-extrabold text-white">Join Campaign</h2>
           </div>
           <div class="space-y-2">
-            <input id="camp-join-code" type="text" value="${esc(viewState.joinCode)}" placeholder="Enter DM room code (e.g. hyland-4k9p)" class="w-full h-9 px-3 rounded-lg bg-[#0f1218] border border-[#323949] focus:border-sky-400 focus:outline-none text-xs font-mono text-sky-300 placeholder-slate-500" />
-            <select id="camp-join-char" class="w-full h-9 px-2.5 rounded-lg bg-[#0f1218] border border-[#323949] text-xs text-white">
+            <input id="camp-join-code" type="text" aria-label="DM room code to join" value="${esc(viewState.joinCode)}" placeholder="Enter DM room code (e.g. hyland-4k9p)" class="w-full h-9 px-3 rounded-lg bg-[#0f1218] border border-[#323949] focus:border-sky-400 focus:outline-none text-xs font-mono text-sky-300 placeholder-slate-500" />
+            <select id="camp-join-char" aria-label="Link a character" class="w-full h-9 px-2.5 rounded-lg bg-[#0f1218] border border-[#323949] text-xs text-white">
               <option value="">Link a Character (Optional)</option>
               ${heroes.map((h) => `<option value="${esc(h.id)}" ${viewState.joinCharId === h.id ? 'selected' : ''}>${esc(h.name)} (Lvl ${h.level || 1})</option>`).join('')}
             </select>
-            <input id="camp-join-player" type="text" value="${esc(viewState.joinPlayerName)}" placeholder="Your name (optional)" class="w-full h-9 px-3 rounded-lg bg-[#0f1218] border border-[#323949] text-xs text-white placeholder-slate-500" />
+            <input id="camp-join-player" type="text" aria-label="Your player name" value="${esc(viewState.joinPlayerName)}" placeholder="Your name (optional)" class="w-full h-9 px-3 rounded-lg bg-[#0f1218] border border-[#323949] text-xs text-white placeholder-slate-500" />
             <button type="button" id="camp-join-submit" class="w-full py-2.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-xs font-extrabold text-white">Join Campaign</button>
           </div>
         </div>
@@ -268,10 +268,10 @@ function renderOverviewSubTab(sess, _isDM, app) {
           <h3 class="text-[11px] font-extrabold uppercase tracking-wider text-white">Quests (${quests.length})</h3>
           <form id="camp-quest-form" class="space-y-1">
             <div class="hesavi-camp-inline-form">
-              <input id="camp-quest-title" type="text" placeholder="Quest objective..." class="flex-1 min-w-0 px-2.5 rounded-lg bg-[#0f1218] border border-[#323949] text-xs text-white" required />
+              <input id="camp-quest-title" type="text" aria-label="Quest objective" placeholder="Quest objective..." class="flex-1 min-w-0 px-2.5 rounded-lg bg-[#0f1218] border border-[#323949] text-xs text-white" required />
               <button type="submit" class="h-8 px-2.5 rounded-lg ddb-btn-primary text-xs font-extrabold shrink-0" aria-label="Add quest">+</button>
             </div>
-            <input id="camp-quest-details" type="text" placeholder="Details / NPC (optional)" class="w-full h-7 px-2.5 rounded-lg bg-[#0f1218] border border-[#323949] text-[11px] text-slate-200" />
+            <input id="camp-quest-details" type="text" aria-label="Quest details or NPC" placeholder="Details / NPC (optional)" class="w-full h-7 px-2.5 rounded-lg bg-[#0f1218] border border-[#323949] text-[11px] text-slate-200" />
           </form>
           <div class="space-y-1.5">
             ${quests.length === 0 ? `<div class="text-[11px] text-slate-400 py-1">No active quests yet.</div>` : quests.map((q) => `
@@ -283,7 +283,7 @@ function renderOverviewSubTab(sess, _isDM, app) {
                     ${q.details ? `<div class="text-[11px] text-slate-400">${esc(q.details)}</div>` : ''}
                   </div>
                 </label>
-                <button type="button" data-list-del="quests" data-item-id="${esc(q.id)}" class="text-xs text-slate-500 hover:text-rose-300 px-1" aria-label="Delete quest">&times;</button>
+                <button type="button" data-list-del="quests" data-item-id="${esc(q.id)}" class="hesavi-init-btn text-xs text-slate-500 hover:text-rose-300" aria-label="Delete quest">&times;</button>
               </div>
             `).join('')}
           </div>
@@ -292,8 +292,8 @@ function renderOverviewSubTab(sess, _isDM, app) {
         <div class="ddb-card p-3 space-y-2 hesavi-overview-panel ${activePanel === 'loot' ? 'is-active' : ''}">
           <h3 class="text-[11px] font-extrabold uppercase tracking-wider text-white">Party Loot (${loot.length})</h3>
           <form id="camp-loot-form" class="hesavi-camp-inline-form">
-            <input id="camp-loot-name" type="text" placeholder="Item or Gold..." class="flex-1 min-w-0 px-2.5 rounded-lg bg-[#0f1218] border border-[#323949] text-xs text-white" required />
-            <input id="camp-loot-qty" type="number" min="1" value="1" class="hesavi-camp-qty-input px-1.5 rounded-lg bg-[#0f1218] border border-[#323949] text-xs text-center text-amber-300" />
+            <input id="camp-loot-name" type="text" aria-label="Loot item or gold" placeholder="Item or Gold..." class="flex-1 min-w-0 px-2.5 rounded-lg bg-[#0f1218] border border-[#323949] text-xs text-white" required />
+            <input id="camp-loot-qty" type="number" aria-label="Loot quantity" min="1" value="1" class="hesavi-camp-qty-input px-1.5 rounded-lg bg-[#0f1218] border border-[#323949] text-xs text-center text-amber-300" />
             <button type="submit" class="h-8 px-2.5 rounded-lg ddb-btn-primary text-xs font-extrabold shrink-0" aria-label="Add loot">+</button>
           </form>
           <div class="space-y-1.5">
@@ -301,10 +301,10 @@ function renderOverviewSubTab(sess, _isDM, app) {
               <div class="ddb-card-alt px-2.5 py-2 flex items-center justify-between gap-2">
                 <div class="text-xs font-bold text-white truncate">${esc(it.name)}</div>
                 <div class="flex items-center gap-1 shrink-0">
-                  <button type="button" data-loot-qty="${esc(it.id)}" data-delta="-1" class="w-6 h-6 rounded bg-[#1b1f27] border border-[#323949] text-xs font-bold text-slate-300">-</button>
+                  <button type="button" data-loot-qty="${esc(it.id)}" data-delta="-1" class="hesavi-init-btn rounded bg-[#1b1f27] border border-[#323949] text-xs font-bold text-slate-300" aria-label="Decrease quantity">-</button>
                   <span class="px-1.5 text-xs font-extrabold text-amber-300 ui-num">${esc(it.qty)}</span>
-                  <button type="button" data-loot-qty="${esc(it.id)}" data-delta="1" class="w-6 h-6 rounded bg-[#1b1f27] border border-[#323949] text-xs font-bold text-slate-300">+</button>
-                  <button type="button" data-list-del="partyLoot" data-item-id="${esc(it.id)}" class="text-xs text-slate-500 hover:text-rose-300 px-1" aria-label="Delete loot">&times;</button>
+                  <button type="button" data-loot-qty="${esc(it.id)}" data-delta="1" class="hesavi-init-btn rounded bg-[#1b1f27] border border-[#323949] text-xs font-bold text-slate-300" aria-label="Increase quantity">+</button>
+                  <button type="button" data-list-del="partyLoot" data-item-id="${esc(it.id)}" class="hesavi-init-btn text-xs text-slate-500 hover:text-rose-300" aria-label="Delete loot">&times;</button>
                 </div>
               </div>
             `).join('')}
@@ -315,17 +315,17 @@ function renderOverviewSubTab(sess, _isDM, app) {
           <h3 class="text-[11px] font-extrabold uppercase tracking-wider text-white">Journal (${notes.length})</h3>
           <form id="camp-note-form" class="space-y-1">
             <div class="hesavi-camp-inline-form">
-              <input id="camp-note-title" type="text" placeholder="Entry title..." class="flex-1 min-w-0 px-2.5 rounded-lg bg-[#0f1218] border border-[#323949] text-xs text-white" required />
+              <input id="camp-note-title" type="text" aria-label="Journal entry title" placeholder="Entry title..." class="flex-1 min-w-0 px-2.5 rounded-lg bg-[#0f1218] border border-[#323949] text-xs text-white" required />
               <button type="submit" class="h-8 px-2.5 rounded-lg ddb-btn-primary text-xs font-extrabold shrink-0" aria-label="Add journal entry">+</button>
             </div>
-            <textarea id="camp-note-body" rows="1" placeholder="Session recap, handout text, clues..." class="w-full p-2 rounded-lg bg-[#0f1218] border border-[#323949] text-[11px] text-slate-200"></textarea>
+            <textarea id="camp-note-body" rows="1" aria-label="Journal entry details" placeholder="Session recap, handout text, clues..." class="w-full p-2 rounded-lg bg-[#0f1218] border border-[#323949] text-[11px] text-slate-200"></textarea>
           </form>
           <div class="space-y-1.5">
             ${notes.length === 0 ? `<div class="text-[11px] text-slate-400 py-1">No journal entries yet.</div>` : notes.map((n) => `
               <div class="ddb-card-alt px-2.5 py-2 space-y-1">
                 <div class="flex items-start justify-between gap-2">
                   <div class="text-xs font-bold text-white">${esc(n.title)}</div>
-                  <button type="button" data-list-del="notes" data-item-id="${esc(n.id)}" class="text-xs text-slate-500 hover:text-rose-300 px-1" aria-label="Delete entry">&times;</button>
+                  <button type="button" data-list-del="notes" data-item-id="${esc(n.id)}" class="hesavi-init-btn text-xs text-slate-500 hover:text-rose-300" aria-label="Delete entry">&times;</button>
                 </div>
                 ${n.body ? `<div class="text-[11px] text-slate-300 whitespace-pre-line">${esc(n.body)}</div>` : ''}
               </div>
@@ -406,7 +406,7 @@ function renderActiveHubHtml(sess, app) {
               ` : ''}
             </div>
             ${sess.record.linkedCharId ? `<button type="button" id="camp-open-sheet-btn" class="hesavi-camp-action-btn text-amber-300">Sheet</button>` : ''}
-            <button type="button" id="camp-conn-toggle" class="hesavi-camp-action-btn ${sess.isConnected ? 'text-emerald-300' : 'text-amber-300'}">${sess.isConnected ? 'Offline' : 'Live'}</button>
+            <button type="button" id="camp-conn-toggle" class="hesavi-camp-action-btn ${sess.isConnected ? 'text-emerald-300' : 'text-amber-300'}" title="${sess.isConnected ? 'Disconnect live sync' : 'Reconnect live sync'}">${sess.isConnected ? 'Pause Sync' : 'Go Live'}</button>
             <button type="button" id="camp-invite-toggle" class="hesavi-camp-action-btn text-sky-300" title="Room: ${esc(sess.record.roomCode)}">Invite / QR</button>
             <button type="button" id="camp-export-btn" class="hesavi-camp-action-btn text-slate-200">Export</button>
           </div>
@@ -529,8 +529,29 @@ function bindLobbyEvents(root, app) {
     });
   });
 
+  const confirmInlineDelete = (btn, label = 'Confirm?') => {
+    if (btn.dataset.confirmArmed === '1') {
+      clearTimeout(Number(btn.dataset.confirmTimer || 0));
+      delete btn.dataset.confirmArmed;
+      return true;
+    }
+    const orig = btn.innerHTML;
+    btn.dataset.confirmArmed = '1';
+    btn.textContent = label;
+    btn.classList.add('bg-rose-950', 'border-rose-500', 'text-rose-200');
+    btn.dataset.confirmTimer = String(setTimeout(() => {
+      if (btn.dataset.confirmArmed === '1') {
+        delete btn.dataset.confirmArmed;
+        btn.innerHTML = orig;
+        btn.classList.remove('bg-rose-950', 'border-rose-500', 'text-rose-200');
+      }
+    }, 3500));
+    return false;
+  };
+
   root.querySelectorAll('[data-camp-del]').forEach((btn) => {
     btn.addEventListener('click', () => {
+      if (!confirmInlineDelete(btn)) return;
       deleteSavedCampaign(btn.getAttribute('data-camp-del'));
       renderCampaignRoot(root, app);
     });
@@ -730,6 +751,20 @@ function bindActiveEvents(root, sess, app) {
   });
   root.querySelectorAll('[data-list-del]').forEach((btn) => {
     btn.addEventListener('click', () => {
+      if (btn.dataset.confirmArmed !== '1') {
+        const orig = btn.innerHTML;
+        btn.dataset.confirmArmed = '1';
+        btn.textContent = 'Confirm?';
+        btn.classList.add('text-rose-300', 'font-bold');
+        setTimeout(() => {
+          if (btn.dataset.confirmArmed === '1') {
+            delete btn.dataset.confirmArmed;
+            btn.innerHTML = orig;
+            btn.classList.remove('text-rose-300', 'font-bold');
+          }
+        }, 3500);
+        return;
+      }
       removeSharedListItem(sess.sharedDoc, btn.getAttribute('data-list-del'), btn.getAttribute('data-item-id'));
       renderCampaignRoot(root, app);
     });

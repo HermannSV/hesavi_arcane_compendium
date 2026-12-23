@@ -1238,4 +1238,43 @@ test('20. Interactive Monster Statblocks: attacks, damage, recharge, spell chips
   assert.equal(vm.runInContext('state.rollLog[0].charName', sandbox), 'Goblin');
 });
 
+test('Wave 1 UI ergonomics, a11y, draft safety, and 6-theme WCAG AA contrast', async () => {
+  const rawHtml = entryHtml;
+  const css = appCss;
+  const campJs = fs.readFileSync(new URL('../src/features/campaign/campaign-view.js', import.meta.url), 'utf8');
+
+  // F18: body is no longer globally select-none
+  assert.ok(!/<body[^>]*select-none/.test(rawHtml), 'body should not disable text selection globally');
+  // F5: live regions on toasts
+  assert.ok(/id="status-toast"[^>]*aria-live="polite"/.test(rawHtml), '#status-toast needs aria-live="polite"');
+  assert.ok(/id="roll-toast"[^>]*aria-live="polite"/.test(rawHtml), '#roll-toast needs aria-live="polite"');
+  // F1: .prof-dot base geometry exists
+  assert.ok(/\.prof-dot\s*\{[^}]*width:\s*0\.55rem/.test(css), '.prof-dot must define visible dimensions');
+  // F4: desktop header right rail keeps #bottom-right-stack class
+  assert.ok(rawHtml.includes('id="bottom-right-stack" class="ui-floating-stack"'));
+  assert.ok(css.includes('top: 0.8rem;') && css.includes('flex-direction: column-reverse;'), 'desktop dock should anchor to top-right header rail');
+  // F14: campaign toggle & DM roll checkbox wording
+  assert.ok(campJs.includes("sess.isConnected ? 'Pause Sync' : 'Go Live'"), 'camp-conn-toggle must not use inverted Offline/Live label');
+  assert.ok(!campJs.includes("? 'Offline' : 'Live'"), 'inverted Offline/Live label must be removed');
+
+  // F6: switchMainTab no longer clears state.builder
+  const switchFnMatch = appSrc.match(/function switchMainTab\(tab\)\s*\{[\s\S]*?\n\}/);
+  assert.ok(switchFnMatch, 'switchMainTab should exist');
+  assert.ok(!switchFnMatch[0].includes('state.builder = null'), 'Switching main tabs must preserve unsaved Builder draft');
+
+  // F35: all 6 built-in themes pass WCAG AA >= 4.5:1 on both active nav and primary buttons
+  const presetsMatch = appSrc.match(/const APP_THEME_PRESETS = \[[\s\S]*?\n\];/);
+  const contrastMatch = appSrc.match(/function parseHexRgb[\s\S]*?return \{ accentText, accentInk \};\n\}/);
+  assert.ok(presetsMatch && contrastMatch, 'Theme presets and contrast helper should exist');
+  const ctx = {};
+  vm.runInNewContext(`${presetsMatch[0]}\n${contrastMatch[0]}\nglobalThis.PRESETS = APP_THEME_PRESETS;\nglobalThis.compute = computeThemeContrastTokens;\nglobalThis.ratio = wcagContrastRatio;`, ctx);
+  assert.equal(ctx.PRESETS.length, 6);
+  for (const p of ctx.PRESETS) {
+    const { accentText, accentInk } = ctx.compute(p.colors.accentColor, p.colors.headerBgColor);
+    const navRatio = ctx.ratio(accentText, p.colors.headerBgColor);
+    const btnRatio = ctx.ratio(accentInk, p.colors.accentColor);
+    assert.ok(navRatio >= 4.5, `${p.id} active nav contrast ${navRatio.toFixed(2)} < 4.5`);
+    assert.ok(btnRatio >= 4.5, `${p.id} primary button contrast ${btnRatio.toFixed(2)} < 4.5`);
+  }
+});
 

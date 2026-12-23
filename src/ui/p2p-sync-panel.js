@@ -493,7 +493,7 @@ function renderPanel(root, app) {
       </div>
 
       <div class="flex flex-col sm:flex-row gap-2">
-        <input id="hesavi-p2p-code-input" type="text" value="${esc(uiState.pairCode)}" placeholder="Room code (e.g. arcane-7x9k)" class="flex-1 h-9 px-3 rounded-lg bg-[#0e0e11] border border-[#323949] focus:border-emerald-400 focus:outline-none text-xs font-mono text-emerald-300 placeholder-slate-500" />
+        <input id="hesavi-p2p-code-input" type="text" aria-label="P2P room code" value="${esc(uiState.pairCode)}" placeholder="Room code (e.g. arcane-7x9k)" class="flex-1 h-9 px-3 rounded-lg bg-[#0e0e11] border border-[#323949] focus:border-emerald-400 focus:outline-none text-xs font-mono text-emerald-300 placeholder-slate-500" />
         <div class="flex items-center gap-1.5 shrink-0">
           <button type="button" id="hesavi-p2p-gen-btn" class="h-9 px-2.5 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-[11px] font-bold text-amber-300 whitespace-nowrap">+ Code</button>
           <button type="button" id="hesavi-p2p-start-btn" class="h-9 px-3.5 rounded-lg ddb-btn-primary text-xs font-extrabold whitespace-nowrap">${_activeRoom ? 'Stop Pair' : 'Start Pair'}</button>
@@ -571,9 +571,9 @@ function renderPanel(root, app) {
         <div class="p-3 rounded-xl bg-[#0e1217] border border-[#323949] space-y-2">
           <div class="text-[11px] font-bold text-white">Optional Custom TURN Server (for strict cellular networks)</div>
           <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
-            <input id="hesavi-turn-url" type="text" value="${esc(rtcCfg.turnUrl)}" placeholder="turn:relay.example.com:3478" class="h-8 px-2.5 rounded-lg bg-[#09090b] border border-[#323949] text-[11px] font-mono text-slate-200" />
-            <input id="hesavi-turn-user" type="text" value="${esc(rtcCfg.turnUser)}" placeholder="Username" class="h-8 px-2.5 rounded-lg bg-[#09090b] border border-[#323949] text-[11px] text-slate-200" />
-            <input id="hesavi-turn-pass" type="password" value="${esc(rtcCfg.turnPass)}" placeholder="Credential" class="h-8 px-2.5 rounded-lg bg-[#09090b] border border-[#323949] text-[11px] text-slate-200" />
+            <input id="hesavi-turn-url" type="text" aria-label="TURN server URL" value="${esc(rtcCfg.turnUrl)}" placeholder="turn:relay.example.com:3478" class="h-8 px-2.5 rounded-lg bg-[#09090b] border border-[#323949] text-[11px] font-mono text-slate-200" />
+            <input id="hesavi-turn-user" type="text" aria-label="TURN username" value="${esc(rtcCfg.turnUser)}" placeholder="Username" class="h-8 px-2.5 rounded-lg bg-[#09090b] border border-[#323949] text-[11px] text-slate-200" />
+            <input id="hesavi-turn-pass" type="password" aria-label="TURN credential" value="${esc(rtcCfg.turnPass)}" placeholder="Credential" class="h-8 px-2.5 rounded-lg bg-[#09090b] border border-[#323949] text-[11px] text-slate-200" />
           </div>
           <button type="button" id="hesavi-turn-save-btn" class="px-3 py-1 rounded-lg bg-[#232833] border border-[#384152] text-[11px] font-bold text-amber-300">Save ICE / TURN</button>
         </div>

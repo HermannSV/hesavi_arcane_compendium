@@ -1024,22 +1024,22 @@ export function mountBattlemapView(container, initialSess, app) {
                     </div>
                     <div class="text-[9px] text-slate-400 ui-num">${dispHp !== null && dispHp !== undefined ? `HP ${dispHp}${dispMaxHp ? `/${dispMaxHp}` : ''}` : ''}${dispAc !== null && dispAc !== undefined ? ` &bull; AC ${dispAc}` : ''}</div>
                   </div>
-                  ${canEditInit ? `<button type="button" data-init-roll-one="${esc(e.id)}" class="px-1.5 py-0.5 rounded bg-[#14171f] border border-amber-500/40 text-[9px] font-bold text-amber-300 shrink-0" title="Roll d20${e.initMod ? ` ${e.initMod >= 0 ? '+' : ''}${e.initMod}` : ''}">d20</button>` : ''}
+                  ${canEditInit ? `<button type="button" data-init-roll-one="${esc(e.id)}" class="hesavi-init-btn rounded bg-[#14171f] border border-amber-500/40 text-[10px] font-bold text-amber-300 shrink-0" title="Roll d20${e.initMod ? ` ${e.initMod >= 0 ? '+' : ''}${e.initMod}` : ''}">d20</button>` : ''}
                 </div>
                 <div class="flex flex-wrap items-center gap-1">
                   ${effDM ? `
-                    <button type="button" data-init-move="${esc(e.id)}" data-dir="-1" class="px-1.5 py-0.5 rounded bg-[#14171f] border border-[#2e3543] text-[9px] font-bold text-slate-300" title="Move up" ${idx === 0 ? 'disabled' : ''}>&uarr;</button>
-                    <button type="button" data-init-move="${esc(e.id)}" data-dir="1" class="px-1.5 py-0.5 rounded bg-[#14171f] border border-[#2e3543] text-[9px] font-bold text-slate-300" title="Move down" ${idx === initState.entries.length - 1 ? 'disabled' : ''}>&darr;</button>
+                    <button type="button" data-init-move="${esc(e.id)}" data-dir="-1" class="hesavi-init-btn rounded bg-[#14171f] border border-[#2e3543] text-[10px] font-bold text-slate-300" title="Move up" aria-label="Move up" ${idx === 0 ? 'disabled' : ''}>&uarr;</button>
+                    <button type="button" data-init-move="${esc(e.id)}" data-dir="1" class="hesavi-init-btn rounded bg-[#14171f] border border-[#2e3543] text-[10px] font-bold text-slate-300" title="Move down" aria-label="Move down" ${idx === initState.entries.length - 1 ? 'disabled' : ''}>&darr;</button>
                   ` : ''}
-                  ${matched ? `<button type="button" data-vtt-init-stat="${esc(matched.name)}" class="px-1.5 py-0.5 rounded bg-[#232833] border border-[#384152] text-[9px] font-bold text-sky-300">Stat</button>` : ''}
-                  ${activeMap && effDM ? `<button type="button" data-init-spawn="${esc(e.id)}" class="px-1.5 py-0.5 rounded bg-[#232833] border border-[#384152] text-[9px] font-bold text-emerald-300">+ Map</button>` : ''}
+                  ${matched ? `<button type="button" data-vtt-init-stat="${esc(matched.name)}" class="hesavi-init-btn rounded bg-[#232833] border border-[#384152] text-[10px] font-bold text-sky-300">Stat</button>` : ''}
+                  ${activeMap && effDM ? `<button type="button" data-init-spawn="${esc(e.id)}" class="hesavi-init-btn rounded bg-[#232833] border border-[#384152] text-[10px] font-bold text-emerald-300">+ Map</button>` : ''}
                   ${effDM && dispHp !== null && dispHp !== undefined ? `
-                    <button type="button" data-init-hp="${esc(e.id)}" data-delta="-5" class="px-1 py-0.5 rounded bg-rose-950 border border-rose-500/40 text-[9px] font-bold text-rose-200">-5</button>
-                    <button type="button" data-init-hp="${esc(e.id)}" data-delta="-1" class="px-1 py-0.5 rounded bg-rose-950 border border-rose-500/40 text-[9px] font-bold text-rose-200">-1</button>
-                    <button type="button" data-init-hp="${esc(e.id)}" data-delta="1" class="px-1 py-0.5 rounded bg-emerald-950 border border-emerald-500/40 text-[9px] font-bold text-emerald-200">+1</button>
+                    <button type="button" data-init-hp="${esc(e.id)}" data-delta="-5" class="hesavi-init-btn rounded bg-rose-950 border border-rose-500/40 text-[10px] font-bold text-rose-200">-5</button>
+                    <button type="button" data-init-hp="${esc(e.id)}" data-delta="-1" class="hesavi-init-btn rounded bg-rose-950 border border-rose-500/40 text-[10px] font-bold text-rose-200">-1</button>
+                    <button type="button" data-init-hp="${esc(e.id)}" data-delta="1" class="hesavi-init-btn rounded bg-emerald-950 border border-emerald-500/40 text-[10px] font-bold text-emerald-200">+1</button>
                   ` : ''}
-                  ${effDM && e.type === 'npc' ? `<button type="button" data-init-hide="${esc(e.id)}" class="px-1.5 py-0.5 rounded bg-amber-950/60 border border-amber-500/40 text-[9px] font-bold text-amber-300">Hide</button>` : ''}
-                  ${effDM ? `<button type="button" data-init-del="${esc(e.id)}" class="ml-auto px-1.5 py-0.5 rounded bg-[#1b1f27] border border-[#323949] text-[9px] font-bold text-rose-300">&times;</button>` : ''}
+                  ${effDM && e.type === 'npc' ? `<button type="button" data-init-hide="${esc(e.id)}" class="hesavi-init-btn rounded bg-amber-950/60 border border-amber-500/40 text-[10px] font-bold text-amber-300">Hide</button>` : ''}
+                  ${effDM ? `<button type="button" data-init-del="${esc(e.id)}" class="hesavi-init-btn ml-auto rounded bg-[#1b1f27] border border-[#323949] text-[10px] font-bold text-rose-300" aria-label="Remove combatant">&times;</button>` : ''}
                 </div>
               </div>
             `;
@@ -1051,7 +1051,7 @@ export function mountBattlemapView(container, initialSess, app) {
               ${hiddenMons.map((hm) => `
                 <div class="ddb-card-alt p-2 space-y-1.5 border border-dashed border-amber-500/50">
                   <div class="flex items-center gap-1.5">
-                    <input type="number" data-hid-val-input="${esc(hm.id)}" value="${hm.init !== null && hm.init !== undefined ? esc(hm.init) : ''}" placeholder="—" class="w-10 h-7 rounded bg-[#0f1218] border border-amber-500/40 text-center text-xs font-extrabold text-amber-300 ui-num shrink-0" />
+                    <input type="number" data-hid-val-input="${esc(hm.id)}" aria-label="${esc(hm.name)} initiative" value="${hm.init !== null && hm.init !== undefined ? esc(hm.init) : ''}" placeholder="—" class="w-10 h-7 rounded bg-[#0f1218] border border-amber-500/40 text-center text-xs font-extrabold text-amber-300 ui-num shrink-0" />
                     <div class="min-w-0 flex-1">
                       <div class="flex items-center gap-1 flex-wrap">
                         <span class="text-[11px] font-extrabold text-white truncate">${esc(hm.name)}</span>
@@ -1059,16 +1059,16 @@ export function mountBattlemapView(container, initialSess, app) {
                       </div>
                       <div class="text-[9px] text-slate-400 ui-num">HP ${hm.hp}/${hm.maxHp} &bull; AC ${hm.ac}</div>
                     </div>
-                    <button type="button" data-hid-roll-one="${esc(hm.id)}" class="px-1.5 py-0.5 rounded bg-[#14171f] border border-amber-500/40 text-[9px] font-bold text-amber-300 shrink-0">d20</button>
+                    <button type="button" data-hid-roll-one="${esc(hm.id)}" class="hesavi-init-btn rounded bg-[#14171f] border border-amber-500/40 text-[10px] font-bold text-amber-300 shrink-0">d20</button>
                   </div>
                   <div class="flex flex-wrap items-center gap-1">
-                    <button type="button" data-hid-reveal="${esc(hm.id)}" class="px-1.5 py-0.5 rounded ddb-btn-primary text-[9px] font-bold">Reveal</button>
-                    <button type="button" data-vtt-init-stat="${esc(hm.monsterName || hm.name)}" class="px-1.5 py-0.5 rounded bg-[#232833] border border-[#384152] text-[9px] font-bold text-sky-300">Stat</button>
-                    ${activeMap ? `<button type="button" data-hid-spawn="${esc(hm.id)}" class="px-1.5 py-0.5 rounded bg-[#232833] border border-[#384152] text-[9px] font-bold text-emerald-300">+ Map</button>` : ''}
-                    <button type="button" data-hid-hp="${esc(hm.id)}" data-delta="-5" class="px-1 py-0.5 rounded bg-rose-950 border border-rose-500/40 text-[9px] font-bold text-rose-200">-5</button>
-                    <button type="button" data-hid-hp="${esc(hm.id)}" data-delta="-1" class="px-1 py-0.5 rounded bg-rose-950 border border-rose-500/40 text-[9px] font-bold text-rose-200">-1</button>
-                    <button type="button" data-hid-hp="${esc(hm.id)}" data-delta="1" class="px-1 py-0.5 rounded bg-emerald-950 border border-emerald-500/40 text-[9px] font-bold text-emerald-200">+1</button>
-                    <button type="button" data-hid-del="${esc(hm.id)}" class="ml-auto px-1.5 py-0.5 rounded bg-[#1b1f27] border border-[#323949] text-[9px] font-bold text-rose-300">&times;</button>
+                    <button type="button" data-hid-reveal="${esc(hm.id)}" class="hesavi-init-btn rounded ddb-btn-primary text-[10px] font-bold">Reveal</button>
+                    <button type="button" data-vtt-init-stat="${esc(hm.monsterName || hm.name)}" class="hesavi-init-btn rounded bg-[#232833] border border-[#384152] text-[10px] font-bold text-sky-300">Stat</button>
+                    ${activeMap ? `<button type="button" data-hid-spawn="${esc(hm.id)}" class="hesavi-init-btn rounded bg-[#232833] border border-[#384152] text-[10px] font-bold text-emerald-300">+ Map</button>` : ''}
+                    <button type="button" data-hid-hp="${esc(hm.id)}" data-delta="-5" class="hesavi-init-btn rounded bg-rose-950 border border-rose-500/40 text-[10px] font-bold text-rose-200">-5</button>
+                    <button type="button" data-hid-hp="${esc(hm.id)}" data-delta="-1" class="hesavi-init-btn rounded bg-rose-950 border border-rose-500/40 text-[10px] font-bold text-rose-200">-1</button>
+                    <button type="button" data-hid-hp="${esc(hm.id)}" data-delta="1" class="hesavi-init-btn rounded bg-emerald-950 border border-emerald-500/40 text-[10px] font-bold text-emerald-200">+1</button>
+                    <button type="button" data-hid-del="${esc(hm.id)}" class="hesavi-init-btn ml-auto rounded bg-[#1b1f27] border border-[#323949] text-[10px] font-bold text-rose-300" aria-label="Remove hidden combatant">&times;</button>
                   </div>
                 </div>
               `).join('')}
@@ -1217,6 +1217,20 @@ export function mountBattlemapView(container, initialSess, app) {
     });
     initPanelEl.querySelectorAll('[data-init-del]').forEach((btn) => {
       btn.addEventListener('click', () => {
+        if (btn.dataset.confirmArmed !== '1') {
+          const orig = btn.innerHTML;
+          btn.dataset.confirmArmed = '1';
+          btn.textContent = 'Confirm?';
+          btn.classList.add('border-rose-500', 'bg-rose-950', 'text-rose-200');
+          setTimeout(() => {
+            if (btn.dataset.confirmArmed === '1') {
+              delete btn.dataset.confirmArmed;
+              btn.innerHTML = orig;
+              btn.classList.remove('border-rose-500', 'bg-rose-950', 'text-rose-200');
+            }
+          }, 3500);
+          return;
+        }
         removeInitiativeEntry(sess.sharedDoc, btn.getAttribute('data-init-del'));
         renderChrome();
         scheduleDraw();
@@ -1271,6 +1285,20 @@ export function mountBattlemapView(container, initialSess, app) {
     });
     initPanelEl.querySelectorAll('[data-hid-del]').forEach((btn) => {
       btn.addEventListener('click', () => {
+        if (btn.dataset.confirmArmed !== '1') {
+          const orig = btn.innerHTML;
+          btn.dataset.confirmArmed = '1';
+          btn.textContent = 'Confirm?';
+          btn.classList.add('border-rose-500', 'bg-rose-950', 'text-rose-200');
+          setTimeout(() => {
+            if (btn.dataset.confirmArmed === '1') {
+              delete btn.dataset.confirmArmed;
+              btn.innerHTML = orig;
+              btn.classList.remove('border-rose-500', 'bg-rose-950', 'text-rose-200');
+            }
+          }, 3500);
+          return;
+        }
         removeHiddenMonster(sess.dmOnlyDoc, btn.getAttribute('data-hid-del'));
         renderChrome();
       });
@@ -1401,6 +1429,20 @@ export function mountBattlemapView(container, initialSess, app) {
       });
       drawerEl.querySelectorAll('[data-vtt-del-map]').forEach((btn) => {
         btn.addEventListener('click', async () => {
+          if (btn.dataset.confirmArmed !== '1') {
+            const orig = btn.innerHTML;
+            btn.dataset.confirmArmed = '1';
+            btn.textContent = 'Confirm?';
+            btn.classList.add('border-rose-500', 'bg-rose-950', 'text-rose-200');
+            setTimeout(() => {
+              if (btn.dataset.confirmArmed === '1') {
+                delete btn.dataset.confirmArmed;
+                btn.innerHTML = orig;
+                btn.classList.remove('border-rose-500', 'bg-rose-950', 'text-rose-200');
+              }
+            }, 3500);
+            return;
+          }
           const { deletedMap, stillReferencedHash } = deleteBattlemap(sess.sharedDoc, sess.dmOnlyDoc, btn.getAttribute('data-vtt-del-map'));
           if (deletedMap && deletedMap.blobHash && !stillReferencedHash) {
             await deleteBlob(deletedMap.blobHash);
@@ -1576,7 +1618,20 @@ export function mountBattlemapView(container, initialSess, app) {
         else hideBattlemapToken(sess.dmOnlyDoc, sess.sharedDoc, tok.id);
         renderChrome(); scheduleDraw();
       });
-      tokenBarEl.querySelector('#vtt-tok-del')?.addEventListener('click', () => {
+      tokenBarEl.querySelector('#vtt-tok-del')?.addEventListener('click', (ev) => {
+        const btn = ev.currentTarget;
+        if (btn && btn.dataset.confirmArmed !== '1') {
+          const orig = btn.innerHTML;
+          btn.dataset.confirmArmed = '1';
+          btn.textContent = 'Confirm?';
+          setTimeout(() => {
+            if (btn.dataset.confirmArmed === '1') {
+              delete btn.dataset.confirmArmed;
+              btn.innerHTML = orig;
+            }
+          }, 3500);
+          return;
+        }
         deleteBattlemapToken(sess.sharedDoc, sess.dmOnlyDoc, tok.id);
         ui.selectedTokenId = null;
         renderChrome(); scheduleDraw();

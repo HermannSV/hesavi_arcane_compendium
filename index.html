@@ -18,7 +18,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Cinzel+Decorative:wght@700;900&family=Cinzel:wght@600;700;800;900&family=Crimson+Pro:ital,wght@0,400;0,600;1,400&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
 </head>
-<body class="min-h-screen flex flex-col bg-[#111318] text-slate-100 select-none">
+<body class="min-h-screen flex flex-col bg-[#111318] text-slate-100">
 
   <!-- TOP HEADER NAVIGATION BAR -->
   <header class="sticky top-0 z-30 bg-[#151820]/98 backdrop-blur border-b border-[#2a303c]">
@@ -67,14 +67,14 @@
   <div id="ui-tag-tooltip" role="tooltip" aria-hidden="true"></div>
 
   <!-- GENERAL TOAST NOTIFICATION -->
-  <div id="status-toast" class="fixed top-20 left-1/2 -translate-x-1/2 z-50 hidden bg-emerald-900/95 border border-emerald-500 text-emerald-100 px-4 py-2 rounded-lg shadow-xl text-xs font-semibold">
+  <div id="status-toast" role="status" aria-live="polite" aria-atomic="true" class="fixed top-20 left-1/2 -translate-x-1/2 z-50 hidden bg-emerald-900/95 border border-emerald-500 text-emerald-100 px-4 py-2 rounded-lg shadow-xl text-xs font-semibold">
     Saved!
   </div>
 
   <!-- BOTTOM-RIGHT FLOATING DICE & GAME LOG STACK (OPENS VERTICALLY UPWARD FROM BUTTON) -->
   <div id="bottom-right-stack" class="ui-floating-stack">
     <!-- DICE ROLL TOAST BANNER -->
-    <div id="roll-toast" class="pointer-events-auto hidden shrink-0 w-72 sm:w-80 max-w-[calc(100vw-1.5rem)] bg-[#1b1f27] border-2 border-[#c53131] rounded-xl shadow-2xl p-3 transition-all">
+    <div id="roll-toast" role="status" aria-live="polite" aria-atomic="true" class="pointer-events-auto hidden shrink-0 w-72 sm:w-80 max-w-[calc(100vw-1.5rem)] bg-[#1b1f27] border-2 border-[#c53131] rounded-xl shadow-2xl p-3 transition-all">
       <div class="flex items-start justify-between gap-2">
         <div class="min-w-0 flex-1">
           <div id="roll-toast-label" class="text-xs font-bold uppercase tracking-wider text-slate-400">Roll Result</div>
@@ -85,7 +85,7 @@
           <div id="roll-toast-actions" class="flex items-center gap-1.5">
             <button type="button" onclick="openGameLogFromToast()" class="text-[10px] font-bold text-amber-400 hover:text-amber-300 underline">Game Log</button>
             <button type="button" onclick="copyToRoll20(formatRoll20Macro('Perception Check', {'Formula': '1d20 (14) + 4', 'Total': '[[18]]'}, 'roll'))" class="text-[10px] font-bold text-amber-400 hover:text-amber-300 underline ml-2">Copy to R20</button>
-            <button type="button" onclick="hideRollToast()" class="text-slate-400 hover:text-white text-xs px-1">&times;</button>
+            <button type="button" onclick="hideRollToast()" aria-label="Dismiss roll result" class="text-slate-400 hover:text-white text-xs px-1">&times;</button>
           </div>
           <div id="roll-toast-total" class="text-3xl font-extrabold text-amber-400 leading-none mt-1">18</div>
         </div>
