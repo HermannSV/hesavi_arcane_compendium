@@ -8,6 +8,7 @@ import {
   computeGridDistanceFeet,
   deleteBattlemap,
   deleteBattlemapToken,
+  filterTokensForView,
   getActiveBattlemapId,
   getBattlemaps,
   getFogRevealedSet,
@@ -236,4 +237,25 @@ test('4. Live vitals sync, storage summary formatting, and snapshot export exclu
   assert.equal(getTokensForMap(target, null, m.id, false).length, 1);
   assert.equal(getFogRevealedSet(target, m.id).has('0,0'), true);
   await dm.destroy();
+});
+
+test('5. filterTokensForView hides DM-hidden and fogged tokens in Player POV mode', () => {
+  const map = { id: 'm_pov', width: 700, height: 700, gridSize: 70, gridOffsetX: 0, gridOffsetY: 0, fogEnabled: true };
+  const revealed = new Set(['0,0', '1,0']);
+  const tokens = [
+    { id: 'pc_lit', name: 'Hero', x: 35, y: 35, isHidden: false },         // cell 0,0 (revealed)
+    { id: 'npc_fog', name: 'Fogged Orc', x: 245, y: 245, isHidden: false }, // cell 3,3 (fogged)
+    { id: 'npc_hid', name: 'Hidden Rogue', x: 105, y: 35, isHidden: true }  // cell 1,0 (revealed but DM-hidden)
+  ];
+
+  // DM view sees all 3
+  assert.equal(filterTokensForView(tokens, map, revealed, true).length, 3);
+
+  // Player view / DM Player POV sees only Hero
+  const povTokens = filterTokensForView(tokens, map, revealed, false);
+  assert.deepEqual(povTokens.map((t) => t.id), ['pc_lit']);
+
+  // With Fog disabled, Player POV sees unhidden tokens only (still never DM-hidden)
+  const noFogTokens = filterTokensForView(tokens, Object.assign({}, map, { fogEnabled: false }), revealed, false);
+  assert.deepEqual(noFogTokens.map((t) => t.id), ['pc_lit', 'npc_fog']);
 });

@@ -1,9 +1,37 @@
 import { deleteBlob, getBlob } from '../../sync/blob-cache.js';
-import { getInitiativeState, getPartyRoster, updateInitiativeHp } from '../campaign/campaign-model.js';
+import {
+  advanceInitiativeTurn,
+  clearInitiative,
+  clearSharedDiceFeed,
+  computeMonsterInitBonus,
+  endCombat,
+  getHiddenMonsters,
+  getInitiativeState,
+  getPartyRoster,
+  getSharedDiceFeed,
+  hidePublicInitiativeEntry,
+  moveInitiativeEntry,
+  nextInitiativeMonsterLabel,
+  pushSharedDiceRoll,
+  removeHiddenMonster,
+  removeInitiativeEntry,
+  revealHiddenMonster,
+  rollHiddenMonstersInitiative,
+  rollInitiativeEntries,
+  setHiddenMonsterInit,
+  setInitiativeValue,
+  sortInitiativeByRoll,
+  startCombat,
+  updateHiddenMonsterHp,
+  updateInitiativeHp,
+  upsertHiddenMonster,
+  upsertInitiativeEntry
+} from '../campaign/campaign-model.js';
 import {
   pushCampaignBlob,
   requestCampaignBlob,
   sendCampaignEphemeral,
+  setDmPrivateRolls,
   subscribeBlobs,
   subscribeEphemeral
 } from '../campaign/campaign-session.js';
@@ -12,6 +40,7 @@ import {
   computeGridDistanceFeet,
   deleteBattlemap,
   deleteBattlemapToken,
+  filterTokensForView,
   getActiveBattlemapId,
   getBattlemapById,
   getBattlemaps,
@@ -47,6 +76,15 @@ function safeImgSrc(url) {
   return /^(data:image\/(png|jpeg|jpg|webp|gif);base64,|blob:)/i.test(s) ? s : '';
 }
 
+function parseHpNumber(raw, fallback = 10) {
+  const m = String(raw || '').match(/\d+/);
+  return m ? Math.max(1, parseInt(m[0], 10) || fallback) : fallback;
+}
+
+function isNarrowViewport() {
+  return typeof window !== 'undefined' && typeof window.innerWidth === 'number' && window.innerWidth < 768;
+}
+
 export function mountBattlemapView(container, initialSess, app) {
   let sess = initialSess;
   const isDM = Boolean(sess && sess.record && sess.record.role === 'dm');
@@ -58,6 +96,13 @@ export function mountBattlemapView(container, initialSess, app) {
     showLocalGrid: true,
     fullscreen: false,
     drawer: initialMaps.length === 0 ? 'assets' : null, // 'assets' | 'tokens' | 'grid' | null
+    initPanelOpen: false,
+    dicePanelOpen: false,
+    playerViewPreview: false,
+    initMonsterQuery: '',
+    initStageHidden: false,
+    confirmClearDice: false,
+    confirmClearInit: false,
     selectedTokenId: null,
     spawnHidden: false,
     spawnType: isDM ? 'npc' : 'pc',
@@ -68,41 +113,46 @@ export function mountBattlemapView(container, initialSess, app) {
     storageSummary: null
   };
 
+  let clearDiceTimer = null;
+  let clearInitTimer = null;
   const cam = { x: 0, y: 0, zoom: 1, initializedForMapId: '' };
-  const imgCache = new Map(); // hash -> { img, url, loading, failed }
-  const avatarImgCache = new Map(); // dataUrl -> HTMLImageElement
-  const pendingRequests = new Map(); // hash -> ts
+  const imgCache = new Map();
+  const avatarImgCache = new Map();
+  const pendingRequests = new Map();
   let lastPeerCount = Number(sess.peerCount || 0);
-  let pings = []; // { x, y, color, actor, startedAt }
+  let pings = [];
   let pingRaf = null;
   let drawPending = false;
   let destroyed = false;
 
-  // Pointer interaction state
-  const activePointers = new Map(); // pointerId -> { x, y }
-  let dragMode = null; // 'token' | 'pan' | 'ruler' | 'fog' | 'pinch'
+  const activePointers = new Map();
+  let dragMode = null;
   let dragTokenId = null;
   let dragStartScreen = { x: 0, y: 0 };
   let dragStartCam = { x: 0, y: 0, zoom: 1 };
   let dragTokenOffset = { x: 0, y: 0 };
-  let dragTokenPreview = null; // { id, x, y }
+  let dragTokenPreview = null;
   let lastSyncMoveAt = 0;
-  let ruler = null; // { x1, y1, x2, y2 }
+  let ruler = null;
   let fogBrushSet = new Set();
   let pinchStartDist = 0;
   let pinchStartZoom = 1;
   let pinchWorldCenter = { x: 0, y: 0 };
 
-  // Build static outer shell once so canvas stays mounted across CRDT updates
   container.innerHTML = `
     <div id="vtt-shell" class="hesavi-vtt-shell">
       <div id="vtt-toolbar" class="flex flex-wrap items-center gap-1.5"></div>
       <div id="vtt-drawer" class="empty:hidden"></div>
       <div id="vtt-token-bar" class="empty:hidden"></div>
-      <div id="vtt-canvas-wrap" class="hesavi-vtt-canvas-wrap">
-        <canvas id="vtt-canvas" class="hesavi-vtt-canvas"></canvas>
-        <div id="vtt-badge-tl" class="hesavi-vtt-overlay-badge top-2 left-2 hidden"></div>
-        <div id="vtt-badge-br" class="hesavi-vtt-overlay-badge bottom-2 right-2 ui-num">100%</div>
+      <div id="vtt-workspace" class="hesavi-vtt-workspace">
+        <aside id="vtt-init-panel" class="hesavi-vtt-side-drawer is-left hidden" aria-label="Initiative Tracker"></aside>
+        <div id="vtt-canvas-wrap" class="hesavi-vtt-canvas-wrap flex-1">
+          <canvas id="vtt-canvas" class="hesavi-vtt-canvas"></canvas>
+          <button type="button" id="vtt-pov-banner" class="hesavi-vtt-pov-banner hidden">Viewing as Player &middot; Exit POV</button>
+          <div id="vtt-badge-tl" class="hesavi-vtt-overlay-badge top-2 left-2 hidden"></div>
+          <div id="vtt-badge-br" class="hesavi-vtt-overlay-badge bottom-2 right-2 ui-num">100%</div>
+        </div>
+        <aside id="vtt-dice-panel" class="hesavi-vtt-side-drawer is-right hidden" aria-label="Live Dice Feed"></aside>
       </div>
     </div>
   `;
@@ -111,14 +161,27 @@ export function mountBattlemapView(container, initialSess, app) {
   const toolbarEl = container.querySelector('#vtt-toolbar');
   const drawerEl = container.querySelector('#vtt-drawer');
   const tokenBarEl = container.querySelector('#vtt-token-bar');
+  const initPanelEl = container.querySelector('#vtt-init-panel');
+  const dicePanelEl = container.querySelector('#vtt-dice-panel');
   const wrapEl = container.querySelector('#vtt-canvas-wrap');
   const canvasEl = container.querySelector('#vtt-canvas');
+  const povBannerEl = container.querySelector('#vtt-pov-banner');
   const badgeTlEl = container.querySelector('#vtt-badge-tl');
   const badgeBrEl = container.querySelector('#vtt-badge-br');
   const ctx = canvasEl ? canvasEl.getContext('2d') : null;
 
+  function effectiveDM() {
+    return isDM && !ui.playerViewPreview;
+  }
+
   function toast(msg) {
     if (app && typeof app.showStatusToast === 'function') app.showStatusToast(msg);
+  }
+
+  function openMonsterStat(name) {
+    if (!name) return;
+    if (app && typeof app.openCampaignMonsterDrawer === 'function') app.openCampaignMonsterDrawer(name);
+    else if (app && typeof app.showMonsterModal === 'function') app.showMonsterModal(name);
   }
 
   function getActiveMap() {
@@ -133,12 +196,14 @@ export function mountBattlemapView(container, initialSess, app) {
     const rosterById = new Map(getPartyRoster(sess.sharedDoc).map((c) => [c.id, c]));
     const initState = getInitiativeState(sess.sharedDoc);
     const initById = new Map(initState.entries.map((e) => [e.id, e]));
-    const activeTurnEntry = initState.entries[initState.activeIndex] || null;
-    return getTokensForMap(sess.sharedDoc, sess.dmOnlyDoc, map.id, isDM).map((t) => {
+    const activeTurnEntry = initState.combatStarted ? (initState.entries[initState.activeIndex] || null) : null;
+    const raw = getTokensForMap(sess.sharedDoc, sess.dmOnlyDoc, map.id, effectiveDM()).map((t) => {
       const h = syncBattlemapTokenVitals(t, rosterById, initById);
       h.isActiveTurn = Boolean(activeTurnEntry && ((t.initId && t.initId === activeTurnEntry.id) || (t.charId && t.charId === activeTurnEntry.charId)));
       return h;
     });
+    const revealed = map.fogEnabled ? getFogRevealedSet(sess.sharedDoc, map.id) : null;
+    return filterTokensForView(raw, map, revealed, effectiveDM());
   }
 
   function screenToWorld(sx, sy) {
@@ -157,6 +222,39 @@ export function mountBattlemapView(container, initialSess, app) {
     cam.y = (vh - mh * zoom) / 2;
     cam.initializedForMapId = map ? map.id : '';
     scheduleDraw();
+  }
+
+  function spawnTokenAtCenter(raw, hidden = false) {
+    const map = getActiveMap();
+    if (!map) { toast('Load or create a map first in Assets.'); return null; }
+    const vw = wrapEl ? wrapEl.clientWidth : 640;
+    const vh = wrapEl ? wrapEl.clientHeight : 420;
+    const w = screenToWorld(vw / 2, vh / 2);
+    const p = snapToGrid(w.x, w.y, map, raw.size || 1, ui.snap && map.gridEnabled);
+    const tok = upsertBattlemapToken(
+      sess.sharedDoc,
+      sess.dmOnlyDoc,
+      Object.assign({ mapId: map.id, x: p.x, y: p.y, size: 1 }, raw),
+      { hidden: Boolean(hidden && isDM) }
+    );
+    ui.selectedTokenId = tok.id;
+    toast(`Added ${tok.name} to map${hidden ? ' (hidden)' : ''}.`);
+    renderChrome();
+    scheduleDraw();
+    return tok;
+  }
+
+  function logRollToFeed(actor, title, label, formula, total, tone = 'normal') {
+    if (isDM && sess.record.dmPrivateRolls) return;
+    pushSharedDiceRoll(sess.sharedDoc, {
+      actor,
+      title,
+      label,
+      formula,
+      total,
+      tone,
+      ts: Date.now()
+    });
   }
 
   async function refreshStorage() {
@@ -206,9 +304,7 @@ export function mountBattlemapView(container, initialSess, app) {
         }
         updateTopBadge(getActiveMap());
       }
-    }).catch(() => {
-      entry.loading = false;
-    });
+    }).catch(() => { entry.loading = false; });
   }
 
   function getAvatarImg(url) {
@@ -224,6 +320,7 @@ export function mountBattlemapView(container, initialSess, app) {
   }
 
   function updateTopBadge(map) {
+    if (povBannerEl) povBannerEl.classList.toggle('hidden', !ui.playerViewPreview);
     if (!badgeTlEl) return;
     if (!map) {
       badgeTlEl.classList.add('hidden');
@@ -237,7 +334,7 @@ export function mountBattlemapView(container, initialSess, app) {
         return;
       }
     }
-    if (map.fogEnabled && isDM && (ui.tool === 'fog-reveal' || ui.tool === 'fog-hide')) {
+    if (map.fogEnabled && effectiveDM() && (ui.tool === 'fog-reveal' || ui.tool === 'fog-hide')) {
       badgeTlEl.textContent = ui.tool === 'fog-reveal' ? 'Fog Brush: Reveal' : 'Fog Brush: Hide';
       badgeTlEl.classList.remove('hidden');
       return;
@@ -285,11 +382,11 @@ export function mountBattlemapView(container, initialSess, app) {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
 
-    // Subtle canvas backdrop
     ctx.fillStyle = '#090b10';
     ctx.fillRect(0, 0, w, h);
 
     const map = getActiveMap();
+    const effDM = effectiveDM();
     if (badgeBrEl) badgeBrEl.textContent = `${Math.round(cam.zoom * 100)}%`;
 
     if (!map) {
@@ -300,15 +397,12 @@ export function mountBattlemapView(container, initialSess, app) {
       return;
     }
 
-    if (cam.initializedForMapId !== map.id) {
-      fitCameraToMap(map);
-    }
+    if (cam.initializedForMapId !== map.id) fitCameraToMap(map);
 
     ctx.save();
     ctx.translate(cam.x, cam.y);
     ctx.scale(cam.zoom, cam.zoom);
 
-    // Map surface / image
     ctx.fillStyle = '#12151e';
     ctx.fillRect(0, 0, map.width, map.height);
     if (map.blobHash) {
@@ -322,7 +416,6 @@ export function mountBattlemapView(container, initialSess, app) {
       }
     }
 
-    // Aligned square grid
     if (map.gridEnabled && ui.showLocalGrid) {
       const gs = Math.max(16, map.gridSize);
       const ox = ((map.gridOffsetX % gs) + gs) % gs;
@@ -332,24 +425,16 @@ export function mountBattlemapView(container, initialSess, app) {
       ctx.globalAlpha = Math.max(0.05, Math.min(0.9, map.gridOpacity || 0.28));
       ctx.lineWidth = Math.max(0.8, 1 / cam.zoom);
       ctx.beginPath();
-      for (let x = ox; x <= map.width; x += gs) {
-        ctx.moveTo(x, 0);
-        ctx.lineTo(x, map.height);
-      }
-      for (let y = oy; y <= map.height; y += gs) {
-        ctx.moveTo(0, y);
-        ctx.lineTo(map.width, y);
-      }
+      for (let x = ox; x <= map.width; x += gs) { ctx.moveTo(x, 0); ctx.lineTo(x, map.height); }
+      for (let y = oy; y <= map.height; y += gs) { ctx.moveTo(0, y); ctx.lineTo(map.width, y); }
       ctx.stroke();
       ctx.restore();
     }
 
-    // Border around map bounds
     ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
     ctx.lineWidth = 1.5 / cam.zoom;
     ctx.strokeRect(0, 0, map.width, map.height);
 
-    // Tokens
     const gs = Math.max(16, map.gridSize);
     const tokens = getHydratedTokens(map);
     const revealed = map.fogEnabled ? getFogRevealedSet(sess.sharedDoc, map.id) : null;
@@ -358,18 +443,10 @@ export function mountBattlemapView(container, initialSess, app) {
         ? { x: dragTokenPreview.x, y: dragTokenPreview.y }
         : { x: tok.x, y: tok.y };
 
-      // Players do not see tokens hidden under unrevealed Fog of War
-      if (!isDM && revealed) {
-        const tc = Math.floor((pos.x - (map.gridOffsetX || 0)) / gs);
-        const tr = Math.floor((pos.y - (map.gridOffsetY || 0)) / gs);
-        if (!revealed.has(`${tc},${tr}`)) continue;
-      }
-
       const radius = (tok.size * gs) * 0.44;
       ctx.save();
       if (tok.isHidden) ctx.globalAlpha = 0.58;
 
-      // Active initiative turn golden halo
       if (tok.isActiveTurn) {
         ctx.beginPath();
         ctx.arc(pos.x, pos.y, radius + 5 / cam.zoom, 0, Math.PI * 2);
@@ -377,8 +454,6 @@ export function mountBattlemapView(container, initialSess, app) {
         ctx.lineWidth = 3.5 / cam.zoom;
         ctx.stroke();
       }
-
-      // Selection ring
       if (ui.selectedTokenId === tok.id) {
         ctx.beginPath();
         ctx.arc(pos.x, pos.y, radius + 3 / cam.zoom, 0, Math.PI * 2);
@@ -387,7 +462,6 @@ export function mountBattlemapView(container, initialSess, app) {
         ctx.stroke();
       }
 
-      // Token body
       ctx.beginPath();
       ctx.arc(pos.x, pos.y, radius, 0, Math.PI * 2);
       ctx.fillStyle = '#0f1318';
@@ -409,7 +483,6 @@ export function mountBattlemapView(container, initialSess, app) {
         ctx.fillText(String(tok.label || '?').slice(0, 3), pos.x, pos.y + 1);
       }
 
-      // Colored outer ring (dashed if DM-hidden)
       ctx.beginPath();
       ctx.arc(pos.x, pos.y, radius, 0, Math.PI * 2);
       if (tok.isHidden) ctx.setLineDash([5, 4]);
@@ -418,7 +491,6 @@ export function mountBattlemapView(container, initialSess, app) {
       ctx.stroke();
       ctx.setLineDash([]);
 
-      // Mini HP bar above token
       if (tok.hp !== null && tok.maxHp) {
         const bw = radius * 1.7;
         const bh = Math.max(4, radius * 0.18);
@@ -431,7 +503,6 @@ export function mountBattlemapView(container, initialSess, app) {
         ctx.fillRect(bx, by, bw * pct, bh);
       }
 
-      // Compact name label below token
       const fontSize = Math.max(10, Math.min(16, 11 / Math.max(0.55, Math.min(1.2, cam.zoom))));
       ctx.font = `700 ${fontSize}px Inter, sans-serif`;
       const text = tok.isHidden ? `${tok.name} (Hidden)` : tok.name;
@@ -443,16 +514,14 @@ export function mountBattlemapView(container, initialSess, app) {
       ctx.textAlign = 'center';
       ctx.textBaseline = 'top';
       ctx.fillText(text, pos.x, ty + 2);
-
       ctx.restore();
     }
 
-    // Fog of War overlay
     if (map.fogEnabled && revealed) {
       const { cols, rows } = getMapGridDimensions(map);
       const ox = Number(map.gridOffsetX) || 0;
       const oy = Number(map.gridOffsetY) || 0;
-      ctx.fillStyle = isDM ? 'rgba(6, 8, 12, 0.52)' : 'rgba(6, 8, 12, 0.96)';
+      ctx.fillStyle = effDM ? 'rgba(6, 8, 12, 0.52)' : 'rgba(6, 8, 12, 0.96)';
       for (let r = 0; r < rows; r++) {
         const y = Math.max(0, oy + r * gs);
         const cellH = Math.min(map.height, oy + (r + 1) * gs) - y;
@@ -470,7 +539,6 @@ export function mountBattlemapView(container, initialSess, app) {
       }
     }
 
-    // Ruler overlay
     if (ruler) {
       ctx.save();
       ctx.strokeStyle = '#eab308';
@@ -481,7 +549,6 @@ export function mountBattlemapView(container, initialSess, app) {
       ctx.lineTo(ruler.x2, ruler.y2);
       ctx.stroke();
       ctx.setLineDash([]);
-
       const d = computeGridDistanceFeet(
         (ruler.x1 - (map.gridOffsetX || 0)) / gs,
         (ruler.y1 - (map.gridOffsetY || 0)) / gs,
@@ -508,7 +575,6 @@ export function mountBattlemapView(container, initialSess, app) {
       ctx.restore();
     }
 
-    // Animated Ping rings
     const now = Date.now();
     pings = pings.filter((p) => now - p.startedAt < PING_DURATION_MS);
     for (const p of pings) {
@@ -538,7 +604,6 @@ export function mountBattlemapView(container, initialSess, app) {
       }
       ctx.restore();
     }
-
     ctx.restore();
   }
 
@@ -622,7 +687,7 @@ export function mountBattlemapView(container, initialSess, app) {
       scheduleDraw();
       return;
     }
-    if (isDM && (ui.tool === 'fog-reveal' || ui.tool === 'fog-hide')) {
+    if (effectiveDM() && (ui.tool === 'fog-reveal' || ui.tool === 'fog-hide')) {
       dragMode = 'fog';
       fogBrushSet.clear();
       const k = cellKeyAt(world.x, world.y, map);
@@ -682,12 +747,9 @@ export function mountBattlemapView(container, initialSess, app) {
       ruler.x2 = world.x;
       ruler.y2 = world.y;
       scheduleDraw();
-    } else if (dragMode === 'fog' && isDM) {
+    } else if (dragMode === 'fog' && effectiveDM()) {
       const k = cellKeyAt(world.x, world.y, map);
-      if (k && !fogBrushSet.has(k)) {
-        fogBrushSet.add(k);
-        scheduleDraw();
-      }
+      if (k && !fogBrushSet.has(k)) { fogBrushSet.add(k); scheduleDraw(); }
     } else if (dragMode === 'token' && dragTokenId) {
       const nx = Math.max(0, Math.min(map.width, world.x - dragTokenOffset.x));
       const ny = Math.max(0, Math.min(map.height, world.y - dragTokenOffset.y));
@@ -703,19 +765,17 @@ export function mountBattlemapView(container, initialSess, app) {
 
   function onPointerUp(e) {
     const map = getActiveMap();
-    if (activePointers.has(e.pointerId)) {
-      activePointers.delete(e.pointerId);
-    }
+    activePointers.delete(e.pointerId);
     if (canvasEl) {
       try { canvasEl.releasePointerCapture(e.pointerId); } catch (_) {}
       canvasEl.classList.remove('is-dragging');
     }
 
     if (dragMode === 'token' && dragTokenId && dragTokenPreview && map) {
-      const tok = getTokensForMap(sess.sharedDoc, sess.dmOnlyDoc, map.id, isDM).find((t) => t.id === dragTokenId);
+      const tok = getTokensForMap(sess.sharedDoc, sess.dmOnlyDoc, map.id, effectiveDM()).find((t) => t.id === dragTokenId);
       const snapped = snapToGrid(dragTokenPreview.x, dragTokenPreview.y, map, tok ? tok.size : 1, ui.snap && map.gridEnabled);
       moveBattlemapToken(sess.sharedDoc, sess.dmOnlyDoc, dragTokenId, snapped.x, snapped.y);
-    } else if (dragMode === 'fog' && isDM && map && fogBrushSet.size > 0) {
+    } else if (dragMode === 'fog' && effectiveDM() && map && fogBrushSet.size > 0) {
       paintFogCells(sess.sharedDoc, map.id, Array.from(fogBrushSet), ui.tool === 'fog-hide' ? 'hide' : 'reveal');
       fogBrushSet.clear();
     } else if (dragMode === 'ruler') {
@@ -758,20 +818,26 @@ export function mountBattlemapView(container, initialSess, app) {
   }
 
   function renderToolbar(maps, activeMap) {
+    const effDM = effectiveDM();
     const storageLabel = ui.storageSummary ? formatBytes(ui.storageSummary.vttBytes) : '...';
+    const initState = getInitiativeState(sess.sharedDoc);
+    const hiddenCount = effDM ? getHiddenMonsters(sess.dmOnlyDoc).length : 0;
+    const totalInit = initState.entries.length + hiddenCount;
+    const diceCount = getSharedDiceFeed(sess.sharedDoc).length;
     const tools = [
       { id: 'move', label: 'Move' },
       { id: 'ruler', label: 'Ruler' },
       { id: 'ping', label: 'Ping' },
-      ...(isDM ? [{ id: 'fog-reveal', label: 'Reveal' }, { id: 'fog-hide', label: 'Hide' }] : [])
+      ...(effDM ? [{ id: 'fog-reveal', label: 'Reveal' }, { id: 'fog-hide', label: 'Hide' }] : [])
     ];
 
     toolbarEl.innerHTML = `
+      <button type="button" id="vtt-btn-init-panel" class="hesavi-vtt-tool-btn ${ui.initPanelOpen ? 'is-active' : ''}">${initState.combatStarted ? `Init &middot; R${initState.round}` : `Init (${totalInit})`}</button>
       ${maps.length > 1 ? `
-        <select id="vtt-map-select" class="h-8 px-2 rounded-lg bg-[#0e0e11] border border-[#323949] text-xs font-bold text-white max-w-[140px]">
+        <select id="vtt-map-select" class="h-8 px-2 rounded-lg bg-[#0e0e11] border border-[#323949] text-xs font-bold text-white max-w-[130px]">
           ${maps.map((m) => `<option value="${esc(m.id)}" ${activeMap && activeMap.id === m.id ? 'selected' : ''}>${esc(m.name)}</option>`).join('')}
         </select>
-      ` : (activeMap ? `<span class="px-2 py-1 rounded-lg bg-[#14171f] border border-[#2a303c] text-[11px] font-bold text-amber-300 truncate max-w-[140px]">${esc(activeMap.name)}</span>` : '')}
+      ` : (activeMap ? `<span class="px-2 py-1 rounded-lg bg-[#14171f] border border-[#2a303c] text-[11px] font-bold text-amber-300 truncate max-w-[130px]">${esc(activeMap.name)}</span>` : '')}
       <button type="button" id="vtt-btn-assets" class="hesavi-vtt-tool-btn ${ui.drawer === 'assets' ? 'is-active' : ''}">Assets &middot; ${esc(storageLabel)}</button>
       <div class="flex items-center gap-1 flex-wrap">
         ${tools.map((t) => `<button type="button" data-vtt-tool="${t.id}" class="hesavi-vtt-tool-btn ${ui.tool === t.id ? 'is-active' : ''}">${t.label}</button>`).join('')}
@@ -779,12 +845,36 @@ export function mountBattlemapView(container, initialSess, app) {
       <div class="flex items-center gap-1 flex-wrap ml-auto">
         <button type="button" id="vtt-btn-snap" class="hesavi-vtt-tool-btn ${ui.snap ? 'is-active' : ''}" title="Snap tokens to grid">Snap</button>
         <button type="button" id="vtt-btn-grid" class="hesavi-vtt-tool-btn ${ui.drawer === 'grid' ? 'is-active' : ''}">Grid</button>
-        <button type="button" id="vtt-btn-tokens" class="hesavi-vtt-tool-btn ${ui.drawer === 'tokens' ? 'is-active' : ''}">+ Token</button>
+        ${effDM ? `<button type="button" id="vtt-btn-tokens" class="hesavi-vtt-tool-btn ${ui.drawer === 'tokens' ? 'is-active' : ''}">+ Token</button>` : ''}
         <button type="button" id="vtt-btn-fit" class="hesavi-vtt-tool-btn">Fit</button>
-        <button type="button" id="vtt-btn-fs" class="hesavi-vtt-tool-btn ${ui.fullscreen ? 'is-active' : ''}">${ui.fullscreen ? 'Exit Full' : 'Fullscreen'}</button>
+        ${isDM ? `<button type="button" id="vtt-btn-pov" class="hesavi-vtt-tool-btn ${ui.playerViewPreview ? 'is-active' : ''}" title="Preview what players see">${ui.playerViewPreview ? 'Exit POV' : 'Player View'}</button>` : ''}
+        <button type="button" id="vtt-btn-fs" class="hesavi-vtt-tool-btn ${ui.fullscreen ? 'is-active' : ''}">${ui.fullscreen ? 'Exit Full' : 'Full'}</button>
+        <button type="button" id="vtt-btn-dice-panel" class="hesavi-vtt-tool-btn ${ui.dicePanelOpen ? 'is-active' : ''}">Dice (${diceCount})</button>
       </div>
     `;
 
+    toolbarEl.querySelector('#vtt-btn-init-panel')?.addEventListener('click', () => {
+      ui.initPanelOpen = !ui.initPanelOpen;
+      if (ui.initPanelOpen && isNarrowViewport()) ui.dicePanelOpen = false;
+      renderChrome();
+      scheduleDraw();
+    });
+    toolbarEl.querySelector('#vtt-btn-dice-panel')?.addEventListener('click', () => {
+      ui.dicePanelOpen = !ui.dicePanelOpen;
+      if (ui.dicePanelOpen && isNarrowViewport()) ui.initPanelOpen = false;
+      renderChrome();
+      scheduleDraw();
+    });
+    toolbarEl.querySelector('#vtt-btn-pov')?.addEventListener('click', () => {
+      ui.playerViewPreview = !ui.playerViewPreview;
+      if (ui.playerViewPreview) {
+        if (ui.tool === 'fog-reveal' || ui.tool === 'fog-hide') ui.tool = 'move';
+        if (ui.drawer === 'tokens') ui.drawer = null;
+        ui.selectedTokenId = null;
+      }
+      renderChrome();
+      scheduleDraw();
+    });
     toolbarEl.querySelector('#vtt-map-select')?.addEventListener('change', (e) => {
       setActiveBattlemapId(sess.sharedDoc, e.target.value);
       ui.selectedTokenId = null;
@@ -800,25 +890,14 @@ export function mountBattlemapView(container, initialSess, app) {
     toolbarEl.querySelectorAll('[data-vtt-tool]').forEach((btn) => {
       btn.addEventListener('click', () => {
         ui.tool = btn.getAttribute('data-vtt-tool') || 'move';
-        if (canvasEl) {
-          canvasEl.classList.toggle('is-crosshair', ui.tool !== 'move');
-        }
+        if (canvasEl) canvasEl.classList.toggle('is-crosshair', ui.tool !== 'move');
         updateTopBadge(activeMap);
         renderChrome();
       });
     });
-    toolbarEl.querySelector('#vtt-btn-snap')?.addEventListener('click', () => {
-      ui.snap = !ui.snap;
-      renderChrome();
-    });
-    toolbarEl.querySelector('#vtt-btn-grid')?.addEventListener('click', () => {
-      ui.drawer = ui.drawer === 'grid' ? null : 'grid';
-      renderChrome();
-    });
-    toolbarEl.querySelector('#vtt-btn-tokens')?.addEventListener('click', () => {
-      ui.drawer = ui.drawer === 'tokens' ? null : 'tokens';
-      renderChrome();
-    });
+    toolbarEl.querySelector('#vtt-btn-snap')?.addEventListener('click', () => { ui.snap = !ui.snap; renderChrome(); });
+    toolbarEl.querySelector('#vtt-btn-grid')?.addEventListener('click', () => { ui.drawer = ui.drawer === 'grid' ? null : 'grid'; renderChrome(); });
+    toolbarEl.querySelector('#vtt-btn-tokens')?.addEventListener('click', () => { ui.drawer = ui.drawer === 'tokens' ? null : 'tokens'; renderChrome(); });
     toolbarEl.querySelector('#vtt-btn-fit')?.addEventListener('click', () => fitCameraToMap(activeMap));
     toolbarEl.querySelector('#vtt-btn-fs')?.addEventListener('click', () => {
       ui.fullscreen = !ui.fullscreen;
@@ -828,11 +907,434 @@ export function mountBattlemapView(container, initialSess, app) {
     });
   }
 
-  function renderDrawer(maps, activeMap) {
-    if (!ui.drawer) {
-      drawerEl.innerHTML = '';
-      return;
+  function renderInitPanel(activeMap) {
+    if (!initPanelEl) return;
+    initPanelEl.classList.toggle('hidden', !ui.initPanelOpen);
+    if (!ui.initPanelOpen) return;
+
+    const effDM = effectiveDM();
+    const initState = getInitiativeState(sess.sharedDoc);
+    const hiddenMons = effDM ? getHiddenMonsters(sess.dmOnlyDoc) : [];
+    const roster = getPartyRoster(sess.sharedDoc);
+    const dbMons = (app && app.DB && Array.isArray(app.DB.monsters)) ? app.DB.monsters : [];
+    const monQ = String(ui.initMonsterQuery || '').trim().toLowerCase();
+    const monMatches = monQ
+      ? dbMons.filter((m) => m && m.name && (m.name.toLowerCase().includes(monQ) || String(m.type || '').toLowerCase().includes(monQ))).slice(0, 5)
+      : [];
+    const findBestiary = (entry) => {
+      if (!entry || entry.type !== 'npc') return null;
+      const key = String(entry.monsterName || entry.name || '').trim().toLowerCase();
+      return key ? dbMons.find((m) => m && m.name && m.name.toLowerCase() === key) || null : null;
+    };
+
+    initPanelEl.innerHTML = `
+      <div class="px-3 py-2 border-b border-[#2a303c] flex items-center justify-between gap-2 bg-[#14171f]">
+        <div class="flex items-center gap-1.5 min-w-0">
+          <strong class="text-xs font-extrabold uppercase tracking-wider text-white">Initiative</strong>
+          <span class="px-1.5 py-0.5 rounded bg-[#232833] border border-[#384152] text-[10px] font-extrabold text-amber-300 ui-num">${initState.combatStarted ? `R${initState.round}` : 'Prep'}</span>
+        </div>
+        <button type="button" id="vtt-init-close" class="px-2 py-0.5 rounded bg-[#232833] border border-[#384152] text-[10px] font-bold text-slate-300">&times;</button>
+      </div>
+      <div class="hesavi-vtt-side-drawer-body space-y-2.5 text-xs">
+        ${effDM ? `
+          <div class="flex flex-wrap items-center gap-1">
+            ${initState.combatStarted ? `
+              <button type="button" id="vtt-init-prev" class="px-2 py-1 rounded bg-[#232833] border border-[#384152] text-[10px] font-bold text-slate-200">Prev</button>
+              <button type="button" id="vtt-init-next" class="px-2.5 py-1 rounded ddb-btn-primary text-[10px] font-bold">Next Turn</button>
+              <button type="button" id="vtt-init-end" class="px-2 py-1 rounded bg-[#1b1f27] border border-[#323949] text-[10px] font-bold text-amber-300">End</button>
+            ` : `
+              <button type="button" id="vtt-init-start" class="px-2.5 py-1 rounded ddb-btn-primary text-[10px] font-bold">Start Combat</button>
+            `}
+            <button type="button" id="vtt-init-sort" class="px-2 py-1 rounded bg-[#232833] border border-[#384152] text-[10px] font-bold text-sky-300">Sort</button>
+            <button type="button" id="vtt-init-roll-npcs" class="px-2 py-1 rounded bg-[#232833] border border-[#384152] text-[10px] font-bold text-amber-300">Roll NPCs</button>
+            ${ui.confirmClearInit ? `
+              <button type="button" id="vtt-init-clear-confirm" class="px-2 py-1 rounded bg-rose-600 text-[10px] font-extrabold text-white">Confirm Clear?</button>
+              <button type="button" id="vtt-init-clear-cancel" class="px-1.5 py-1 rounded bg-[#232833] text-[10px] font-bold text-slate-300">No</button>
+            ` : `
+              <button type="button" id="vtt-init-clear" class="px-2 py-1 rounded bg-[#1b1f27] border border-[#323949] text-[10px] font-bold text-rose-300 ml-auto">Clear</button>
+            `}
+          </div>
+
+          <div class="space-y-1.5 pt-2 border-t border-[#2a303c]">
+            <div class="flex items-center justify-between gap-2">
+              <button type="button" id="vtt-init-add-party" class="px-2 py-1 rounded bg-[#232833] hover:bg-[#2e3543] border border-sky-500/40 text-[10px] font-bold text-sky-300">+ Party (${roster.length})</button>
+              <label class="inline-flex items-center gap-1 text-[10px] font-bold text-amber-300 cursor-pointer" title="Add monsters to DM-only hidden list until revealed">
+                <input id="vtt-init-stage-hidden" type="checkbox" ${ui.initStageHidden ? 'checked' : ''} class="accent-[#c53131]" />
+                <span>Stage Hidden</span>
+              </label>
+            </div>
+            <input id="vtt-init-mon-search" type="text" value="${esc(ui.initMonsterQuery)}" placeholder="Search Bestiary to stage..." class="w-full h-7 px-2 rounded-lg bg-[#0e0e11] border border-[#323949] focus:border-amber-400 focus:outline-none text-[11px] text-white" />
+            ${monMatches.length > 0 ? `
+              <div class="space-y-1">
+                ${monMatches.map((m) => `
+                  <div class="p-1.5 rounded bg-[#14171f] border border-[#2a303c] space-y-1">
+                    <div class="text-[11px] font-bold text-white truncate">${esc(m.name)} <span class="text-[9px] text-slate-400">CR ${esc(m.cr)} &bull; AC ${esc(m.ac)}</span></div>
+                    <div class="flex items-center gap-1">
+                      <button type="button" data-vtt-init-stage="${esc(m.name)}" class="px-1.5 py-0.5 rounded bg-[#232833] border border-[#384152] text-[9px] font-bold text-slate-200">+ Stage</button>
+                      <button type="button" data-vtt-init-rolladd="${esc(m.name)}" class="px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-500/50 text-[9px] font-bold text-amber-300">+ Roll</button>
+                      <button type="button" data-vtt-init-stat="${esc(m.name)}" class="px-1.5 py-0.5 rounded bg-[#232833] border border-[#384152] text-[9px] font-bold text-sky-300">Stat</button>
+                    </div>
+                  </div>
+                `).join('')}
+              </div>
+            ` : ''}
+            <form id="vtt-init-form" class="grid grid-cols-6 gap-1">
+              <input id="vtt-init-name" type="text" placeholder="Name" class="col-span-3 h-7 px-2 rounded bg-[#0e0e11] border border-[#323949] text-[11px] text-white" required />
+              <input id="vtt-init-val" type="number" placeholder="Init" class="col-span-1 h-7 px-1 rounded bg-[#0e0e11] border border-[#323949] text-[11px] text-center text-amber-300" />
+              <input id="vtt-init-hp" type="number" placeholder="HP" class="col-span-1 h-7 px-1 rounded bg-[#0e0e11] border border-[#323949] text-[11px] text-center text-emerald-300" />
+              <button type="submit" class="col-span-1 h-7 rounded bg-[#232833] border border-[#384152] text-[11px] font-bold text-white">+</button>
+            </form>
+          </div>
+        ` : `
+          <form id="vtt-init-form" class="grid grid-cols-6 gap-1 pb-2 border-b border-[#2a303c]">
+            <input id="vtt-init-name" type="text" placeholder="Add hero..." class="col-span-3 h-7 px-2 rounded bg-[#0e0e11] border border-[#323949] text-[11px] text-white" required />
+            <input id="vtt-init-val" type="number" placeholder="Init" class="col-span-2 h-7 px-1 rounded bg-[#0e0e11] border border-[#323949] text-[11px] text-center text-amber-300" />
+            <button type="submit" class="col-span-1 h-7 rounded bg-[#232833] border border-[#384152] text-[11px] font-bold text-white">+</button>
+          </form>
+        `}
+
+        <div class="space-y-1.5">
+          ${initState.entries.length === 0 && hiddenMons.length === 0 ? `
+            <div class="text-[11px] text-slate-400 py-2">Stage players or monsters first, then roll initiative and Sort or Start Combat.</div>
+          ` : ''}
+          ${initState.entries.map((e, idx) => {
+            const isTurn = initState.combatStarted && idx === initState.activeIndex;
+            const matched = findBestiary(e);
+            const canEditInit = effDM || (sess.record.linkedCharId && e.charId === sess.record.linkedCharId);
+            return `
+              <div class="ddb-card-alt p-2 space-y-1.5 ${isTurn ? 'hesavi-turn-active' : ''}">
+                <div class="flex items-center gap-1.5">
+                  <input type="number" data-init-val-input="${esc(e.id)}" value="${e.init !== null && e.init !== undefined ? esc(e.init) : ''}" placeholder="—" ${canEditInit ? '' : 'readonly'} class="w-10 h-7 rounded bg-[#0e0e11] border border-[#384152] text-center text-xs font-extrabold text-amber-300 ui-num shrink-0" />
+                  <div class="min-w-0 flex-1">
+                    <div class="flex items-center gap-1 flex-wrap">
+                      <span class="text-[11px] font-extrabold text-white truncate">${esc(e.name)}</span>
+                      <span class="px-1 rounded text-[8px] font-bold uppercase ${e.type === 'npc' ? 'bg-rose-950 text-rose-300' : 'bg-sky-950 text-sky-300'}">${e.type === 'npc' ? 'NPC' : 'PC'}</span>
+                    </div>
+                    <div class="text-[9px] text-slate-400 ui-num">${e.hp !== null ? `HP ${e.hp}${e.maxHp ? `/${e.maxHp}` : ''}` : ''}${e.ac !== null ? ` &bull; AC ${e.ac}` : ''}</div>
+                  </div>
+                  ${canEditInit ? `<button type="button" data-init-roll-one="${esc(e.id)}" class="px-1.5 py-0.5 rounded bg-[#14171f] border border-amber-500/40 text-[9px] font-bold text-amber-300 shrink-0" title="Roll d20${e.initMod ? ` ${e.initMod >= 0 ? '+' : ''}${e.initMod}` : ''}">d20</button>` : ''}
+                </div>
+                <div class="flex flex-wrap items-center gap-1">
+                  ${effDM ? `
+                    <button type="button" data-init-move="${esc(e.id)}" data-dir="-1" class="px-1.5 py-0.5 rounded bg-[#14171f] border border-[#2e3543] text-[9px] font-bold text-slate-300" title="Move up" ${idx === 0 ? 'disabled' : ''}>&uarr;</button>
+                    <button type="button" data-init-move="${esc(e.id)}" data-dir="1" class="px-1.5 py-0.5 rounded bg-[#14171f] border border-[#2e3543] text-[9px] font-bold text-slate-300" title="Move down" ${idx === initState.entries.length - 1 ? 'disabled' : ''}>&darr;</button>
+                  ` : ''}
+                  ${matched ? `<button type="button" data-vtt-init-stat="${esc(matched.name)}" class="px-1.5 py-0.5 rounded bg-[#232833] border border-[#384152] text-[9px] font-bold text-sky-300">Stat</button>` : ''}
+                  ${activeMap && effDM ? `<button type="button" data-init-spawn="${esc(e.id)}" class="px-1.5 py-0.5 rounded bg-[#232833] border border-[#384152] text-[9px] font-bold text-emerald-300">+ Map</button>` : ''}
+                  ${effDM && e.hp !== null ? `
+                    <button type="button" data-init-hp="${esc(e.id)}" data-delta="-5" class="px-1 py-0.5 rounded bg-rose-950 border border-rose-500/40 text-[9px] font-bold text-rose-200">-5</button>
+                    <button type="button" data-init-hp="${esc(e.id)}" data-delta="-1" class="px-1 py-0.5 rounded bg-rose-950 border border-rose-500/40 text-[9px] font-bold text-rose-200">-1</button>
+                    <button type="button" data-init-hp="${esc(e.id)}" data-delta="1" class="px-1 py-0.5 rounded bg-emerald-950 border border-emerald-500/40 text-[9px] font-bold text-emerald-200">+1</button>
+                  ` : ''}
+                  ${effDM && e.type === 'npc' ? `<button type="button" data-init-hide="${esc(e.id)}" class="px-1.5 py-0.5 rounded bg-amber-950/60 border border-amber-500/40 text-[9px] font-bold text-amber-300">Hide</button>` : ''}
+                  ${effDM ? `<button type="button" data-init-del="${esc(e.id)}" class="ml-auto px-1.5 py-0.5 rounded bg-[#1b1f27] border border-[#323949] text-[9px] font-bold text-rose-300">&times;</button>` : ''}
+                </div>
+              </div>
+            `;
+          }).join('')}
+
+          ${hiddenMons.length > 0 ? `
+            <div class="pt-2 border-t border-amber-500/30 space-y-1.5">
+              <div class="text-[9px] font-extrabold uppercase tracking-wider text-amber-300">Hidden Encounter Combatants (DM Only)</div>
+              ${hiddenMons.map((hm) => `
+                <div class="ddb-card-alt p-2 space-y-1.5 border border-dashed border-amber-500/50">
+                  <div class="flex items-center gap-1.5">
+                    <input type="number" data-hid-val-input="${esc(hm.id)}" value="${hm.init !== null && hm.init !== undefined ? esc(hm.init) : ''}" placeholder="—" class="w-10 h-7 rounded bg-[#0e0e11] border border-amber-500/40 text-center text-xs font-extrabold text-amber-300 ui-num shrink-0" />
+                    <div class="min-w-0 flex-1">
+                      <div class="flex items-center gap-1 flex-wrap">
+                        <span class="text-[11px] font-extrabold text-white truncate">${esc(hm.name)}</span>
+                        <span class="px-1 rounded text-[8px] font-bold uppercase bg-amber-500/20 text-amber-300">HIDDEN</span>
+                      </div>
+                      <div class="text-[9px] text-slate-400 ui-num">HP ${hm.hp}/${hm.maxHp} &bull; AC ${hm.ac}</div>
+                    </div>
+                    <button type="button" data-hid-roll-one="${esc(hm.id)}" class="px-1.5 py-0.5 rounded bg-[#14171f] border border-amber-500/40 text-[9px] font-bold text-amber-300 shrink-0">d20</button>
+                  </div>
+                  <div class="flex flex-wrap items-center gap-1">
+                    <button type="button" data-hid-reveal="${esc(hm.id)}" class="px-1.5 py-0.5 rounded ddb-btn-primary text-[9px] font-bold">Reveal</button>
+                    <button type="button" data-vtt-init-stat="${esc(hm.monsterName || hm.name)}" class="px-1.5 py-0.5 rounded bg-[#232833] border border-[#384152] text-[9px] font-bold text-sky-300">Stat</button>
+                    ${activeMap ? `<button type="button" data-hid-spawn="${esc(hm.id)}" class="px-1.5 py-0.5 rounded bg-[#232833] border border-[#384152] text-[9px] font-bold text-emerald-300">+ Map</button>` : ''}
+                    <button type="button" data-hid-hp="${esc(hm.id)}" data-delta="-5" class="px-1 py-0.5 rounded bg-rose-950 border border-rose-500/40 text-[9px] font-bold text-rose-200">-5</button>
+                    <button type="button" data-hid-hp="${esc(hm.id)}" data-delta="-1" class="px-1 py-0.5 rounded bg-rose-950 border border-rose-500/40 text-[9px] font-bold text-rose-200">-1</button>
+                    <button type="button" data-hid-hp="${esc(hm.id)}" data-delta="1" class="px-1 py-0.5 rounded bg-emerald-950 border border-emerald-500/40 text-[9px] font-bold text-emerald-200">+1</button>
+                    <button type="button" data-hid-del="${esc(hm.id)}" class="ml-auto px-1.5 py-0.5 rounded bg-[#1b1f27] border border-[#323949] text-[9px] font-bold text-rose-300">&times;</button>
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+          ` : ''}
+        </div>
+      </div>
+    `;
+
+    initPanelEl.querySelector('#vtt-init-close')?.addEventListener('click', () => { ui.initPanelOpen = false; renderChrome(); scheduleDraw(); });
+    initPanelEl.querySelector('#vtt-init-start')?.addEventListener('click', () => { startCombat(sess.sharedDoc); renderChrome(); scheduleDraw(); });
+    initPanelEl.querySelector('#vtt-init-end')?.addEventListener('click', () => { endCombat(sess.sharedDoc); renderChrome(); scheduleDraw(); });
+    initPanelEl.querySelector('#vtt-init-prev')?.addEventListener('click', () => { advanceInitiativeTurn(sess.sharedDoc, -1); renderChrome(); scheduleDraw(); });
+    initPanelEl.querySelector('#vtt-init-next')?.addEventListener('click', () => { advanceInitiativeTurn(sess.sharedDoc, 1); renderChrome(); scheduleDraw(); });
+    initPanelEl.querySelector('#vtt-init-sort')?.addEventListener('click', () => { sortInitiativeByRoll(sess.sharedDoc); renderChrome(); });
+    initPanelEl.querySelector('#vtt-init-roll-npcs')?.addEventListener('click', () => {
+      const pubRolled = rollInitiativeEntries(sess.sharedDoc, { onlyUnrolled: true, onlyNpcs: true });
+      pubRolled.forEach((r) => logRollToFeed(r.entry.name, `${r.entry.name} Initiative`, 'Monster Initiative', `1d20 (${r.roll})${r.mod ? ` ${r.mod >= 0 ? '+' : '-'} ${Math.abs(r.mod)}` : ''}`, r.total));
+      const hidRolled = effDM ? rollHiddenMonstersInitiative(sess.dmOnlyDoc, { onlyUnrolled: true }) : [];
+      toast(`Rolled initiative for ${pubRolled.length + hidRolled.length} NPC(s).`);
+      renderChrome();
+    });
+    initPanelEl.querySelector('#vtt-init-clear')?.addEventListener('click', () => {
+      ui.confirmClearInit = true;
+      clearTimeout(clearInitTimer);
+      clearInitTimer = setTimeout(() => { ui.confirmClearInit = false; if (!destroyed) renderChrome(); }, 4500);
+      renderChrome();
+    });
+    initPanelEl.querySelector('#vtt-init-clear-cancel')?.addEventListener('click', () => {
+      clearTimeout(clearInitTimer);
+      ui.confirmClearInit = false;
+      renderChrome();
+    });
+    initPanelEl.querySelector('#vtt-init-clear-confirm')?.addEventListener('click', () => {
+      clearTimeout(clearInitTimer);
+      ui.confirmClearInit = false;
+      clearInitiative(sess.sharedDoc, sess.dmOnlyDoc);
+      toast('Cleared combat encounter.');
+      renderChrome();
+      scheduleDraw();
+    });
+    initPanelEl.querySelector('#vtt-init-add-party')?.addEventListener('click', () => {
+      roster.forEach((c) => {
+        upsertInitiativeEntry(sess.sharedDoc, { id: `pc_${c.id}`, charId: c.id, name: c.name, hp: c.hp, maxHp: c.maxHp, ac: c.ac, type: 'pc' });
+      });
+      renderChrome();
+    });
+    initPanelEl.querySelector('#vtt-init-stage-hidden')?.addEventListener('change', (e) => { ui.initStageHidden = e.target.checked; });
+
+    const monSearch = initPanelEl.querySelector('#vtt-init-mon-search');
+    if (monSearch) {
+      monSearch.addEventListener('input', () => {
+        ui.initMonsterQuery = monSearch.value;
+        const pos = monSearch.selectionStart;
+        renderInitPanel(activeMap);
+        const ref = initPanelEl.querySelector('#vtt-init-mon-search');
+        if (ref) { ref.focus(); try { ref.setSelectionRange(pos, pos); } catch (_) {} }
+      });
     }
+
+    const addBestiaryMon = (monName, rollNow) => {
+      const m = dbMons.find((x) => x && x.name === monName);
+      if (!m) return;
+      const hp = parseHpNumber(m.hp, 15);
+      const ac = parseHpNumber(m.ac, 12);
+      const mod = computeMonsterInitBonus(m);
+      const existingNames = [
+        ...initState.entries,
+        ...hiddenMons
+      ];
+      const label = nextInitiativeMonsterLabel(existingNames, m.name);
+      const rolled = rollNow ? (Math.floor(Math.random() * 20) + 1) : null;
+      const initVal = rollNow ? (rolled + mod) : null;
+
+      if (effDM && ui.initStageHidden) {
+        upsertHiddenMonster(sess.dmOnlyDoc, { name: label, monsterName: m.name, cr: m.cr || '', hp, maxHp: hp, ac, init: initVal, initMod: mod, monsterKey: m.key || '' });
+        toast(`Staged ${label} (hidden${initVal !== null ? `, Init ${initVal}` : ''}).`);
+      } else {
+        upsertInitiativeEntry(sess.sharedDoc, { name: label, monsterName: m.name, init: initVal, initMod: mod, hp, maxHp: hp, ac, type: 'npc' });
+        if (rollNow) logRollToFeed(label, `${label} Initiative`, 'Monster Initiative', `1d20 (${rolled})${mod ? ` ${mod >= 0 ? '+' : '-'} ${Math.abs(mod)}` : ''}`, initVal);
+        toast(`Added ${label}${initVal !== null ? ` (Init ${initVal})` : ' (staged)'}.`);
+      }
+      ui.initMonsterQuery = '';
+      renderChrome();
+    };
+
+    initPanelEl.querySelectorAll('[data-vtt-init-stage]').forEach((btn) => btn.addEventListener('click', () => addBestiaryMon(btn.getAttribute('data-vtt-init-stage'), false)));
+    initPanelEl.querySelectorAll('[data-vtt-init-rolladd]').forEach((btn) => btn.addEventListener('click', () => addBestiaryMon(btn.getAttribute('data-vtt-init-rolladd'), true)));
+    initPanelEl.querySelectorAll('[data-vtt-init-stat]').forEach((btn) => btn.addEventListener('click', () => openMonsterStat(btn.getAttribute('data-vtt-init-stat'))));
+
+    initPanelEl.querySelector('#vtt-init-form')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const name = initPanelEl.querySelector('#vtt-init-name')?.value || '';
+      const valRaw = initPanelEl.querySelector('#vtt-init-val')?.value;
+      const hpRaw = initPanelEl.querySelector('#vtt-init-hp')?.value;
+      const initVal = valRaw !== '' && valRaw !== undefined ? Number(valRaw) : null;
+      const hp = hpRaw !== '' && hpRaw !== undefined ? Math.max(0, Number(hpRaw) || 0) : null;
+      if (effDM && ui.initStageHidden) {
+        upsertHiddenMonster(sess.dmOnlyDoc, { name, init: initVal, hp: hp !== null ? hp : 10, maxHp: hp !== null ? Math.max(1, hp) : 10, ac: 12 });
+      } else {
+        upsertInitiativeEntry(sess.sharedDoc, { name, init: initVal, hp, maxHp: hp !== null ? Math.max(1, hp) : null, type: effDM ? 'npc' : 'pc' });
+      }
+      renderChrome();
+    });
+
+    initPanelEl.querySelectorAll('[data-init-val-input]').forEach((inp) => {
+      inp.addEventListener('change', () => {
+        setInitiativeValue(sess.sharedDoc, inp.getAttribute('data-init-val-input'), inp.value);
+        renderChrome();
+      });
+    });
+    initPanelEl.querySelectorAll('[data-init-roll-one]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const rolled = rollInitiativeEntries(sess.sharedDoc, { ids: [btn.getAttribute('data-init-roll-one')], onlyUnrolled: false });
+        if (rolled[0]) {
+          const r = rolled[0];
+          logRollToFeed(r.entry.name, `${r.entry.name} Initiative`, r.entry.type === 'npc' ? 'Monster Initiative' : 'Initiative', `1d20 (${r.roll})${r.mod ? ` ${r.mod >= 0 ? '+' : '-'} ${Math.abs(r.mod)}` : ''}`, r.total);
+        }
+        renderChrome();
+      });
+    });
+    initPanelEl.querySelectorAll('[data-init-move]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        moveInitiativeEntry(sess.sharedDoc, btn.getAttribute('data-init-move'), Number(btn.getAttribute('data-dir')));
+        renderChrome();
+      });
+    });
+    initPanelEl.querySelectorAll('[data-init-hp]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        updateInitiativeHp(sess.sharedDoc, btn.getAttribute('data-init-hp'), Number(btn.getAttribute('data-delta')), true);
+        renderChrome();
+        scheduleDraw();
+      });
+    });
+    initPanelEl.querySelectorAll('[data-init-hide]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        hidePublicInitiativeEntry(sess.dmOnlyDoc, sess.sharedDoc, btn.getAttribute('data-init-hide'));
+        renderChrome();
+      });
+    });
+    initPanelEl.querySelectorAll('[data-init-del]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        removeInitiativeEntry(sess.sharedDoc, btn.getAttribute('data-init-del'));
+        renderChrome();
+        scheduleDraw();
+      });
+    });
+    initPanelEl.querySelectorAll('[data-init-spawn]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const en = initState.entries.find((x) => x.id === btn.getAttribute('data-init-spawn'));
+        if (!en) return;
+        const rCard = en.charId ? roster.find((c) => c.id === en.charId) : null;
+        spawnTokenAtCenter({
+          name: en.name, type: en.type, color: en.type === 'npc' ? '#f43f5e' : '#38bdf8',
+          charId: en.charId || '', initId: en.id, monsterName: en.monsterName || '',
+          avatarDataUrl: rCard ? rCard.avatarDataUrl : '', hp: en.hp, maxHp: en.maxHp
+        }, false);
+      });
+    });
+
+    // Hidden monster row handlers
+    initPanelEl.querySelectorAll('[data-hid-val-input]').forEach((inp) => {
+      inp.addEventListener('change', () => {
+        setHiddenMonsterInit(sess.dmOnlyDoc, inp.getAttribute('data-hid-val-input'), inp.value);
+        renderChrome();
+      });
+    });
+    initPanelEl.querySelectorAll('[data-hid-roll-one]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const r = rollHiddenMonstersInitiative(sess.dmOnlyDoc, { ids: [btn.getAttribute('data-hid-roll-one')], onlyUnrolled: false });
+        if (r[0]) toast(`${r[0].entry.name} rolled Init ${r[0].total} (hidden).`);
+        renderChrome();
+      });
+    });
+    initPanelEl.querySelectorAll('[data-hid-reveal]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const pub = revealHiddenMonster(sess.dmOnlyDoc, sess.sharedDoc, btn.getAttribute('data-hid-reveal'));
+        if (pub) toast(`Revealed ${pub.name} to party initiative!`);
+        renderChrome();
+      });
+    });
+    initPanelEl.querySelectorAll('[data-hid-spawn]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const hm = hiddenMons.find((x) => x.id === btn.getAttribute('data-hid-spawn'));
+        if (!hm) return;
+        spawnTokenAtCenter({ name: hm.name, type: 'npc', color: '#f43f5e', monsterName: hm.monsterName || hm.name, hp: hm.hp, maxHp: hm.maxHp }, true);
+      });
+    });
+    initPanelEl.querySelectorAll('[data-hid-hp]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        updateHiddenMonsterHp(sess.dmOnlyDoc, btn.getAttribute('data-hid-hp'), Number(btn.getAttribute('data-delta')));
+        renderChrome();
+      });
+    });
+    initPanelEl.querySelectorAll('[data-hid-del]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        removeHiddenMonster(sess.dmOnlyDoc, btn.getAttribute('data-hid-del'));
+        renderChrome();
+      });
+    });
+  }
+
+  function renderDicePanel() {
+    if (!dicePanelEl) return;
+    dicePanelEl.classList.toggle('hidden', !ui.dicePanelOpen);
+    if (!ui.dicePanelOpen) return;
+
+    const diceFeed = getSharedDiceFeed(sess.sharedDoc);
+    const privRolls = Boolean(sess.record.dmPrivateRolls);
+
+    dicePanelEl.innerHTML = `
+      <div class="px-3 py-2 border-b border-[#2a303c] flex items-center justify-between gap-2 bg-[#14171f]">
+        <strong class="text-xs font-extrabold uppercase tracking-wider text-white">Live Dice (${diceFeed.length})</strong>
+        <button type="button" id="vtt-dice-close" class="px-2 py-0.5 rounded bg-[#232833] border border-[#384152] text-[10px] font-bold text-slate-300">&times;</button>
+      </div>
+      <div class="hesavi-vtt-side-drawer-body space-y-2 text-xs">
+        ${isDM ? `
+          <div class="flex flex-wrap items-center justify-between gap-1.5 pb-2 border-b border-[#2a303c]">
+            <label class="inline-flex items-center gap-1 text-[10px] font-bold cursor-pointer ${privRolls ? 'text-amber-300' : 'text-slate-400'}">
+              <input id="vtt-dm-priv-rolls" type="checkbox" ${privRolls ? 'checked' : ''} class="accent-[#c53131]" />
+              <span>${privRolls ? 'Private DM Rolls' : 'Share DM Rolls'}</span>
+            </label>
+            ${diceFeed.length > 0 ? (ui.confirmClearDice ? `
+              <div class="flex items-center gap-1">
+                <button type="button" id="vtt-dice-clear-confirm" class="px-2 py-0.5 rounded bg-rose-600 text-[10px] font-extrabold text-white">Clear All?</button>
+                <button type="button" id="vtt-dice-clear-cancel" class="px-1.5 py-0.5 rounded bg-[#232833] text-[10px] font-bold text-slate-300">No</button>
+              </div>
+            ` : `
+              <button type="button" id="vtt-dice-clear" class="px-2 py-0.5 rounded bg-[#1b1f27] border border-[#323949] text-[10px] font-bold text-rose-300">Clear All</button>
+            `) : ''}
+          </div>
+        ` : ''}
+        ${diceFeed.length === 0 ? `
+          <div class="text-[11px] text-slate-400 py-2">Every roll from Character Sheets, Monster Statblocks, and Quick Dice appears here live.</div>
+        ` : diceFeed.map((r) => `
+          <div class="ddb-card-alt p-2 flex items-start justify-between gap-2">
+            <div class="min-w-0">
+              <div class="flex items-center gap-1 flex-wrap">
+                <span class="text-[10px] font-extrabold text-amber-300">${esc(r.actor)}</span>
+                <span class="text-[9px] text-slate-400">${esc(r.timeDisplay)}</span>
+                ${r.isNat20 ? `<span class="ui-log-badge bg-emerald-500/20 border border-emerald-500/50 text-emerald-300">NAT 20</span>` : ''}
+                ${r.isNat1 ? `<span class="ui-log-badge bg-rose-500/20 border border-rose-500/50 text-rose-300">NAT 1</span>` : ''}
+                ${r.isCritDamage ? `<span class="ui-log-badge bg-emerald-500/20 border border-emerald-500/50 text-emerald-300">CRIT</span>` : ''}
+              </div>
+              <div class="text-[11px] font-bold text-white leading-snug ui-roll-formula">${esc(r.title)}</div>
+              <div class="text-[9px] font-mono text-slate-400 ui-roll-formula">${esc(r.formula)}</div>
+            </div>
+            <div class="text-lg font-black ui-num shrink-0 ${r.isNat20 || r.isCritDamage ? 'text-emerald-400' : (r.isNat1 ? 'text-rose-400' : 'text-amber-400')}">${esc(r.total)}</div>
+          </div>
+        `).join('')}
+      </div>
+    `;
+
+    dicePanelEl.querySelector('#vtt-dice-close')?.addEventListener('click', () => { ui.dicePanelOpen = false; renderChrome(); scheduleDraw(); });
+    dicePanelEl.querySelector('#vtt-dm-priv-rolls')?.addEventListener('change', (e) => { setDmPrivateRolls(e.target.checked); renderChrome(); });
+    dicePanelEl.querySelector('#vtt-dice-clear')?.addEventListener('click', () => {
+      ui.confirmClearDice = true;
+      clearTimeout(clearDiceTimer);
+      clearDiceTimer = setTimeout(() => { ui.confirmClearDice = false; if (!destroyed) renderChrome(); }, 4500);
+      renderChrome();
+    });
+    dicePanelEl.querySelector('#vtt-dice-clear-cancel')?.addEventListener('click', () => {
+      clearTimeout(clearDiceTimer);
+      ui.confirmClearDice = false;
+      renderChrome();
+    });
+    dicePanelEl.querySelector('#vtt-dice-clear-confirm')?.addEventListener('click', () => {
+      clearTimeout(clearDiceTimer);
+      ui.confirmClearDice = false;
+      clearSharedDiceFeed(sess.sharedDoc);
+      toast('Cleared live dice feed.');
+      renderChrome();
+    });
+  }
+
+  function renderDrawer(maps, activeMap) {
+    if (!ui.drawer) { drawerEl.innerHTML = ''; return; }
+    const effDM = effectiveDM();
 
     if (ui.drawer === 'assets') {
       const sum = ui.storageSummary;
@@ -850,7 +1352,6 @@ export function mountBattlemapView(container, initialSess, app) {
               <button type="button" id="vtt-drawer-close" class="px-2 py-1 rounded bg-[#232833] border border-[#384152] text-[10px] font-bold text-slate-300">Close</button>
             </div>
           </div>
-
           <div class="space-y-1">
             <div class="w-full h-2 rounded-full bg-[#090b10] border border-[#2a303c] overflow-hidden">
               <div class="h-full ${sum && sum.nearQuota ? 'bg-rose-500' : 'bg-emerald-500'} transition-all" style="width:${pct}%"></div>
@@ -860,8 +1361,7 @@ export function mountBattlemapView(container, initialSess, app) {
               ${sum && sum.vttCount > 0 ? `<button type="button" id="vtt-clear-unused-blobs" class="text-rose-300 hover:text-rose-200 font-bold">Clear Unused Blobs</button>` : ''}
             </div>
           </div>
-
-          ${isDM ? `
+          ${effDM ? `
             <div class="flex flex-wrap items-center gap-2 pt-2 border-t border-[#2a303c]">
               <label class="cursor-pointer px-3 py-1.5 rounded-lg ddb-btn-primary text-xs font-extrabold ${ui.uploading ? 'opacity-60 pointer-events-none' : ''}">
                 <span>${ui.uploading ? 'Compressing...' : '+ Upload Map'}</span>
@@ -876,7 +1376,6 @@ export function mountBattlemapView(container, initialSess, app) {
               <button type="button" id="vtt-req-map" class="px-2.5 py-1 rounded bg-amber-500/20 border border-amber-400 text-[11px] font-bold text-amber-200">Request Map</button>
             </div>
           ` : '')}
-
           ${maps.length === 0 ? `<div class="text-[11px] text-slate-400">No battlemaps yet.</div>` : `
             <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
               ${maps.map((m) => {
@@ -889,7 +1388,7 @@ export function mountBattlemapView(container, initialSess, app) {
                     </div>
                     <div class="flex items-center gap-1 shrink-0">
                       <button type="button" data-vtt-load-map="${esc(m.id)}" class="px-2 py-1 rounded text-[10px] font-bold ${isAct ? 'bg-amber-500/20 border border-amber-400 text-amber-300' : 'bg-[#232833] border border-[#384152] text-slate-200'}">${isAct ? 'Active' : 'Load'}</button>
-                      ${isDM ? `<button type="button" data-vtt-del-map="${esc(m.id)}" class="px-2 py-1 rounded bg-[#1b1f27] border border-[#323949] text-[10px] font-bold text-rose-300" aria-label="Delete map">&times;</button>` : ''}
+                      ${effDM ? `<button type="button" data-vtt-del-map="${esc(m.id)}" class="px-2 py-1 rounded bg-[#1b1f27] border border-[#323949] text-[10px] font-bold text-rose-300" aria-label="Delete map">&times;</button>` : ''}
                     </div>
                   </div>
                 `;
@@ -901,19 +1400,13 @@ export function mountBattlemapView(container, initialSess, app) {
 
       drawerEl.querySelector('#vtt-drawer-close')?.addEventListener('click', () => { ui.drawer = null; renderChrome(); });
       drawerEl.querySelector('#vtt-storage-refresh')?.addEventListener('click', refreshStorage);
-      drawerEl.querySelector('#vtt-req-map')?.addEventListener('click', () => {
-        if (activeMap) ensureMapBlob(activeMap, true);
-        toast('Requested map from DM...');
-      });
+      drawerEl.querySelector('#vtt-req-map')?.addEventListener('click', () => { if (activeMap) ensureMapBlob(activeMap, true); toast('Requested map from DM...'); });
       drawerEl.querySelector('#vtt-clear-unused-blobs')?.addEventListener('click', async () => {
         const keep = new Set(getBattlemaps(sess.sharedDoc).map((m) => m.blobHash).filter(Boolean));
         const sumNow = await getBattlemapStorageSummary(getBattlemaps(sess.sharedDoc));
         let freed = 0;
         for (const it of sumNow.vttItems) {
-          if (!keep.has(it.hash)) {
-            await deleteBlob(it.hash);
-            freed += it.size;
-          }
+          if (!keep.has(it.hash)) { await deleteBlob(it.hash); freed += it.size; }
         }
         toast(freed > 0 ? `Freed ${formatBytes(freed)} of unused map blobs.` : 'All cached blobs are used by active maps.');
         refreshStorage();
@@ -934,13 +1427,8 @@ export function mountBattlemapView(container, initialSess, app) {
           const res = await compressBattlemapImage(file);
           const cleanName = String(file.name || 'Map').replace(/\.[^.]+$/, '').slice(0, 60) || 'Battlemap';
           const m = upsertBattlemap(sess.sharedDoc, {
-            name: cleanName,
-            blobHash: res.hash,
-            mime: res.mime,
-            blobSize: res.size,
-            width: res.width,
-            height: res.height,
-            gridSize: Math.max(40, Math.round(Math.min(res.width, res.height) / 16))
+            name: cleanName, blobHash: res.hash, mime: res.mime, blobSize: res.size,
+            width: res.width, height: res.height, gridSize: Math.max(40, Math.round(Math.min(res.width, res.height) / 16))
           });
           setActiveBattlemapId(sess.sharedDoc, m.id);
           pushCampaignBlob(res.bytes, { hash: res.hash, mime: res.mime });
@@ -968,8 +1456,7 @@ export function mountBattlemapView(container, initialSess, app) {
       });
       drawerEl.querySelectorAll('[data-vtt-del-map]').forEach((btn) => {
         btn.addEventListener('click', async () => {
-          const id = btn.getAttribute('data-vtt-del-map');
-          const { deletedMap, stillReferencedHash } = deleteBattlemap(sess.sharedDoc, sess.dmOnlyDoc, id);
+          const { deletedMap, stillReferencedHash } = deleteBattlemap(sess.sharedDoc, sess.dmOnlyDoc, btn.getAttribute('data-vtt-del-map'));
           if (deletedMap && deletedMap.blobHash && !stillReferencedHash) {
             await deleteBlob(deletedMap.blobHash);
             const c = imgCache.get(deletedMap.blobHash);
@@ -984,7 +1471,7 @@ export function mountBattlemapView(container, initialSess, app) {
       return;
     }
 
-    if (ui.drawer === 'tokens') {
+    if (ui.drawer === 'tokens' && effDM) {
       const roster = getPartyRoster(sess.sharedDoc);
       const initEntries = getInitiativeState(sess.sharedDoc).entries;
       drawerEl.innerHTML = `
@@ -992,23 +1479,13 @@ export function mountBattlemapView(container, initialSess, app) {
           <div class="flex items-center justify-between gap-2">
             <strong class="text-white uppercase tracking-wider text-[11px]">Add Tokens</strong>
             <div class="flex items-center gap-2">
-              ${isDM ? `<label class="inline-flex items-center gap-1 text-[11px] font-bold text-amber-300 cursor-pointer"><input id="vtt-spawn-hidden" type="checkbox" ${ui.spawnHidden ? 'checked' : ''} class="accent-[#c53131]" /> Spawn Hidden</label>` : ''}
+              <label class="inline-flex items-center gap-1 text-[11px] font-bold text-amber-300 cursor-pointer"><input id="vtt-spawn-hidden" type="checkbox" ${ui.spawnHidden ? 'checked' : ''} class="accent-[#c53131]" /> Spawn Hidden</label>
               <button type="button" id="vtt-drawer-close" class="px-2 py-1 rounded bg-[#232833] border border-[#384152] text-[10px] font-bold text-slate-300">Close</button>
             </div>
           </div>
           ${!activeMap ? `<div class="text-[11px] text-amber-300">Create or upload a map first in Assets.</div>` : `
-            ${roster.length > 0 ? `
-              <div class="flex flex-wrap items-center gap-1.5">
-                <span class="text-[10px] font-bold uppercase text-slate-400">Party:</span>
-                ${roster.map((c) => `<button type="button" data-spawn-roster="${esc(c.id)}" class="px-2 py-1 rounded-lg bg-[#14171f] hover:bg-[#232833] border border-sky-500/40 text-[11px] font-bold text-sky-200">+ ${esc(c.name)}</button>`).join('')}
-              </div>
-            ` : ''}
-            ${initEntries.length > 0 ? `
-              <div class="flex flex-wrap items-center gap-1.5">
-                <span class="text-[10px] font-bold uppercase text-slate-400">Initiative:</span>
-                ${initEntries.map((en) => `<button type="button" data-spawn-init="${esc(en.id)}" class="px-2 py-1 rounded-lg bg-[#14171f] hover:bg-[#232833] border ${en.type === 'npc' ? 'border-rose-500/40 text-rose-200' : 'border-sky-500/40 text-sky-200'} text-[11px] font-bold">+ ${esc(en.name)}</button>`).join('')}
-              </div>
-            ` : ''}
+            ${roster.length > 0 ? `<div class="flex flex-wrap items-center gap-1.5"><span class="text-[10px] font-bold uppercase text-slate-400">Party:</span>${roster.map((c) => `<button type="button" data-spawn-roster="${esc(c.id)}" class="px-2 py-1 rounded-lg bg-[#14171f] border border-sky-500/40 text-[11px] font-bold text-sky-200">+ ${esc(c.name)}</button>`).join('')}</div>` : ''}
+            ${initEntries.length > 0 ? `<div class="flex flex-wrap items-center gap-1.5"><span class="text-[10px] font-bold uppercase text-slate-400">Initiative:</span>${initEntries.map((en) => `<button type="button" data-spawn-init="${esc(en.id)}" class="px-2 py-1 rounded-lg bg-[#14171f] border ${en.type === 'npc' ? 'border-rose-500/40 text-rose-200' : 'border-sky-500/40 text-sky-200'} text-[11px] font-bold">+ ${esc(en.name)}</button>`).join('')}</div>` : ''}
             <form id="vtt-custom-token-form" class="flex flex-wrap items-center gap-1.5 pt-2 border-t border-[#2a303c]">
               <input id="vtt-tok-name" type="text" value="${esc(ui.spawnName)}" placeholder="Token name (e.g. Bandit)" class="flex-1 min-w-[130px] h-8 px-2.5 rounded-lg bg-[#0e0e11] border border-[#323949] text-xs text-white" required />
               <select id="vtt-tok-type" class="h-8 px-2 rounded-lg bg-[#0e0e11] border border-[#323949] text-xs text-white">
@@ -1019,81 +1496,38 @@ export function mountBattlemapView(container, initialSess, app) {
               <select id="vtt-tok-size" class="h-8 px-2 rounded-lg bg-[#0e0e11] border border-[#323949] text-xs text-white">
                 ${[1, 2, 3, 4].map((s) => `<option value="${s}" ${ui.spawnSize === s ? 'selected' : ''}>${s}&times;${s}</option>`).join('')}
               </select>
-              <div class="flex items-center gap-1">
-                ${TOKEN_COLORS.map((col) => `<button type="button" data-spawn-color="${col}" class="w-5 h-5 rounded-full border ${ui.spawnColor === col ? 'border-white scale-110' : 'border-black/40'}" style="background:${col}" aria-label="Color ${col}"></button>`).join('')}
-              </div>
+              <div class="flex items-center gap-1">${TOKEN_COLORS.map((col) => `<button type="button" data-spawn-color="${col}" class="w-5 h-5 rounded-full border ${ui.spawnColor === col ? 'border-white scale-110' : 'border-black/40'}" style="background:${col}" aria-label="Color ${col}"></button>`).join('')}</div>
               <button type="submit" class="h-8 px-3 rounded-lg ddb-btn-primary text-xs font-extrabold">+ Place</button>
             </form>
           `}
         </div>
       `;
-
-      const centerPos = (size = 1) => {
-        const vw = wrapEl ? wrapEl.clientWidth : 640;
-        const vh = wrapEl ? wrapEl.clientHeight : 420;
-        const w = screenToWorld(vw / 2, vh / 2);
-        return snapToGrid(w.x, w.y, activeMap, size, ui.snap && activeMap.gridEnabled);
-      };
-
       drawerEl.querySelector('#vtt-drawer-close')?.addEventListener('click', () => { ui.drawer = null; renderChrome(); });
       drawerEl.querySelector('#vtt-spawn-hidden')?.addEventListener('change', (e) => { ui.spawnHidden = e.target.checked; });
-      drawerEl.querySelectorAll('[data-spawn-roster]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          const card = roster.find((c) => c.id === btn.getAttribute('data-spawn-roster'));
-          if (!card || !activeMap) return;
-          const p = centerPos(1);
-          const tok = upsertBattlemapToken(sess.sharedDoc, sess.dmOnlyDoc, {
-            mapId: activeMap.id, name: card.name, x: p.x, y: p.y, size: 1,
-            color: '#38bdf8', type: 'pc', charId: card.id, avatarDataUrl: card.avatarDataUrl, hp: card.hp, maxHp: card.maxHp
-          }, { hidden: isDM && ui.spawnHidden });
-          ui.selectedTokenId = tok.id;
-          renderChrome();
-          scheduleDraw();
-        });
-      });
-      drawerEl.querySelectorAll('[data-spawn-init]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          const en = initEntries.find((x) => x.id === btn.getAttribute('data-spawn-init'));
-          if (!en || !activeMap) return;
-          const p = centerPos(1);
-          const tok = upsertBattlemapToken(sess.sharedDoc, sess.dmOnlyDoc, {
-            mapId: activeMap.id, name: en.name, x: p.x, y: p.y, size: 1,
-            color: en.type === 'npc' ? '#f43f5e' : '#38bdf8', type: en.type,
-            charId: en.charId || '', initId: en.id, monsterName: en.monsterName || '',
-            hp: en.hp, maxHp: en.maxHp
-          }, { hidden: isDM && ui.spawnHidden });
-          ui.selectedTokenId = tok.id;
-          renderChrome();
-          scheduleDraw();
-        });
-      });
+      drawerEl.querySelectorAll('[data-spawn-roster]').forEach((btn) => btn.addEventListener('click', () => {
+        const card = roster.find((c) => c.id === btn.getAttribute('data-spawn-roster'));
+        if (card) spawnTokenAtCenter({ name: card.name, size: 1, color: '#38bdf8', type: 'pc', charId: card.id, avatarDataUrl: card.avatarDataUrl, hp: card.hp, maxHp: card.maxHp }, ui.spawnHidden);
+      }));
+      drawerEl.querySelectorAll('[data-spawn-init]').forEach((btn) => btn.addEventListener('click', () => {
+        const en = initEntries.find((x) => x.id === btn.getAttribute('data-spawn-init'));
+        if (en) spawnTokenAtCenter({ name: en.name, size: 1, color: en.type === 'npc' ? '#f43f5e' : '#38bdf8', type: en.type, charId: en.charId || '', initId: en.id, monsterName: en.monsterName || '', hp: en.hp, maxHp: en.maxHp }, ui.spawnHidden);
+      }));
       drawerEl.querySelector('#vtt-tok-name')?.addEventListener('input', (e) => { ui.spawnName = e.target.value; });
       drawerEl.querySelector('#vtt-tok-type')?.addEventListener('change', (e) => { ui.spawnType = e.target.value; });
       drawerEl.querySelector('#vtt-tok-size')?.addEventListener('change', (e) => { ui.spawnSize = Number(e.target.value) || 1; });
-      drawerEl.querySelectorAll('[data-spawn-color]').forEach((btn) => {
-        btn.addEventListener('click', () => { ui.spawnColor = btn.getAttribute('data-spawn-color'); renderChrome(); });
-      });
+      drawerEl.querySelectorAll('[data-spawn-color]').forEach((btn) => btn.addEventListener('click', () => { ui.spawnColor = btn.getAttribute('data-spawn-color'); renderChrome(); }));
       drawerEl.querySelector('#vtt-custom-token-form')?.addEventListener('submit', (e) => {
         e.preventDefault();
-        if (!activeMap || !ui.spawnName.trim()) return;
-        const p = centerPos(ui.spawnSize);
-        const tok = upsertBattlemapToken(sess.sharedDoc, sess.dmOnlyDoc, {
-          mapId: activeMap.id, name: ui.spawnName.trim(), x: p.x, y: p.y,
-          size: ui.spawnSize, color: ui.spawnColor, type: ui.spawnType
-        }, { hidden: isDM && ui.spawnHidden });
+        if (!ui.spawnName.trim()) return;
+        const name = ui.spawnName.trim();
         ui.spawnName = '';
-        ui.selectedTokenId = tok.id;
-        renderChrome();
-        scheduleDraw();
+        spawnTokenAtCenter({ name, size: ui.spawnSize, color: ui.spawnColor, type: ui.spawnType }, ui.spawnHidden);
       });
       return;
     }
 
     if (ui.drawer === 'grid') {
-      if (!activeMap) {
-        drawerEl.innerHTML = `<div class="ddb-card-alt p-3 text-xs text-slate-400">Load or create a map first.</div>`;
-        return;
-      }
+      if (!activeMap) { drawerEl.innerHTML = `<div class="ddb-card-alt p-3 text-xs text-slate-400">Load or create a map first.</div>`; return; }
       drawerEl.innerHTML = `
         <div class="ddb-card-alt p-3 space-y-2.5 text-xs">
           <div class="flex items-center justify-between gap-2">
@@ -1102,7 +1536,7 @@ export function mountBattlemapView(container, initialSess, app) {
           </div>
           <div class="flex flex-wrap items-center gap-3">
             <label class="inline-flex items-center gap-1.5 font-bold text-slate-200 cursor-pointer"><input id="vtt-local-grid" type="checkbox" ${ui.showLocalGrid ? 'checked' : ''} class="accent-[#c53131]" /> Show Grid</label>
-            ${isDM ? `
+            ${effDM ? `
               <label class="inline-flex items-center gap-1.5 font-bold text-amber-300 cursor-pointer"><input id="vtt-fog-toggle" type="checkbox" ${activeMap.fogEnabled ? 'checked' : ''} class="accent-[#c53131]" /> Fog of War</label>
               ${activeMap.fogEnabled ? `
                 <button type="button" id="vtt-fog-reveal-all" class="px-2.5 py-1 rounded bg-emerald-950 border border-emerald-500/40 text-[11px] font-bold text-emerald-200">Reveal All</button>
@@ -1110,7 +1544,7 @@ export function mountBattlemapView(container, initialSess, app) {
               ` : ''}
             ` : ''}
           </div>
-          ${isDM ? `
+          ${effDM ? `
             <div class="grid grid-cols-2 sm:grid-cols-5 gap-2 pt-2 border-t border-[#2a303c]">
               <label class="space-y-0.5"><span class="text-[10px] text-slate-400">Cell px (${activeMap.gridSize})</span><input id="vtt-g-size" type="range" min="24" max="200" value="${activeMap.gridSize}" class="w-full accent-[#c53131]" /></label>
               <label class="space-y-0.5"><span class="text-[10px] text-slate-400">Offset X (${activeMap.gridOffsetX})</span><input id="vtt-g-ox" type="range" min="-200" max="200" value="${activeMap.gridOffsetX}" class="w-full accent-[#c53131]" /></label>
@@ -1121,22 +1555,13 @@ export function mountBattlemapView(container, initialSess, app) {
           ` : ''}
         </div>
       `;
-
       drawerEl.querySelector('#vtt-drawer-close')?.addEventListener('click', () => { ui.drawer = null; renderChrome(); });
       drawerEl.querySelector('#vtt-local-grid')?.addEventListener('change', (e) => { ui.showLocalGrid = e.target.checked; scheduleDraw(); });
-      if (isDM) {
+      if (effDM) {
         const patchMap = (patch) => { upsertBattlemap(sess.sharedDoc, Object.assign({ id: activeMap.id }, patch)); scheduleDraw(); };
         drawerEl.querySelector('#vtt-fog-toggle')?.addEventListener('change', (e) => { patchMap({ fogEnabled: e.target.checked }); renderChrome(); });
-        drawerEl.querySelector('#vtt-fog-reveal-all')?.addEventListener('click', () => {
-          const { cols, rows } = getMapGridDimensions(activeMap);
-          setAllFog(sess.sharedDoc, activeMap.id, cols, rows, true);
-          scheduleDraw();
-        });
-        drawerEl.querySelector('#vtt-fog-cover-all')?.addEventListener('click', () => {
-          const { cols, rows } = getMapGridDimensions(activeMap);
-          setAllFog(sess.sharedDoc, activeMap.id, cols, rows, false);
-          scheduleDraw();
-        });
+        drawerEl.querySelector('#vtt-fog-reveal-all')?.addEventListener('click', () => { const { cols, rows } = getMapGridDimensions(activeMap); setAllFog(sess.sharedDoc, activeMap.id, cols, rows, true); scheduleDraw(); });
+        drawerEl.querySelector('#vtt-fog-cover-all')?.addEventListener('click', () => { const { cols, rows } = getMapGridDimensions(activeMap); setAllFog(sess.sharedDoc, activeMap.id, cols, rows, false); scheduleDraw(); });
         drawerEl.querySelector('#vtt-g-size')?.addEventListener('input', (e) => patchMap({ gridSize: Number(e.target.value) }));
         drawerEl.querySelector('#vtt-g-ox')?.addEventListener('input', (e) => patchMap({ gridOffsetX: Number(e.target.value) }));
         drawerEl.querySelector('#vtt-g-oy')?.addEventListener('input', (e) => patchMap({ gridOffsetY: Number(e.target.value) }));
@@ -1147,16 +1572,10 @@ export function mountBattlemapView(container, initialSess, app) {
   }
 
   function renderTokenActionBar(activeMap) {
-    if (!activeMap || !ui.selectedTokenId) {
-      tokenBarEl.innerHTML = '';
-      return;
-    }
+    if (!activeMap || !ui.selectedTokenId) { tokenBarEl.innerHTML = ''; return; }
+    const effDM = effectiveDM();
     const tok = getHydratedTokens(activeMap).find((t) => t.id === ui.selectedTokenId);
-    if (!tok) {
-      ui.selectedTokenId = null;
-      tokenBarEl.innerHTML = '';
-      return;
-    }
+    if (!tok) { ui.selectedTokenId = null; tokenBarEl.innerHTML = ''; return; }
     const localCharIds = new Set(((app && app.state && app.state.characters) || []).map((c) => c && c.id).filter(Boolean));
     const canOpenSheet = Boolean(tok.charId && localCharIds.has(tok.charId));
     const canOpenMonster = Boolean(tok.monsterName);
@@ -1174,7 +1593,7 @@ export function mountBattlemapView(container, initialSess, app) {
           ${canOpenSheet ? `<button type="button" id="vtt-tok-open-sheet" class="px-2 py-1 rounded bg-[#232833] border border-[#384152] text-[10px] font-bold text-amber-300">Open Sheet</button>` : ''}
           ${canOpenMonster ? `<button type="button" id="vtt-tok-open-mon" class="px-2 py-1 rounded bg-[#232833] border border-[#384152] text-[10px] font-bold text-sky-300">Statblock</button>` : ''}
           <button type="button" id="vtt-tok-size" class="px-2 py-1 rounded bg-[#232833] border border-[#384152] text-[10px] font-bold text-slate-200">${tok.size}&times;${tok.size}</button>
-          ${isDM ? `
+          ${effDM ? `
             ${tok.hp !== null ? `
               <button type="button" data-vtt-tok-hp="-5" class="px-1.5 py-1 rounded bg-rose-950 border border-rose-500/40 text-[10px] font-bold text-rose-200">-5</button>
               <button type="button" data-vtt-tok-hp="-1" class="px-1.5 py-1 rounded bg-rose-950 border border-rose-500/40 text-[10px] font-bold text-rose-200">-1</button>
@@ -1188,60 +1607,53 @@ export function mountBattlemapView(container, initialSess, app) {
       </div>
     `;
 
-    tokenBarEl.querySelector('#vtt-tok-open-sheet')?.addEventListener('click', () => {
-      if (app && typeof app.openCampaignCharacterDrawer === 'function') app.openCampaignCharacterDrawer(tok.charId);
-    });
-    tokenBarEl.querySelector('#vtt-tok-open-mon')?.addEventListener('click', () => {
-      if (app && typeof app.openCampaignMonsterDrawer === 'function') app.openCampaignMonsterDrawer(tok.monsterName);
-    });
+    tokenBarEl.querySelector('#vtt-tok-open-sheet')?.addEventListener('click', () => { if (app && app.openCampaignCharacterDrawer) app.openCampaignCharacterDrawer(tok.charId); });
+    tokenBarEl.querySelector('#vtt-tok-open-mon')?.addEventListener('click', () => openMonsterStat(tok.monsterName));
     tokenBarEl.querySelector('#vtt-tok-size')?.addEventListener('click', () => {
-      const nextSize = (tok.size % 4) + 1;
-      upsertBattlemapToken(sess.sharedDoc, sess.dmOnlyDoc, { id: tok.id, size: nextSize }, { hidden: Boolean(tok.isHidden) });
-      scheduleDraw();
-      renderChrome();
+      upsertBattlemapToken(sess.sharedDoc, sess.dmOnlyDoc, { id: tok.id, size: (tok.size % 4) + 1 }, { hidden: Boolean(tok.isHidden) });
+      scheduleDraw(); renderChrome();
     });
-    if (isDM) {
-      tokenBarEl.querySelectorAll('[data-vtt-tok-hp]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          const delta = Number(btn.getAttribute('data-vtt-tok-hp')) || 0;
-          if (tok.initId) {
-            updateInitiativeHp(sess.sharedDoc, tok.initId, delta, true);
-          } else {
-            const max = tok.maxHp || 9999;
-            const nextHp = Math.max(0, Math.min(max, Number(tok.hp || 0) + delta));
-            upsertBattlemapToken(sess.sharedDoc, sess.dmOnlyDoc, { id: tok.id, hp: nextHp }, { hidden: Boolean(tok.isHidden) });
-          }
-          renderChrome();
-          scheduleDraw();
-        });
-      });
+    if (effDM) {
+      tokenBarEl.querySelectorAll('[data-vtt-tok-hp]').forEach((btn) => btn.addEventListener('click', () => {
+        const delta = Number(btn.getAttribute('data-vtt-tok-hp')) || 0;
+        if (tok.initId) updateInitiativeHp(sess.sharedDoc, tok.initId, delta, true);
+        else upsertBattlemapToken(sess.sharedDoc, sess.dmOnlyDoc, { id: tok.id, hp: Math.max(0, Math.min(tok.maxHp || 9999, Number(tok.hp || 0) + delta)) }, { hidden: Boolean(tok.isHidden) });
+        renderChrome(); scheduleDraw();
+      }));
       tokenBarEl.querySelector('#vtt-tok-vis')?.addEventListener('click', () => {
         if (tok.isHidden) revealBattlemapToken(sess.dmOnlyDoc, sess.sharedDoc, tok.id);
         else hideBattlemapToken(sess.dmOnlyDoc, sess.sharedDoc, tok.id);
-        renderChrome();
-        scheduleDraw();
+        renderChrome(); scheduleDraw();
       });
       tokenBarEl.querySelector('#vtt-tok-del')?.addEventListener('click', () => {
         deleteBattlemapToken(sess.sharedDoc, sess.dmOnlyDoc, tok.id);
         ui.selectedTokenId = null;
-        renderChrome();
-        scheduleDraw();
+        renderChrome(); scheduleDraw();
       });
     }
   }
 
-  function renderChrome() {
+  function renderChrome({ preserveFocus = false } = {}) {
     if (destroyed) return;
     const maps = getBattlemaps(sess.sharedDoc);
     const activeMap = getActiveMap();
     if (activeMap) ensureMapBlob(activeMap);
     renderToolbar(maps, activeMap);
-    renderDrawer(maps, activeMap);
+    const activeEl = document.activeElement;
+    const drawerFocused = preserveFocus && activeEl && drawerEl && drawerEl.contains(activeEl) && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'SELECT');
+    const initFocused = preserveFocus && activeEl && initPanelEl && initPanelEl.contains(activeEl) && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA');
+    if (!drawerFocused) renderDrawer(maps, activeMap);
+    if (!initFocused) renderInitPanel(activeMap);
+    renderDicePanel();
     renderTokenActionBar(activeMap);
     updateTopBadge(activeMap);
   }
 
-  // Event wiring
+  povBannerEl?.addEventListener('click', () => {
+    ui.playerViewPreview = false;
+    renderChrome();
+    scheduleDraw();
+  });
   canvasEl?.addEventListener('pointerdown', onPointerDown);
   canvasEl?.addEventListener('pointermove', onPointerMove);
   canvasEl?.addEventListener('pointerup', onPointerUp);
@@ -1265,19 +1677,13 @@ export function mountBattlemapView(container, initialSess, app) {
   const unsubBlobs = subscribeBlobs((info) => {
     if (!info || !info.hash) return;
     const activeMap = getActiveMap();
-    if (activeMap && activeMap.blobHash === info.hash) {
-      ensureMapBlob(activeMap, true);
-    }
+    if (activeMap && activeMap.blobHash === info.hash) ensureMapBlob(activeMap, true);
     refreshStorage();
   });
 
-  // Initial mount
   renderChrome();
   const initialActive = getActiveMap();
-  if (initialActive) {
-    ensureMapBlob(initialActive);
-    fitCameraToMap(initialActive);
-  }
+  if (initialActive) { ensureMapBlob(initialActive); fitCameraToMap(initialActive); }
   refreshStorage();
 
   return {
@@ -1287,19 +1693,16 @@ export function mountBattlemapView(container, initialSess, app) {
       const curPeers = Number(sess.peerCount || 0);
       if (curPeers > lastPeerCount) {
         const m = getActiveMap();
-        if (m && m.blobHash && !(imgCache.get(m.blobHash)?.img)) {
-          ensureMapBlob(m, true);
-        }
+        if (m && m.blobHash && !(imgCache.get(m.blobHash)?.img)) ensureMapBlob(m, true);
       }
       lastPeerCount = curPeers;
-      // Avoid overwriting focused inputs inside open drawers
-      const activeId = document.activeElement && document.activeElement.id;
-      const focusedInsideDrawer = activeId && drawerEl && drawerEl.contains(document.activeElement);
-      if (!focusedInsideDrawer) renderChrome();
+      renderChrome({ preserveFocus: true });
       scheduleDraw();
     },
     destroy() {
       destroyed = true;
+      clearTimeout(clearDiceTimer);
+      clearTimeout(clearInitTimer);
       unsubEphemeral();
       unsubBlobs();
       document.removeEventListener('keydown', onKeyDown);

@@ -8,20 +8,31 @@ import {
   MAX_ROSTER_AVATAR_BYTES,
   addSharedListItem,
   buildPartyCardSnapshot,
+  clearInitiative,
+  clearSharedDiceFeed,
   computeMonsterInitBonus,
   decodeCampaignSnapshot,
   encodeCampaignSnapshot,
+  endCombat,
   getDmPrivateNotes,
   getHiddenMonsters,
   getInitiativeState,
   getPartyRoster,
   getSharedDiceFeed,
   getSharedList,
+  hidePublicInitiativeEntry,
   importCampaignSnapshotData,
+  moveInitiativeEntry,
   nextInitiativeMonsterLabel,
   removeSharedListItem,
   revealHiddenMonster,
+  rollHiddenMonstersInitiative,
+  rollInitiativeEntries,
   setDmPrivateNotes,
+  setHiddenMonsterInit,
+  setInitiativeValue,
+  sortInitiativeByRoll,
+  startCombat,
   toggleQuestDone,
   updateHiddenMonsterHp,
   updateLootQty,
@@ -469,6 +480,90 @@ test('6. Monster init helpers, monsterName preservation, and multi-listener onLo
     assert.equal(otherListenerCalls, 1, 'Other subscribers on onLocalDataChanged must still fire');
     assert.equal(getPartyRoster(sess.sharedDoc)[0].hp, 11, 'Campaign roster should update via onLocalDataChanged');
 
+    await closeCampaignSession();
+  });
+});
+
+test('7. Encounter Builder staging, sort/manual order, hidden initiative isolation, clearSharedDiceFeed, and monster roll hook', async () => {
+  const dm = openCampaignDocs('enc-room', { isDM: true, persist: false });
+  let sharedEmits = 0;
+  dm.sharedDoc.on('update', () => { sharedEmits++; });
+
+  // Stage pre-combat entries with null init
+  const a = upsertInitiativeEntry(dm.sharedDoc, { id: 'pc_1', charId: 'c1', name: 'Aria', init: null, initMod: 3, hp: 30, maxHp: 30, ac: 15, type: 'pc' });
+  const b = upsertInitiativeEntry(dm.sharedDoc, { id: 'npc_1', name: 'Orc', init: null, initMod: 1, hp: 15, maxHp: 15, ac: 13, type: 'npc' });
+  const c = upsertInitiativeEntry(dm.sharedDoc, { id: 'pc_2', charId: 'c2', name: 'Bram', init: 18, initMod: 0, hp: 40, maxHp: 40, ac: 18, type: 'pc' });
+  assert.equal(getInitiativeState(dm.sharedDoc).entries.map((e) => e.name).join(','), 'Aria,Orc,Bram', 'Stored staging order must not auto-sort on read');
+  assert.equal(a.init, null);
+  assert.equal(b.init, null);
+  assert.equal(c.init, 18);
+
+  // Manual reorder moves Orc above Aria
+  moveInitiativeEntry(dm.sharedDoc, 'npc_1', -1);
+  assert.equal(getInitiativeState(dm.sharedDoc).entries.map((e) => e.name).join(','), 'Orc,Aria,Bram');
+
+  // Roll only unrolled NPCs deterministically
+  const rolled = rollInitiativeEntries(dm.sharedDoc, { onlyUnrolled: true, onlyNpcs: true, rng: () => 0.5 });
+  assert.equal(rolled.length, 1);
+  assert.equal(rolled[0].total, 12); // floor(0.5*20)+1 = 11 + 1 mod = 12
+  assert.equal(getInitiativeState(dm.sharedDoc).entries.find((e) => e.id === 'pc_1').init, null, 'PC init must remain null when rolling NPCs');
+
+  // Sort places rolled High->Low and unrolled (null) at the bottom
+  sortInitiativeByRoll(dm.sharedDoc);
+  assert.deepEqual(
+    getInitiativeState(dm.sharedDoc).entries.map((e) => [e.name, e.init]),
+    [['Bram', 18], ['Orc', 12], ['Aria', null]]
+  );
+
+  // Inline init edit & start/end combat
+  setInitiativeValue(dm.sharedDoc, 'pc_1', 21);
+  const started = startCombat(dm.sharedDoc);
+  assert.equal(started.combatStarted, true);
+  assert.equal(started.entries[0].name, 'Aria');
+  endCombat(dm.sharedDoc);
+  assert.equal(getInitiativeState(dm.sharedDoc).combatStarted, false);
+
+  // Hide public NPC -> vanishes from sharedDoc into dmOnlyDoc; hidden rolls emit 0 sharedDoc updates
+  const hidden = hidePublicInitiativeEntry(dm.dmOnlyDoc, dm.sharedDoc, 'npc_1');
+  assert.ok(hidden);
+  assert.equal(getInitiativeState(dm.sharedDoc).entries.some((e) => e.id === 'npc_1'), false);
+  const beforeHiddenOps = sharedEmits;
+  setHiddenMonsterInit(dm.dmOnlyDoc, hidden.id, null);
+  const hidRolled = rollHiddenMonstersInitiative(dm.dmOnlyDoc, { onlyUnrolled: true, rng: () => 0.7 });
+  assert.equal(hidRolled.length, 1);
+  assert.equal(sharedEmits, beforeHiddenOps, 'Hidden monster init updates & rolls must emit 0 sharedDoc updates');
+
+  // Clear combat clears both shared & hidden entries
+  clearInitiative(dm.sharedDoc, dm.dmOnlyDoc);
+  assert.equal(getInitiativeState(dm.sharedDoc).entries.length, 0);
+  assert.equal(getHiddenMonsters(dm.dmOnlyDoc).length, 0);
+
+  // Clear shared dice feed
+  dm.sharedDoc.getArray('diceFeed').insert(0, [{ id: 'r1', actor: 'Orc', total: 14 }]);
+  assert.equal(getSharedDiceFeed(dm.sharedDoc).length, 1);
+  clearSharedDiceFeed(dm.sharedDoc);
+  assert.equal(getSharedDiceFeed(dm.sharedDoc).length, 0);
+  await dm.destroy();
+
+  // Monster initiative roll must NOT overwrite linked PC entry in handleLocalRollHook
+  await withMockLocalStorage(async () => {
+    const hero = { id: 'c_aria', name: 'Aria', level: 4, currentHp: 28, maxHp: 28, updatedAt: 100 };
+    const app = {
+      state: { characters: [hero] },
+      DB: { monsters: [{ name: 'Goblin', dex: 14, hp: '7 (2d6)', ac: 15 }] }
+    };
+    const sess = await openCampaignSession(
+      { id: 'c_mhook', roomCode: 'mhook-room', name: 'Hook Test', role: 'dm', linkedCharId: 'c_aria', dmPrivateRolls: false },
+      app,
+      { autoConnect: false, persist: false }
+    );
+    globalThis.__hesaviOnLocalRoll({ id: 'r_pc', charName: 'Aria', title: 'Initiative Roll', label: 'Initiative', formula: '1d20 (15)', total: 15 });
+    globalThis.__hesaviOnLocalRoll({ id: 'r_mon', charName: 'Goblin', isMonsterRoll: true, title: 'Goblin Initiative', label: 'Monster Initiative', formula: '1d20 (10) + 2', total: 12 });
+    const entries = getInitiativeState(sess.sharedDoc).entries;
+    assert.equal(entries.length, 2, 'Monster initiative should create a separate NPC entry instead of overwriting linked PC');
+    assert.equal(entries[0].name, 'Aria');
+    assert.equal(entries[1].name, 'Goblin');
+    assert.equal(entries[1].type, 'npc');
     await closeCampaignSession();
   });
 });

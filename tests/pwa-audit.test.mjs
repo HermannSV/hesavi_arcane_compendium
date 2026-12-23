@@ -1145,3 +1145,95 @@ test('19. Compendium tab rename, category summary grid, refresh & last-section p
   assert.equal(builderStorage.has('dnd5e_companion_builder_draft_v1'), false, 'Cancelling builder should clear saved draft');
 });
 
+test('20. Interactive Monster Statblocks: attacks, damage, recharge, spell chips, and buff-free monster roll attribution', async () => {
+  const vm = await import('node:vm');
+  const scripts = [...indexHtml.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
+  const listeners = {};
+  const elements = {};
+  const makeEl = (id) => {
+    if (!elements[id]) {
+      elements[id] = {
+        id, innerHTML: '', textContent: '', value: '', title: '', scrollTop: 0, style: { setProperty() {} }, className: '',
+        classList: {
+          _set: new Set(),
+          toggle(c, f) { if (f === undefined) { this._set.has(c) ? this._set.delete(c) : this._set.add(c); } else if (f) this._set.add(c); else this._set.delete(c); },
+          add(c) { this._set.add(c); },
+          remove(c) { this._set.delete(c); },
+          contains(c) { return this._set.has(c); }
+        },
+        setAttribute() {}, removeAttribute() {}, getAttribute() { return null; },
+        querySelector() { return null; }, querySelectorAll() { return []; },
+        addEventListener() {}, focus() {}, closest() { return null; }
+      };
+    }
+    return elements[id];
+  };
+  [
+    'app-main', 'global-inline-drawers', 'bottom-right-drawers', 'search-side-panel-root',
+    'campaign-side-panel-root', 'sourcebooks-modal-root', 'sheet-edit-modal-root', 'ui-tag-tooltip',
+    'game-log-count-badge', 'btn-game-log', 'btn-quick-dice',
+    'nav-search', 'nav-characters', 'nav-campaign', 'nav-settings', 'header-title', 'header-subtitle',
+    'roll-toast', 'roll-toast-label', 'roll-toast-title', 'roll-toast-Formula', 'roll-toast-total', 'roll-toast-actions'
+  ].forEach(makeEl);
+
+  const storage = new Map();
+  const sandbox = {
+    console, setTimeout: () => 0, clearTimeout: () => {}, setInterval: () => 0, clearInterval: () => {},
+    Promise, Map, Set, URL, Blob, TextEncoder, TextDecoder, crypto: globalThis.crypto,
+    localStorage: { getItem: (k) => (storage.has(k) ? storage.get(k) : null), setItem: (k, v) => storage.set(k, String(v)), removeItem: (k) => storage.delete(k) },
+    navigator: { storage: { estimate: async () => ({ usage: 1000, quota: 1000000 }) } },
+    document: {
+      documentElement: makeEl('html'), body: makeEl('body'), activeElement: null,
+      getElementById: (id) => elements[id] || null, querySelector: () => null, querySelectorAll: () => [],
+      addEventListener: (ev, fn) => { (listeners['doc:' + ev] ||= []).push(fn); }
+    },
+    window: null
+  };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  sandbox.window.location = { protocol: 'https:', hostname: 'example.workers.dev' };
+  sandbox.window.addEventListener = (ev, fn) => { (listeners['win:' + ev] ||= []).push(fn); };
+  sandbox.window.matchMedia = () => ({ matches: false });
+  vm.createContext(sandbox);
+  for (const s of scripts) vm.runInContext(s, sandbox);
+  await Promise.all((listeners['win:DOMContentLoaded'] || []).map((fn) => fn()));
+
+  // Goblin statblock includes clickable Initiative, Saves, Scimitar +4, and 1d6+2 slashing damage
+  const db = vm.runInContext('DB', sandbox);
+  const goblin = db.monsters.find((m) => m.name === 'Goblin');
+  const goblinHtml = sandbox.renderMonsterStatblockHtml(goblin);
+  assert.ok(goblinHtml.includes('Monster Initiative'), 'Statblock should have clickable Initiative roll');
+  assert.ok(goblinHtml.includes('Monster Save'), 'Statblock should have Save roll buttons on abilities');
+  assert.ok(goblinHtml.includes('Scimitar +4'), 'Goblin should have clickable Scimitar +4 attack button');
+  assert.ok(goblinHtml.includes('1d6+2 slashing'), 'Goblin should have clickable 1d6+2 slashing damage button');
+
+  // Young Red Dragon includes Recharge 5-6 button & 16d6 fire damage
+  const dragon = db.monsters.find((m) => m.name === 'Young Red Dragon');
+  const dragonHtml = sandbox.renderMonsterStatblockHtml(dragon);
+  assert.ok(dragonHtml.includes('Recharge 5-6'), 'Young Red Dragon should render Recharge 5-6 button');
+  assert.ok(dragonHtml.includes('16d6 fire'), 'Young Red Dragon should render clickable 16d6 fire damage button');
+  assert.ok(dragonHtml.includes('DC 17 DEX'), 'Young Red Dragon should render DC 17 DEX chip');
+
+  // Lich Spellcasting renders clickable spell chips & expands inline
+  const lich = db.monsters.find((m) => m.name === 'Lich');
+  const lichHtml = sandbox.renderMonsterStatblockHtml(lich);
+  assert.ok(lichHtml.includes("toggleMonsterInlineSpell('lich:disintegrate')") || lichHtml.includes("toggleMonsterInlineSpell('lich:finger of death')"), 'Lich should render clickable inline spell chips');
+
+  // Seed a Halfling player character with Bless active — monster roll must NOT apply player buffs or player name
+  vm.runInContext("state.characters = [validateCharacterSchema({ id: 'pc_hal', name: 'Pip', raceKey: 'halfling', classKey: 'cleric', level: 5 })]; state.activeCharacterId = 'pc_hal';", sandbox);
+  const rollHookLog = [];
+  sandbox.__hesaviOnLocalRoll = (entry) => rollHookLog.push(entry);
+
+  const atkTotal = sandbox.rollMonsterExpr('Goblin', 'Goblin Scimitar Attack', 'Monster Attack', 20, 1, 4, false);
+  assert.ok(atkTotal >= 5 && atkTotal <= 24, `Goblin attack out of bounds: ${atkTotal}`);
+  const log0 = JSON.parse(vm.runInContext('JSON.stringify(state.rollLog[0])', sandbox));
+  assert.equal(log0.charName, 'Goblin', 'Monster roll must attribute to Goblin, not active PC');
+  assert.equal(rollHookLog[0].isMonsterRoll, true, 'Monster roll should flag isMonsterRoll for Campaign hook');
+  assert.ok(!log0.formula.includes('Lucky Reroll'), 'Monster roll must not trigger player Halfling Lucky');
+
+  const dmgTotal = sandbox.rollMonsterDamageFormula('Goblin', 'Goblin Scimitar', '1d6+2', 'slashing', false);
+  assert.ok(dmgTotal >= 3 && dmgTotal <= 8, `Goblin damage out of bounds: ${dmgTotal}`);
+  assert.equal(vm.runInContext('state.rollLog[0].charName', sandbox), 'Goblin');
+});
+
+

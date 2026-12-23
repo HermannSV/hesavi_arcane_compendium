@@ -240,6 +240,22 @@ export function getTokensForMap(sharedDoc, dmOnlyDoc, mapId, isDM = false) {
   return out.sort((a, b) => Number(a.updatedAt || 0) - Number(b.updatedAt || 0));
 }
 
+export function filterTokensForView(tokens, map, fogRevealedSet, effectiveDM = false) {
+  if (!Array.isArray(tokens)) return [];
+  if (effectiveDM) return tokens;
+  const gs = Math.max(16, Number((map && map.gridSize) || 70));
+  const ox = Number((map && map.gridOffsetX) || 0);
+  const oy = Number((map && map.gridOffsetY) || 0);
+  const useFog = Boolean(map && map.fogEnabled && fogRevealedSet);
+  return tokens.filter((tok) => {
+    if (!tok || tok.isHidden) return false;
+    if (!useFog) return true;
+    const tc = Math.floor((Number(tok.x || 0) - ox) / gs);
+    const tr = Math.floor((Number(tok.y || 0) - oy) / gs);
+    return fogRevealedSet.has(`${tc},${tr}`);
+  });
+}
+
 // ============================================================================
 // Grid Fog of War (sharedDoc)
 // ============================================================================

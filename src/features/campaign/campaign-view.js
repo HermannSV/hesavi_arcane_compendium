@@ -2,31 +2,15 @@ import { renderQrSvg, scanQrFromVideo } from '../../sync/offline-qr-transport.js
 import { downloadSnapshotFile } from '../../sync/snapshot-file.js';
 import {
   addSharedListItem,
-  advanceInitiativeTurn,
-  clearInitiative,
-  computeMonsterInitBonus,
   decodeCampaignSnapshot,
   exportCampaignSnapshotData,
   getCampaignMeta,
-  getDmPrivateNotes,
-  getHiddenMonsters,
-  getInitiativeState,
   getPartyRoster,
-  getSharedDiceFeed,
   getSharedList,
   importCampaignSnapshotData,
-  nextInitiativeMonsterLabel,
-  removeHiddenMonster,
-  removeInitiativeEntry,
   removeSharedListItem,
-  revealHiddenMonster,
-  setDmPrivateNotes,
   toggleQuestDone,
-  updateHiddenMonsterHp,
-  updateInitiativeHp,
-  updateLootQty,
-  upsertHiddenMonster,
-  upsertInitiativeEntry
+  updateLootQty
 } from './campaign-model.js';
 import {
   acceptOfflineCampaignAnswer,
@@ -38,7 +22,6 @@ import {
   joinOfflineCampaignOffer,
   loadSavedCampaigns,
   openCampaignSession,
-  setDmPrivateRolls,
   setLinkedCharacter,
   startOfflineCampaignHost,
   subscribeSession,
@@ -51,8 +34,6 @@ const viewState = {
   offlineMode: 'host',
   heroMenuOpen: false,
   scanning: false,
-  dmMonsterQuery: '',
-  initMonsterQuery: '',
   createCode: '',
   createName: '',
   joinCode: '',
@@ -62,7 +43,6 @@ const viewState = {
 
 let _unsub = null;
 let _activeScanner = null;
-let _notesSaveTimer = null;
 let _currentApp = null;
 let _heroMenuListenersBound = false;
 let _battlemapHandle = null;
@@ -98,16 +78,11 @@ function buildCampaignLink(code) {
   return url.toString();
 }
 
-function parseHpNumber(raw, fallback = 10) {
-  const m = String(raw || '').match(/\d+/);
-  return m ? Math.max(1, parseInt(m[0], 10) || fallback) : fallback;
-}
-
 function rerenderIfMounted() {
   const root = document.getElementById('hesavi-campaign-root');
   if (!root || !_currentApp) return;
   const sess = getActiveSession();
-  if (sess && sess.subTab === 'battlemap' && _battlemapHandle && root.querySelector('#hesavi-battlemap-root')) {
+  if (sess && normalizeCampaignSubTab(sess.subTab) === 'maps' && _battlemapHandle && root.querySelector('#hesavi-battlemap-root')) {
     const pill = root.querySelector('#camp-live-status-pill');
     if (pill) {
       pill.textContent = sess.statusText;
@@ -116,9 +91,8 @@ function rerenderIfMounted() {
     _battlemapHandle.onSessionUpdate(sess);
     return;
   }
-  const activeId = document.activeElement && document.activeElement.id;
-  // Don't blow away focused textarea/search input on background CRDT updates
-  if (activeId === 'camp-dm-notes' || activeId === 'camp-dm-mon-search') {
+  const activeEl = document.activeElement;
+  if (activeEl && root.contains(activeEl) && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA')) {
     const pill = root.querySelector('#camp-live-status-pill');
     if (pill && sess) {
       pill.textContent = sess.statusText;
@@ -224,23 +198,12 @@ function renderLobbyHtml(app) {
   `;
 }
 
-function renderOverviewSubTab(sess, isDM, app) {
+function renderOverviewSubTab(sess, _isDM, app) {
   const roster = getPartyRoster(sess.sharedDoc);
-  const initState = getInitiativeState(sess.sharedDoc);
-  const diceFeed = getSharedDiceFeed(sess.sharedDoc);
-  const privRolls = Boolean(sess.record.dmPrivateRolls);
+  const quests = getSharedList(sess.sharedDoc, 'quests');
+  const loot = getSharedList(sess.sharedDoc, 'partyLoot');
+  const notes = getSharedList(sess.sharedDoc, 'notes');
   const localCharIds = new Set(((app && app.state && app.state.characters) || []).map((h) => h && h.id).filter(Boolean));
-  const dbMons = (app && app.DB && Array.isArray(app.DB.monsters)) ? app.DB.monsters : [];
-  const initMonQ = String(viewState.initMonsterQuery || '').trim().toLowerCase();
-  const initMonMatches = initMonQ
-    ? dbMons.filter((m) => m && m.name && (m.name.toLowerCase().includes(initMonQ) || String(m.type || '').toLowerCase().includes(initMonQ))).slice(0, 6)
-    : [];
-  const findBestiaryMonster = (entry) => {
-    if (!entry || entry.type !== 'npc') return null;
-    const key = String(entry.monsterName || entry.name || '').trim().toLowerCase();
-    if (!key) return null;
-    return dbMons.find((m) => m && m.name && m.name.toLowerCase() === key) || null;
-  };
 
   return `
     <div class="space-y-4">
@@ -248,7 +211,6 @@ function renderOverviewSubTab(sess, isDM, app) {
       <div class="ddb-card p-3.5 space-y-2.5">
         <div class="flex items-center justify-between gap-2">
           <h3 class="text-xs font-extrabold uppercase tracking-wider text-white">Party Roster (${roster.length})</h3>
-          ${isDM && roster.length > 0 ? `<button type="button" id="camp-init-add-party" class="px-2.5 py-1 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-[11px] font-bold text-amber-300">+ Add Party to Initiative</button>` : ''}
         </div>
         ${roster.length === 0 ? `
           <div class="text-xs text-slate-400 py-2">No linked heroes yet. Players link their character above (or join via the invite QR) to appear here live.</div>
@@ -296,266 +258,68 @@ function renderOverviewSubTab(sess, isDM, app) {
         `}
       </div>
 
-      <!-- INITIATIVE + DICE FEED -->
-      <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
-        <div class="ddb-card p-3.5 space-y-3">
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <div class="flex items-center gap-2">
-              <h3 class="text-xs font-extrabold uppercase tracking-wider text-white">Initiative Tracker</h3>
-              <span class="px-2 py-0.5 rounded bg-[#232833] border border-[#384152] text-[10px] font-extrabold text-amber-300 ui-num">Round ${initState.round}</span>
-            </div>
-            ${isDM ? `
-              <div class="flex items-center gap-1">
-                <button type="button" id="camp-init-prev" class="px-2 py-1 rounded-lg bg-[#232833] border border-[#384152] text-[11px] font-bold text-slate-200">Prev</button>
-                <button type="button" id="camp-init-next" class="px-2.5 py-1 rounded-lg ddb-btn-primary text-[11px] font-bold">Next Turn</button>
-                <button type="button" id="camp-init-clear" class="px-2 py-1 rounded-lg bg-[#1b1f27] border border-[#323949] text-[11px] font-bold text-rose-300">Clear</button>
-              </div>
-            ` : ''}
-          </div>
-
-          <div class="space-y-1.5">
-            <input id="camp-init-mon-search" type="text" value="${esc(viewState.initMonsterQuery)}" placeholder="Search Bestiary monster to add (e.g. Goblin)..." class="w-full h-8 px-2.5 rounded-lg bg-[#0e0e11] border border-[#323949] focus:border-amber-400 focus:outline-none text-xs text-white" />
-            ${initMonMatches.length > 0 ? `
-              <div class="space-y-1">
-                ${initMonMatches.map((m) => `
-                  <div class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-[#14171f] border border-[#2a303c]">
-                    <div class="text-xs text-white truncate min-w-0">${esc(m.name)} <span class="text-[10px] text-slate-400">CR ${esc(m.cr)} &bull; AC ${esc(m.ac)} &bull; HP ${esc(m.hp)}</span></div>
-                    <div class="flex items-center gap-1 shrink-0">
-                      <button type="button" data-init-add-mon="${esc(m.name)}" class="px-2 py-0.5 rounded bg-amber-500/20 border border-amber-500/50 text-[10px] font-bold text-amber-300 whitespace-nowrap">+ Roll Init</button>
-                      <button type="button" data-init-mon-stat="${esc(m.name)}" class="px-2 py-0.5 rounded bg-[#232833] border border-[#384152] text-[10px] font-bold text-sky-300">Stat</button>
-                    </div>
-                  </div>
-                `).join('')}
-              </div>
-            ` : ''}
-          </div>
-
-          <form id="camp-init-form" class="grid grid-cols-6 gap-1.5">
-            <input id="camp-init-name" type="text" placeholder="Combatant name" class="col-span-3 h-8 px-2.5 rounded-lg bg-[#0e0e11] border border-[#323949] text-xs text-white" required />
-            <input id="camp-init-val" type="number" placeholder="Init" class="col-span-1 h-8 px-1.5 rounded-lg bg-[#0e0e11] border border-[#323949] text-xs text-center text-amber-300" required />
-            <input id="camp-init-hp" type="number" placeholder="HP" class="col-span-1 h-8 px-1.5 rounded-lg bg-[#0e0e11] border border-[#323949] text-xs text-center text-emerald-300" />
-            <button type="submit" class="col-span-1 h-8 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-xs font-bold text-white">+</button>
+      <!-- SHARED CAMPAIGN MANAGEMENT: QUESTS, LOOT & NOTES -->
+      <div class="grid grid-cols-1 lg:grid-cols-3 gap-4 items-start">
+        <div class="ddb-card p-3.5 space-y-2.5">
+          <h3 class="text-xs font-extrabold uppercase tracking-wider text-white">Quests (${quests.length})</h3>
+          <form id="camp-quest-form" class="space-y-1.5">
+            <input id="camp-quest-title" type="text" placeholder="Quest objective..." class="w-full h-8 px-2.5 rounded-lg bg-[#0e0e11] border border-[#323949] text-xs text-white" required />
+            <input id="camp-quest-details" type="text" placeholder="Details / NPC (optional)" class="w-full h-8 px-2.5 rounded-lg bg-[#0e0e11] border border-[#323949] text-xs text-slate-200" />
+            <button type="submit" class="w-full py-1.5 rounded-lg ddb-btn-primary text-xs font-bold">+ Add Quest</button>
           </form>
-
-          ${initState.entries.length === 0 ? `
-            <div class="text-xs text-slate-400 py-2">No combatants yet. Roll initiative on your sheet or add one above.</div>
-          ` : `
-            <div class="space-y-1.5">
-              ${initState.entries.map((e, idx) => {
-                const isTurn = idx === initState.activeIndex;
-                const matchedMon = findBestiaryMonster(e);
-                return `
-                  <div class="ddb-card-alt p-2.5 flex flex-wrap items-center justify-between gap-2 ${isTurn ? 'hesavi-turn-active' : ''}">
-                    <div class="flex items-center gap-2 min-w-0">
-                      <span class="w-8 h-8 rounded-lg bg-[#0e0e11] border border-[#384152] flex items-center justify-center text-xs font-extrabold text-amber-300 ui-num shrink-0">${esc(e.init)}</span>
-                      <div class="min-w-0">
-                        <div class="flex items-center gap-1.5">
-                          <span class="text-xs font-extrabold text-white truncate">${esc(e.name)}</span>
-                          <span class="px-1 rounded text-[9px] font-bold uppercase ${e.type === 'npc' ? 'bg-rose-950 text-rose-300' : 'bg-sky-950 text-sky-300'}">${e.type === 'npc' ? 'NPC' : 'PC'}</span>
-                          ${matchedMon ? `<button type="button" data-init-mon-stat="${esc(matchedMon.name)}" class="px-1.5 py-0.5 rounded bg-[#232833] border border-[#384152] text-[9px] font-bold text-sky-300">Stat</button>` : ''}
-                        </div>
-                        <div class="text-[10px] text-slate-400 ui-num">
-                          ${e.hp !== null ? `HP ${e.hp}${e.maxHp ? `/${e.maxHp}` : ''}` : ''}${e.ac !== null ? ` &bull; AC ${e.ac}` : ''}
-                        </div>
-                      </div>
-                    </div>
-                    ${isDM ? `
-                      <div class="flex items-center gap-1 shrink-0">
-                        ${e.hp !== null ? `
-                          <button type="button" data-init-hp="${esc(e.id)}" data-delta="-5" class="px-1.5 py-0.5 rounded bg-rose-950 border border-rose-500/40 text-[10px] font-bold text-rose-200">-5</button>
-                          <button type="button" data-init-hp="${esc(e.id)}" data-delta="-1" class="px-1.5 py-0.5 rounded bg-rose-950 border border-rose-500/40 text-[10px] font-bold text-rose-200">-1</button>
-                          <button type="button" data-init-hp="${esc(e.id)}" data-delta="1" class="px-1.5 py-0.5 rounded bg-emerald-950 border border-emerald-500/40 text-[10px] font-bold text-emerald-200">+1</button>
-                          <button type="button" data-init-hp="${esc(e.id)}" data-delta="5" class="px-1.5 py-0.5 rounded bg-emerald-950 border border-emerald-500/40 text-[10px] font-bold text-emerald-200">+5</button>
-                        ` : ''}
-                        <button type="button" data-init-del="${esc(e.id)}" class="px-1.5 py-0.5 rounded bg-[#1b1f27] border border-[#323949] text-[10px] font-bold text-slate-400 hover:text-rose-300" aria-label="Remove">&times;</button>
-                      </div>
-                    ` : ''}
+          <div class="space-y-1.5">
+            ${quests.map((q) => `
+              <div class="ddb-card-alt p-2.5 flex items-start justify-between gap-2">
+                <label class="flex items-start gap-2 min-w-0 cursor-pointer">
+                  <input type="checkbox" data-quest-toggle="${esc(q.id)}" ${q.done ? 'checked' : ''} class="mt-0.5 accent-[#c53131]" />
+                  <div class="min-w-0">
+                    <div class="text-xs font-bold ${q.done ? 'line-through text-slate-500' : 'text-white'}">${esc(q.title)}</div>
+                    ${q.details ? `<div class="text-[11px] text-slate-400">${esc(q.details)}</div>` : ''}
                   </div>
-                `;
-              }).join('')}
-            </div>
-          `}
+                </label>
+                <button type="button" data-list-del="quests" data-item-id="${esc(q.id)}" class="text-xs text-slate-500 hover:text-rose-300 px-1">&times;</button>
+              </div>
+            `).join('')}
+          </div>
         </div>
 
         <div class="ddb-card p-3.5 space-y-2.5">
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <h3 class="text-xs font-extrabold uppercase tracking-wider text-white">Live Dice Feed (${diceFeed.length})</h3>
-            ${isDM ? `
-              <label class="inline-flex items-center gap-1.5 text-[11px] font-bold cursor-pointer ${privRolls ? 'text-amber-300' : 'text-slate-400'}">
-                <input id="camp-dm-priv-rolls" type="checkbox" ${privRolls ? 'checked' : ''} class="accent-[#c53131]" />
-                <span>${privRolls ? 'Private DM Roll (Hidden)' : 'Share DM Rolls'}</span>
-              </label>
-            ` : ''}
-          </div>
-          ${diceFeed.length === 0 ? `
-            <div class="text-xs text-slate-400 py-2">Every roll made on your Character Sheet or Quick Dice Roller appears here live for the party.</div>
-          ` : `
-            <div class="space-y-1.5 max-h-80 overflow-y-auto pr-1">
-              ${diceFeed.map((r) => `
-                <div class="ddb-card-alt p-2.5 flex items-start justify-between gap-2">
-                  <div class="min-w-0">
-                    <div class="flex items-center gap-1.5 flex-wrap">
-                      <span class="text-[11px] font-extrabold text-amber-300">${esc(r.actor)}</span>
-                      <span class="text-[10px] text-slate-400">${esc(r.timeDisplay)}</span>
-                      ${r.isNat20 ? `<span class="ui-log-badge bg-emerald-500/20 border border-emerald-500/50 text-emerald-300">NAT 20</span>` : ''}
-                      ${r.isNat1 ? `<span class="ui-log-badge bg-rose-500/20 border border-rose-500/50 text-rose-300">NAT 1</span>` : ''}
-                      ${r.isCritDamage ? `<span class="ui-log-badge bg-emerald-500/20 border border-emerald-500/50 text-emerald-300">CRIT DMG</span>` : ''}
-                    </div>
-                    <div class="text-xs font-bold text-white leading-snug ui-roll-formula">${esc(r.title)}</div>
-                    <div class="text-[10px] font-mono text-slate-400 ui-roll-formula">${esc(r.formula)}</div>
-                  </div>
-                  <div class="text-xl font-black ui-num shrink-0 ${r.isNat20 || r.isCritDamage ? 'text-emerald-400' : (r.isNat1 ? 'text-rose-400' : 'text-amber-400')}">${esc(r.total)}</div>
-                </div>
-              `).join('')}
-            </div>
-          `}
-        </div>
-      </div>
-    </div>
-  `;
-}
-
-function renderNotesLootSubTab(sess) {
-  const quests = getSharedList(sess.sharedDoc, 'quests');
-  const loot = getSharedList(sess.sharedDoc, 'partyLoot');
-  const notes = getSharedList(sess.sharedDoc, 'notes');
-
-  return `
-    <div class="grid grid-cols-1 lg:grid-cols-3 gap-4 items-start">
-      <div class="ddb-card p-3.5 space-y-2.5">
-        <h3 class="text-xs font-extrabold uppercase tracking-wider text-white">Quests (${quests.length})</h3>
-        <form id="camp-quest-form" class="space-y-1.5">
-          <input id="camp-quest-title" type="text" placeholder="Quest objective..." class="w-full h-8 px-2.5 rounded-lg bg-[#0e0e11] border border-[#323949] text-xs text-white" required />
-          <input id="camp-quest-details" type="text" placeholder="Details / NPC (optional)" class="w-full h-8 px-2.5 rounded-lg bg-[#0e0e11] border border-[#323949] text-xs text-slate-200" />
-          <button type="submit" class="w-full py-1.5 rounded-lg ddb-btn-primary text-xs font-bold">+ Add Quest</button>
-        </form>
-        <div class="space-y-1.5">
-          ${quests.map((q) => `
-            <div class="ddb-card-alt p-2.5 flex items-start justify-between gap-2">
-              <label class="flex items-start gap-2 min-w-0 cursor-pointer">
-                <input type="checkbox" data-quest-toggle="${esc(q.id)}" ${q.done ? 'checked' : ''} class="mt-0.5 accent-[#c53131]" />
-                <div class="min-w-0">
-                  <div class="text-xs font-bold ${q.done ? 'line-through text-slate-500' : 'text-white'}">${esc(q.title)}</div>
-                  ${q.details ? `<div class="text-[11px] text-slate-400">${esc(q.details)}</div>` : ''}
-                </div>
-              </label>
-              <button type="button" data-list-del="quests" data-item-id="${esc(q.id)}" class="text-xs text-slate-500 hover:text-rose-300 px-1">&times;</button>
-            </div>
-          `).join('')}
-        </div>
-      </div>
-
-      <div class="ddb-card p-3.5 space-y-2.5">
-        <h3 class="text-xs font-extrabold uppercase tracking-wider text-white">Party Loot (${loot.length})</h3>
-        <form id="camp-loot-form" class="grid grid-cols-5 gap-1.5">
-          <input id="camp-loot-name" type="text" placeholder="Item or Gold..." class="col-span-3 h-8 px-2.5 rounded-lg bg-[#0e0e11] border border-[#323949] text-xs text-white" required />
-          <input id="camp-loot-qty" type="number" min="1" value="1" class="col-span-1 h-8 px-1.5 rounded-lg bg-[#0e0e11] border border-[#323949] text-xs text-center text-amber-300" />
-          <button type="submit" class="col-span-1 h-8 rounded-lg ddb-btn-primary text-xs font-bold">+</button>
-        </form>
-        <div class="space-y-1.5">
-          ${loot.map((it) => `
-            <div class="ddb-card-alt p-2.5 flex items-center justify-between gap-2">
-              <div class="text-xs font-bold text-white truncate">${esc(it.name)}</div>
-              <div class="flex items-center gap-1 shrink-0">
-                <button type="button" data-loot-qty="${esc(it.id)}" data-delta="-1" class="w-6 h-6 rounded bg-[#1b1f27] border border-[#323949] text-xs font-bold text-slate-300">-</button>
-                <span class="px-1.5 text-xs font-extrabold text-amber-300 ui-num">${esc(it.qty)}</span>
-                <button type="button" data-loot-qty="${esc(it.id)}" data-delta="1" class="w-6 h-6 rounded bg-[#1b1f27] border border-[#323949] text-xs font-bold text-slate-300">+</button>
-                <button type="button" data-list-del="partyLoot" data-item-id="${esc(it.id)}" class="text-xs text-slate-500 hover:text-rose-300 px-1">&times;</button>
-              </div>
-            </div>
-          `).join('')}
-        </div>
-      </div>
-
-      <div class="ddb-card p-3.5 space-y-2.5">
-        <h3 class="text-xs font-extrabold uppercase tracking-wider text-white">Shared Notes (${notes.length})</h3>
-        <form id="camp-note-form" class="space-y-1.5">
-          <input id="camp-note-title" type="text" placeholder="Note title..." class="w-full h-8 px-2.5 rounded-lg bg-[#0e0e11] border border-[#323949] text-xs text-white" required />
-          <textarea id="camp-note-body" rows="2" placeholder="Session recap, handout text, clues..." class="w-full p-2 rounded-lg bg-[#0e0e11] border border-[#323949] text-xs text-slate-200"></textarea>
-          <button type="submit" class="w-full py-1.5 rounded-lg ddb-btn-primary text-xs font-bold">+ Share Note</button>
-        </form>
-        <div class="space-y-1.5">
-          ${notes.map((n) => `
-            <div class="ddb-card-alt p-2.5 space-y-1">
-              <div class="flex items-start justify-between gap-2">
-                <div class="text-xs font-bold text-white">${esc(n.title)}</div>
-                <button type="button" data-list-del="notes" data-item-id="${esc(n.id)}" class="text-xs text-slate-500 hover:text-rose-300 px-1">&times;</button>
-              </div>
-              ${n.body ? `<div class="text-[11px] text-slate-300 whitespace-pre-line">${esc(n.body)}</div>` : ''}
-            </div>
-          `).join('')}
-        </div>
-      </div>
-    </div>
-  `;
-}
-
-function renderDmScreenSubTab(sess, app) {
-  const privateNotes = getDmPrivateNotes(sess.dmOnlyDoc);
-  const hiddenMons = getHiddenMonsters(sess.dmOnlyDoc);
-  const q = viewState.dmMonsterQuery.trim().toLowerCase();
-  const dbMons = (app.DB && Array.isArray(app.DB.monsters)) ? app.DB.monsters : [];
-  const matches = q
-    ? dbMons.filter((m) => m && m.name && m.name.toLowerCase().includes(q)).slice(0, 6)
-    : [];
-
-  return `
-    <div class="space-y-4">
-      <div class="p-3 rounded-xl bg-amber-950/40 border border-amber-500/50 text-xs text-amber-200">
-        <strong>Local Only &bull; DM Vault:</strong> Everything on this tab is stored strictly in your browser&rsquo;s private DM database and is <strong>never transmitted to players</strong> until you tap <strong>Reveal to Party</strong>.
-      </div>
-
-      <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
-        <div class="ddb-card p-3.5 space-y-2">
-          <h3 class="text-xs font-extrabold uppercase tracking-wider text-white">Private DM Notes</h3>
-          <textarea id="camp-dm-notes" rows="10" placeholder="Secret plot twists, traps, hidden DCs, ambush triggers..." class="w-full p-2.5 rounded-xl bg-[#0e0e11] border border-[#323949] focus:border-amber-400 focus:outline-none text-xs text-slate-100 leading-relaxed">${esc(privateNotes)}</textarea>
-        </div>
-
-        <div class="ddb-card p-3.5 space-y-3">
-          <h3 class="text-xs font-extrabold uppercase tracking-wider text-white">Hidden Monsters &amp; Prep (${hiddenMons.length})</h3>
-          <div class="space-y-1.5">
-            <input id="camp-dm-mon-search" type="text" value="${esc(viewState.dmMonsterQuery)}" placeholder="Search Compendium Bestiary to stage..." class="w-full h-8 px-2.5 rounded-lg bg-[#0e0e11] border border-[#323949] text-xs text-white" />
-            ${matches.length > 0 ? `
-              <div class="space-y-1">
-                ${matches.map((m) => `
-                  <div class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-[#14171f] border border-[#2a303c]">
-                    <div class="text-xs text-white truncate">${esc(m.name)} <span class="text-[10px] text-slate-400">CR ${esc(m.cr)} &bull; AC ${esc(m.ac)}</span></div>
-                    <button type="button" data-dm-stage-mon="${esc(m.name)}" class="px-2 py-0.5 rounded bg-amber-500/20 border border-amber-500/50 text-[10px] font-bold text-amber-300 shrink-0">+ Stage</button>
-                  </div>
-                `).join('')}
-              </div>
-            ` : ''}
-          </div>
-
-          <form id="camp-dm-custom-mon-form" class="grid grid-cols-6 gap-1.5 pt-2 border-t border-[#2a303c]">
-            <input id="camp-dm-cm-name" type="text" placeholder="Custom monster" class="col-span-2 h-8 px-2 rounded-lg bg-[#0e0e11] border border-[#323949] text-xs text-white" required />
-            <input id="camp-dm-cm-hp" type="number" placeholder="HP" value="20" class="col-span-1 h-8 px-1.5 rounded-lg bg-[#0e0e11] border border-[#323949] text-xs text-center text-emerald-300" />
-            <input id="camp-dm-cm-ac" type="number" placeholder="AC" value="13" class="col-span-1 h-8 px-1.5 rounded-lg bg-[#0e0e11] border border-[#323949] text-xs text-center text-amber-300" />
-            <input id="camp-dm-cm-init" type="number" placeholder="Init" value="10" class="col-span-1 h-8 px-1.5 rounded-lg bg-[#0e0e11] border border-[#323949] text-xs text-center text-sky-300" />
-            <button type="submit" class="col-span-1 h-8 rounded-lg bg-[#232833] border border-[#384152] text-xs font-bold text-white">+</button>
+          <h3 class="text-xs font-extrabold uppercase tracking-wider text-white">Party Loot (${loot.length})</h3>
+          <form id="camp-loot-form" class="grid grid-cols-5 gap-1.5">
+            <input id="camp-loot-name" type="text" placeholder="Item or Gold..." class="col-span-3 h-8 px-2.5 rounded-lg bg-[#0e0e11] border border-[#323949] text-xs text-white" required />
+            <input id="camp-loot-qty" type="number" min="1" value="1" class="col-span-1 h-8 px-1.5 rounded-lg bg-[#0e0e11] border border-[#323949] text-xs text-center text-amber-300" />
+            <button type="submit" class="col-span-1 h-8 rounded-lg ddb-btn-primary text-xs font-bold">+</button>
           </form>
+          <div class="space-y-1.5">
+            ${loot.map((it) => `
+              <div class="ddb-card-alt p-2.5 flex items-center justify-between gap-2">
+                <div class="text-xs font-bold text-white truncate">${esc(it.name)}</div>
+                <div class="flex items-center gap-1 shrink-0">
+                  <button type="button" data-loot-qty="${esc(it.id)}" data-delta="-1" class="w-6 h-6 rounded bg-[#1b1f27] border border-[#323949] text-xs font-bold text-slate-300">-</button>
+                  <span class="px-1.5 text-xs font-extrabold text-amber-300 ui-num">${esc(it.qty)}</span>
+                  <button type="button" data-loot-qty="${esc(it.id)}" data-delta="1" class="w-6 h-6 rounded bg-[#1b1f27] border border-[#323949] text-xs font-bold text-slate-300">+</button>
+                  <button type="button" data-list-del="partyLoot" data-item-id="${esc(it.id)}" class="text-xs text-slate-500 hover:text-rose-300 px-1">&times;</button>
+                </div>
+              </div>
+            `).join('')}
+          </div>
+        </div>
 
-          <div class="space-y-2">
-            ${hiddenMons.length === 0 ? `
-              <div class="text-xs text-slate-400">No hidden monsters staged yet.</div>
-            ` : hiddenMons.map((m) => `
-              <div class="ddb-card-alt p-2.5 space-y-2 border border-amber-500/30">
-                <div class="flex items-center justify-between gap-2">
-                  <div class="min-w-0">
-                    <div class="text-xs font-extrabold text-white truncate">${esc(m.name)} <span class="text-[10px] text-amber-300">HIDDEN</span></div>
-                    <div class="text-[10px] text-slate-400 ui-num">HP ${m.hp}/${m.maxHp} &bull; AC ${m.ac} &bull; Init ${m.init}${m.cr ? ` &bull; CR ${esc(m.cr)}` : ''}</div>
-                  </div>
-                  <div class="flex items-center gap-1 shrink-0">
-                    <button type="button" data-dm-mon-hp="${esc(m.id)}" data-delta="-5" class="px-1.5 py-0.5 rounded bg-rose-950 border border-rose-500/40 text-[10px] font-bold text-rose-200">-5</button>
-                    <button type="button" data-dm-mon-hp="${esc(m.id)}" data-delta="-1" class="px-1.5 py-0.5 rounded bg-rose-950 border border-rose-500/40 text-[10px] font-bold text-rose-200">-1</button>
-                    <button type="button" data-dm-mon-hp="${esc(m.id)}" data-delta="5" class="px-1.5 py-0.5 rounded bg-emerald-950 border border-emerald-500/40 text-[10px] font-bold text-emerald-200">+5</button>
-                  </div>
+        <div class="ddb-card p-3.5 space-y-2.5">
+          <h3 class="text-xs font-extrabold uppercase tracking-wider text-white">Shared Notes (${notes.length})</h3>
+          <form id="camp-note-form" class="space-y-1.5">
+            <input id="camp-note-title" type="text" placeholder="Note title..." class="w-full h-8 px-2.5 rounded-lg bg-[#0e0e11] border border-[#323949] text-xs text-white" required />
+            <textarea id="camp-note-body" rows="2" placeholder="Session recap, handout text, clues..." class="w-full p-2 rounded-lg bg-[#0e0e11] border border-[#323949] text-xs text-slate-200"></textarea>
+            <button type="submit" class="w-full py-1.5 rounded-lg ddb-btn-primary text-xs font-bold">+ Share Note</button>
+          </form>
+          <div class="space-y-1.5">
+            ${notes.map((n) => `
+              <div class="ddb-card-alt p-2.5 space-y-1">
+                <div class="flex items-start justify-between gap-2">
+                  <div class="text-xs font-bold text-white">${esc(n.title)}</div>
+                  <button type="button" data-list-del="notes" data-item-id="${esc(n.id)}" class="text-xs text-slate-500 hover:text-rose-300 px-1">&times;</button>
                 </div>
-                <div class="flex flex-wrap items-center gap-1.5">
-                  <button type="button" data-dm-mon-reveal="${esc(m.id)}" class="px-2.5 py-1 rounded-lg ddb-btn-primary text-[11px] font-bold">Reveal to Party</button>
-                  <button type="button" data-dm-mon-stat="${esc(m.name)}" class="px-2.5 py-1 rounded-lg bg-[#232833] border border-[#384152] text-[11px] font-bold text-sky-300">Stat Block</button>
-                  <button type="button" data-dm-mon-del="${esc(m.id)}" class="ml-auto px-2 py-1 rounded-lg bg-[#1b1f27] border border-[#323949] text-[11px] font-bold text-rose-300">Delete</button>
-                </div>
+                ${n.body ? `<div class="text-[11px] text-slate-300 whitespace-pre-line">${esc(n.body)}</div>` : ''}
               </div>
             `).join('')}
           </div>
@@ -696,16 +460,12 @@ function renderActiveHubHtml(sess, app) {
       <!-- SUB-TABS -->
       <div class="flex flex-wrap gap-2">
         <button type="button" data-camp-subtab="overview" class="hesavi-subtab-btn ${sess.subTab === 'overview' ? 'is-active' : ''}">Overview</button>
-        <button type="button" data-camp-subtab="battlemap" class="hesavi-subtab-btn ${sess.subTab === 'battlemap' ? 'is-active' : ''}">Battlemap</button>
-        <button type="button" data-camp-subtab="notes" class="hesavi-subtab-btn ${sess.subTab === 'notes' ? 'is-active' : ''}">Notes &amp; Loot</button>
-        ${isDM ? `<button type="button" data-camp-subtab="dm" class="hesavi-subtab-btn ${sess.subTab === 'dm' ? 'is-active' : ''}">DM Screen</button>` : ''}
+        <button type="button" data-camp-subtab="maps" class="hesavi-subtab-btn ${sess.subTab === 'maps' ? 'is-active' : ''}">Maps</button>
       </div>
 
-      ${sess.subTab === 'battlemap'
-        ? `<div id="hesavi-battlemap-root"><div class="ddb-card p-6 text-center text-xs text-slate-400">Loading Battlemap...</div></div>`
-        : (sess.subTab === 'notes'
-          ? renderNotesLootSubTab(sess)
-          : (sess.subTab === 'dm' && isDM ? renderDmScreenSubTab(sess, app) : renderOverviewSubTab(sess, isDM, app)))
+      ${sess.subTab === 'maps'
+        ? `<div id="hesavi-battlemap-root"><div class="ddb-card p-6 text-center text-xs text-slate-400">Loading Maps...</div></div>`
+        : renderOverviewSubTab(sess, isDM, app)
       }
     </div>
   `;
@@ -919,7 +679,7 @@ function bindActiveEvents(root, sess, app) {
     });
   });
 
-  // Overview events
+  // Overview events (Party Roster + Quests + Party Loot + Shared Notes)
   root.querySelectorAll('[data-roster-open-char]').forEach((el) => {
     el.addEventListener('click', () => {
       const charId = el.getAttribute('data-roster-open-char');
@@ -928,87 +688,8 @@ function bindActiveEvents(root, sess, app) {
       else if (typeof app.openCharacterSheet === 'function') app.openCharacterSheet(charId);
     });
   });
-  const initMonSearch = root.querySelector('#camp-init-mon-search');
-  if (initMonSearch) {
-    initMonSearch.addEventListener('input', () => {
-      viewState.initMonsterQuery = initMonSearch.value;
-      const pos = initMonSearch.selectionStart;
-      renderCampaignRoot(root, app);
-      const ref = root.querySelector('#camp-init-mon-search');
-      if (ref) { ref.focus(); try { ref.setSelectionRange(pos, pos); } catch (_) {} }
-    });
-  }
-  root.querySelectorAll('[data-init-add-mon]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const name = btn.getAttribute('data-init-add-mon');
-      const m = (app.DB && Array.isArray(app.DB.monsters) ? app.DB.monsters : []).find((x) => x && x.name === name);
-      if (!m) return;
-      const hp = parseHpNumber(m.hp, 15);
-      const ac = parseHpNumber(m.ac, 12);
-      const mod = computeMonsterInitBonus(m);
-      const d20 = Math.floor(Math.random() * 20) + 1;
-      const init = d20 + mod;
-      const curEntries = getInitiativeState(sess.sharedDoc).entries;
-      const label = nextInitiativeMonsterLabel(curEntries, m.name);
-      upsertInitiativeEntry(sess.sharedDoc, {
-        name: label,
-        init,
-        hp,
-        maxHp: hp,
-        ac,
-        type: 'npc',
-        monsterName: m.name
-      });
-      viewState.initMonsterQuery = '';
-      if (typeof app.showStatusToast === 'function') {
-        app.showStatusToast(`Added ${label} (Init ${init})`);
-      }
-      renderCampaignRoot(root, app);
-    });
-  });
-  root.querySelectorAll('[data-init-mon-stat]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const name = btn.getAttribute('data-init-mon-stat');
-      if (typeof app.openCampaignMonsterDrawer === 'function') app.openCampaignMonsterDrawer(name);
-      else if (typeof app.showMonsterModal === 'function') app.showMonsterModal(name);
-    });
-  });
-  root.querySelector('#camp-dm-priv-rolls')?.addEventListener('change', (e) => {
-    setDmPrivateRolls(e.target.checked);
-    renderCampaignRoot(root, app);
-  });
-  root.querySelector('#camp-init-prev')?.addEventListener('click', () => { advanceInitiativeTurn(sess.sharedDoc, -1); renderCampaignRoot(root, app); });
-  root.querySelector('#camp-init-next')?.addEventListener('click', () => { advanceInitiativeTurn(sess.sharedDoc, 1); renderCampaignRoot(root, app); });
-  root.querySelector('#camp-init-clear')?.addEventListener('click', () => { clearInitiative(sess.sharedDoc); renderCampaignRoot(root, app); });
-  root.querySelector('#camp-init-add-party')?.addEventListener('click', () => {
-    getPartyRoster(sess.sharedDoc).forEach((c) => {
-      upsertInitiativeEntry(sess.sharedDoc, { id: `pc_${c.id}`, charId: c.id, name: c.name, init: 10, hp: c.hp, maxHp: c.maxHp, ac: c.ac, type: 'pc' });
-    });
-    renderCampaignRoot(root, app);
-  });
-  root.querySelector('#camp-init-form')?.addEventListener('submit', (e) => {
-    e.preventDefault();
-    const name = root.querySelector('#camp-init-name')?.value || '';
-    const init = Number(root.querySelector('#camp-init-val')?.value || 0);
-    const hpRaw = root.querySelector('#camp-init-hp')?.value;
-    const hp = hpRaw !== '' && hpRaw !== undefined ? Math.max(0, Number(hpRaw) || 0) : null;
-    upsertInitiativeEntry(sess.sharedDoc, { name, init, hp, maxHp: hp !== null ? Math.max(1, hp) : null, type: isDM ? 'npc' : 'pc' });
-    renderCampaignRoot(root, app);
-  });
-  root.querySelectorAll('[data-init-hp]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      updateInitiativeHp(sess.sharedDoc, btn.getAttribute('data-init-hp'), Number(btn.getAttribute('data-delta')), true);
-      renderCampaignRoot(root, app);
-    });
-  });
-  root.querySelectorAll('[data-init-del]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      removeInitiativeEntry(sess.sharedDoc, btn.getAttribute('data-init-del'));
-      renderCampaignRoot(root, app);
-    });
-  });
 
-  // Notes & Loot events
+  // Quests, Loot & Notes events
   root.querySelector('#camp-quest-form')?.addEventListener('submit', (e) => {
     e.preventDefault();
     addSharedListItem(sess.sharedDoc, 'quests', {
@@ -1045,75 +726,11 @@ function bindActiveEvents(root, sess, app) {
       renderCampaignRoot(root, app);
     });
   });
+}
 
-  // DM Screen events
-  if (isDM && sess.dmOnlyDoc) {
-    const notesEl = root.querySelector('#camp-dm-notes');
-    if (notesEl) {
-      notesEl.addEventListener('input', () => {
-        if (_notesSaveTimer) clearTimeout(_notesSaveTimer);
-        _notesSaveTimer = setTimeout(() => { setDmPrivateNotes(sess.dmOnlyDoc, notesEl.value); }, 200);
-      });
-    }
-    const monSearch = root.querySelector('#camp-dm-mon-search');
-    if (monSearch) {
-      monSearch.addEventListener('input', () => {
-        viewState.dmMonsterQuery = monSearch.value;
-        const pos = monSearch.selectionStart;
-        renderCampaignRoot(root, app);
-        const ref = root.querySelector('#camp-dm-mon-search');
-        if (ref) { ref.focus(); try { ref.setSelectionRange(pos, pos); } catch (_) {} }
-      });
-    }
-    root.querySelectorAll('[data-dm-stage-mon]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const name = btn.getAttribute('data-dm-stage-mon');
-        const m = (app.DB && app.DB.monsters || []).find((x) => x && x.name === name);
-        if (!m) return;
-        const hp = parseHpNumber(m.hp, 15);
-        const ac = parseHpNumber(m.ac, 12);
-        upsertHiddenMonster(sess.dmOnlyDoc, { name: m.name, cr: m.cr || '', hp, maxHp: hp, ac, init: 10, monsterKey: m.key || '' });
-        viewState.dmMonsterQuery = '';
-        app.showStatusToast(`Staged ${m.name} (hidden from players).`);
-        renderCampaignRoot(root, app);
-      });
-    });
-    root.querySelector('#camp-dm-custom-mon-form')?.addEventListener('submit', (e) => {
-      e.preventDefault();
-      const name = root.querySelector('#camp-dm-cm-name')?.value || '';
-      const hp = Math.max(1, Number(root.querySelector('#camp-dm-cm-hp')?.value || 10));
-      const ac = Math.max(0, Number(root.querySelector('#camp-dm-cm-ac')?.value || 10));
-      const init = Number(root.querySelector('#camp-dm-cm-init')?.value || 0);
-      upsertHiddenMonster(sess.dmOnlyDoc, { name, hp, maxHp: hp, ac, init });
-      renderCampaignRoot(root, app);
-    });
-    root.querySelectorAll('[data-dm-mon-hp]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        updateHiddenMonsterHp(sess.dmOnlyDoc, btn.getAttribute('data-dm-mon-hp'), Number(btn.getAttribute('data-delta')));
-        renderCampaignRoot(root, app);
-      });
-    });
-    root.querySelectorAll('[data-dm-mon-reveal]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const pub = revealHiddenMonster(sess.dmOnlyDoc, sess.sharedDoc, btn.getAttribute('data-dm-mon-reveal'));
-        if (pub) app.showStatusToast(`Revealed ${pub.name} to party initiative!`);
-        renderCampaignRoot(root, app);
-      });
-    });
-    root.querySelectorAll('[data-dm-mon-stat]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const name = btn.getAttribute('data-dm-mon-stat');
-        if (typeof app.openCampaignMonsterDrawer === 'function') app.openCampaignMonsterDrawer(name);
-        else if (typeof app.showMonsterModal === 'function') app.showMonsterModal(name);
-      });
-    });
-    root.querySelectorAll('[data-dm-mon-del]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        removeHiddenMonster(sess.dmOnlyDoc, btn.getAttribute('data-dm-mon-del'));
-        renderCampaignRoot(root, app);
-      });
-    });
-  }
+function normalizeCampaignSubTab(raw) {
+  if (raw === 'battlemap' || raw === 'maps') return 'maps';
+  return 'overview';
 }
 
 function renderCampaignRoot(root, app) {
@@ -1124,10 +741,11 @@ function renderCampaignRoot(root, app) {
     bindLobbyEvents(root, app);
     return;
   }
+  sess.subTab = normalizeCampaignSubTab(sess.subTab);
   destroyBattlemapHandle();
   root.innerHTML = renderActiveHubHtml(sess, app);
   bindActiveEvents(root, sess, app);
-  if (sess.subTab === 'battlemap') {
+  if (sess.subTab === 'maps') {
     const bmRoot = root.querySelector('#hesavi-battlemap-root');
     if (bmRoot && !_battlemapHandle && !_battlemapMounting) {
       _battlemapMounting = true;
@@ -1136,14 +754,14 @@ function renderCampaignRoot(root, app) {
           _battlemapMounting = false;
           const liveSess = getActiveSession();
           const curBmRoot = document.getElementById('hesavi-battlemap-root');
-          if (!liveSess || liveSess.subTab !== 'battlemap' || !curBmRoot) return;
+          if (!liveSess || normalizeCampaignSubTab(liveSess.subTab) !== 'maps' || !curBmRoot) return;
           _battlemapHandle = mod.mountBattlemapView(curBmRoot, liveSess, app);
         })
         .catch((err) => {
           _battlemapMounting = false;
           const curBmRoot = document.getElementById('hesavi-battlemap-root');
           if (curBmRoot) {
-            curBmRoot.innerHTML = `<div class="ddb-card p-4 text-xs text-rose-300">Failed to load Battlemap: ${esc(err && err.message ? err.message : err)}</div>`;
+            curBmRoot.innerHTML = `<div class="ddb-card p-4 text-xs text-rose-300">Failed to load Maps: ${esc(err && err.message ? err.message : err)}</div>`;
           }
         });
     }

@@ -230,6 +230,7 @@ const state = {
   modalSpellLevelFilter: 'all',
   modalSpellShowAllClasses: false,
   expandedSpells: {},
+  expandedMonsterSpells: {},
   expandedCompendium: {},
   expandedSubItems: {},
   collapsedContainers: {
@@ -8752,6 +8753,7 @@ function recordRollLogEntry(entry) {
     isNat20: Boolean(entry.isNat20),
     isNat1: Boolean(entry.isNat1),
     isCritDamage: Boolean(entry.isCritDamage),
+    isMonsterRoll: Boolean(entry.isMonsterRoll),
     rerollParams: entry.rerollParams || null
   };
   state.rollLog.unshift(item);
@@ -13802,35 +13804,333 @@ function showFeatureModal(featureName, featureSubtitle, featureDesc) {
   injectModalRoll20Button(featureName, 'feature', { description: featureDesc || '' });
 }
 
+function parseMonsterTraitRolls(trait, dbSpells = []) {
+  const name = String((trait && trait.name) || '');
+  const desc = String((trait && trait.description) || '');
+  const combined = `${name} ${desc}`;
+
+  const attacks = [];
+  const atkRe = /([+-]\d+)\s*to\s+hit/gi;
+  let am;
+  while ((am = atkRe.exec(desc)) !== null) {
+    const bonus = parseInt(am[1], 10) || 0;
+    const before = desc.slice(Math.max(0, am.index - 42), am.index).toLowerCase();
+    let label = name.replace(/\s*\([^)]*\)\s*/g, '').trim() || 'Attack';
+    const subMatch = before.match(/(bite|claws?|tail|horns?|beak|slam|fist|tentacle|spell attack|scimitar|shortbow|shortsword|greataxe|greatclub|javelin|dagger|longbow|longsword)/gi);
+    if (subMatch && subMatch.length > 0) {
+      const word = subMatch[subMatch.length - 1];
+      label = word.charAt(0).toUpperCase() + word.slice(1);
+    }
+    attacks.push({ label, bonus });
+  }
+
+  const damages = [];
+  const seenDmg = new Set();
+  const dmgRe = /\b(\d+d\d+(?:\s*[+-]\s*\d+)?)\b(\s*(?:\)\s*)?(acid|bludgeoning|cold|fire|force|lightning|necrotic|piercing|poison|psychic|radiant|slashing|thunder))?/gi;
+  let dm;
+  while ((dm = dmgRe.exec(desc)) !== null) {
+    const after = desc.slice(dm.index + dm[0].length, dm.index + dm[0].length + 14);
+    if (!dm[3] && /^\s*(?:days?|hours?|minutes?|rounds?|feet|ft\b)/i.test(after)) continue;
+    const expr = dm[1].replace(/\s+/g, '');
+    const type = dm[3] ? dm[3].toLowerCase() : '';
+    const key = `${expr}:${type}`;
+    if (seenDmg.has(key)) continue;
+    seenDmg.add(key);
+    damages.push({ expr, type });
+  }
+
+  const saveDcs = [];
+  const seenDc = new Set();
+  const dcRe = /DC\s+(\d+)(?:\s+(STR|DEX|CON|INT|WIS|CHA))?/gi;
+  let scm;
+  while ((scm = dcRe.exec(desc)) !== null) {
+    const label = `DC ${scm[1]}${scm[2] ? ' ' + scm[2].toUpperCase() : ''}`;
+    if (!seenDc.has(label)) {
+      seenDc.add(label);
+      saveDcs.push(label);
+    }
+  }
+
+  let recharge = null;
+  const rMatch = combined.match(/Recharge\s+(\d)(?:\s*[-–]\s*6)?/i);
+  if (rMatch) {
+    const minRoll = Math.max(2, Math.min(6, parseInt(rMatch[1], 10) || 5));
+    recharge = { minRoll, label: `Recharge ${minRoll}${minRoll < 6 ? '-6' : ''}` };
+  }
+
+  const spells = [];
+  if (/spell/i.test(combined) && Array.isArray(dbSpells) && dbSpells.length > 0) {
+    const lowerDesc = desc.toLowerCase();
+    const sorted = dbSpells.slice().filter(s => s && s.name && s.name.length >= 4).sort((a, b) => b.name.length - a.name.length);
+    const seenSpells = new Set();
+    for (const sp of sorted) {
+      const spLow = sp.name.toLowerCase();
+      if (seenSpells.has(spLow)) continue;
+      const idx = lowerDesc.indexOf(spLow);
+      if (idx === -1) continue;
+      const prevCh = idx > 0 ? lowerDesc[idx - 1] : ' ';
+      const nextCh = lowerDesc[idx + spLow.length] || ' ';
+      if (/[a-z0-9]/.test(prevCh) || /[a-z0-9]/.test(nextCh)) continue;
+      seenSpells.add(spLow);
+      spells.push(sp);
+    }
+  }
+
+  return { attacks, damages, saveDcs, recharge, spells };
+}
+
+function rollMonsterExpr(monsterName, title, label, dieSides, count, bonus, isCritDamage) {
+  const mName = String(monsterName || 'Monster').trim() || 'Monster';
+  const sides = Math.max(2, Number(dieSides) || 20);
+  const cnt = Math.max(1, Number(count) || 1);
+  const bVal = Number(bonus) || 0;
+  const bStr = bVal ? (bVal > 0 ? ` + ${bVal}` : ` - ${Math.abs(bVal)}`) : '';
+  const effState = (cnt === 1 && sides === 20)
+    ? (state.rollModeOverride === 'adv' ? 'adv' : (state.rollModeOverride === 'dis' ? 'dis' : 'normal'))
+    : 'normal';
+  const effCrit = Boolean(isCritDamage) && !(cnt === 1 && sides === 20);
+
+  let keptRoll = 0;
+  let total = 0;
+  let formula = '';
+  if (cnt === 1 && sides === 20 && (effState === 'adv' || effState === 'dis')) {
+    const r1 = Math.floor(Math.random() * 20) + 1;
+    const r2 = Math.floor(Math.random() * 20) + 1;
+    keptRoll = effState === 'adv' ? Math.max(r1, r2) : Math.min(r1, r2);
+    total = keptRoll + bVal;
+    formula = `${effState === 'adv' ? '2d20kh1' : '2d20kl1'} (${r1}, ${r2} → ${keptRoll})${bStr}`;
+  } else {
+    const rolls = [];
+    let sum = 0;
+    for (let i = 0; i < cnt; i++) {
+      const r = Math.floor(Math.random() * sides) + 1;
+      rolls.push(r);
+      sum += r;
+    }
+    keptRoll = rolls[0];
+    if (effCrit) {
+      const maxVal = cnt * sides;
+      total = maxVal + sum + bVal;
+      formula = `${maxVal} + ${cnt}d${sides} (${rolls.join(', ')})${bStr}`;
+    } else {
+      total = sum + bVal;
+      formula = `${cnt}d${sides} (${rolls.join(', ')})${bStr}`;
+    }
+  }
+
+  const isCrit = cnt === 1 && sides === 20 && keptRoll === 20;
+  const isFumble = cnt === 1 && sides === 20 && keptRoll === 1;
+  if (cnt === 1 && sides === 20) {
+    state.critDamageActive = isCrit;
+    updateCritDamageIndicators();
+  }
+  const badge = effState === 'adv' ? ' • ADVANTAGE' : (effState === 'dis' ? ' • DISADVANTAGE' : '');
+  const toast = document.getElementById('roll-toast');
+  if (toast) {
+    document.getElementById('roll-toast-label').textContent = `${label || 'Monster Roll'}${badge}`;
+    document.getElementById('roll-toast-title').textContent = title || mName;
+    document.getElementById('roll-toast-Formula').textContent = formula;
+    updateRollToastActionsHtml(title || mName, formula, total);
+    const totalEl = document.getElementById('roll-toast-total');
+    totalEl.textContent = total;
+    totalEl.className = (isCrit || effCrit)
+      ? 'text-3xl font-extrabold text-emerald-400 leading-none mt-1'
+      : (isFumble ? 'text-3xl font-extrabold text-rose-500 leading-none mt-1' : 'text-3xl font-extrabold text-amber-400 leading-none mt-1');
+    toast.classList.remove('hidden');
+    clearTimeout(window._rollToastTimer);
+    window._rollToastTimer = setTimeout(() => toast.classList.add('hidden'), 6000);
+  }
+  recordRollLogEntry({
+    charName: mName,
+    isMonsterRoll: true,
+    title: title || mName,
+    label: `${label || 'Monster Roll'}${badge}`,
+    formula,
+    total,
+    tone: (isCrit || effCrit) ? 'crit' : (isFumble ? 'fumble' : 'normal'),
+    isNat20: isCrit,
+    isNat1: isFumble,
+    isCritDamage: effCrit,
+    rerollParams: { title: title || mName, label: label || 'Monster Roll', dieSides: sides, count: cnt, bonus: bVal, isCritDamage: effCrit }
+  });
+  return total;
+}
+
+function rollMonsterDamageFormula(monsterName, title, exprStr, dmgType, isCritDamage) {
+  const mName = String(monsterName || 'Monster').trim() || 'Monster';
+  const clean = String(exprStr || '1d6').replace(/\s+/g, '');
+  const m = clean.match(/^(\d+)d(\d+)([+-]\d+)?$/i);
+  if (!m) return rollMonsterExpr(mName, title, 'Monster Damage', 6, 1, 0, isCritDamage);
+  const cnt = Math.max(1, parseInt(m[1], 10) || 1);
+  const sides = Math.max(2, parseInt(m[2], 10) || 6);
+  const bonus = m[3] ? parseInt(m[3], 10) : 0;
+  const effCrit = Boolean(isCritDamage) || Boolean(state.critDamageActive);
+  if (state.critDamageActive) {
+    state.critDamageActive = false;
+    updateCritDamageIndicators();
+  }
+  const typeTag = dmgType ? ` ${dmgType}` : '';
+  return rollMonsterExpr(mName, `${title}${typeTag}`, effCrit ? 'Monster Crit Damage' : 'Monster Damage', sides, cnt, bonus, effCrit);
+}
+
+function rollMonsterRecharge(monsterName, traitName, minRoll) {
+  const mName = String(monsterName || 'Monster').trim() || 'Monster';
+  const target = Math.max(2, Math.min(6, Number(minRoll) || 5));
+  const roll = Math.floor(Math.random() * 6) + 1;
+  const ok = roll >= target;
+  const totalText = ok ? `${roll} (RECHARGED)` : `${roll} (No)`;
+  const formula = `1d6 (${roll}) vs ${target}+`;
+  const toast = document.getElementById('roll-toast');
+  if (toast) {
+    document.getElementById('roll-toast-label').textContent = 'Monster Recharge';
+    document.getElementById('roll-toast-title').textContent = `${mName} ${traitName}`;
+    document.getElementById('roll-toast-Formula').textContent = formula;
+    updateRollToastActionsHtml(`${mName} ${traitName}`, formula, totalText);
+    const totalEl = document.getElementById('roll-toast-total');
+    totalEl.textContent = totalText;
+    totalEl.className = ok
+      ? 'text-lg font-extrabold text-emerald-400 leading-tight mt-1'
+      : 'text-lg font-extrabold text-slate-300 leading-tight mt-1';
+    toast.classList.remove('hidden');
+    clearTimeout(window._rollToastTimer);
+    window._rollToastTimer = setTimeout(() => toast.classList.add('hidden'), 6000);
+  }
+  recordRollLogEntry({
+    charName: mName,
+    isMonsterRoll: true,
+    title: `${mName} ${traitName} Recharge`,
+    label: 'Monster Recharge',
+    formula,
+    total: totalText,
+    tone: ok ? 'crit' : 'normal',
+    isNat20: false,
+    isNat1: false,
+    isCritDamage: false
+  });
+  return { roll, recharged: ok };
+}
+
+function toggleMonsterInlineSpell(spellKey) {
+  if (!state.expandedMonsterSpells) state.expandedMonsterSpells = {};
+  state.expandedMonsterSpells[spellKey] = !state.expandedMonsterSpells[spellKey];
+  if (state.campaignDrawer && state.campaignDrawer.type === 'monster') {
+    renderCampaignSidePanel();
+  }
+  if (window._openMonsterModalName && state.inlinePanel) {
+    const m = DB.monsters.find(x => x.name.toLowerCase() === window._openMonsterModalName.toLowerCase());
+    if (m) {
+      state.inlinePanel.bodyHtml = renderMonsterStatblockHtml(m);
+      const bodyEl = document.getElementById('sheet-spell-picker-body');
+      if (bodyEl) bodyEl.innerHTML = state.inlinePanel.bodyHtml;
+      else renderGlobalInlineDrawers();
+    }
+  }
+}
+
 function renderMonsterStatblockHtml(m) {
   if (!m) return '';
   const safeMonName = escJsAttr(m.name || 'Monster');
+  const dexMod = getMod(m.dex);
+  const hpDiceMatch = String(m.hp || '').match(/\(([^)]+)\)/);
+  const hpDiceExpr = hpDiceMatch ? hpDiceMatch[1].replace(/\s+/g, '') : '';
+  const expMap = state.expandedMonsterSpells || {};
+
   return `
     <div class="space-y-3">
       <div class="text-xs italic text-slate-300">${escHtml(m.size)} ${escHtml(m.type)}, ${escHtml(m.alignment)}</div>
-      <div class="grid grid-cols-3 gap-2">
+      <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
         <div class="ddb-card-alt p-2.5"><div class="text-[10px] text-slate-400 uppercase">Armor Class</div><div class="text-sm font-bold text-white">${escHtml(m.ac)}</div></div>
-        <div class="ddb-card-alt p-2.5"><div class="text-[10px] text-slate-400 uppercase">Hit Points</div><div class="text-sm font-bold text-emerald-400">${escHtml(m.hp)}</div></div>
+        ${hpDiceExpr ? `
+          <button type="button" onclick="rollMonsterDamageFormula('${safeMonName}', '${safeMonName} Hit Points', '${escJsAttr(hpDiceExpr)}', 'HP', false)" class="ddb-card-alt p-2.5 text-left hover:border-emerald-400 transition-colors cursor-pointer" title="Roll Hit Points">
+            <div class="text-[10px] text-slate-400 uppercase">Hit Points &#x1F3B2;</div>
+            <div class="text-xs sm:text-sm font-bold text-emerald-400 truncate">${escHtml(m.hp)}</div>
+          </button>
+        ` : `<div class="ddb-card-alt p-2.5"><div class="text-[10px] text-slate-400 uppercase">Hit Points</div><div class="text-sm font-bold text-emerald-400">${escHtml(m.hp)}</div></div>`}
         <div class="ddb-card-alt p-2.5"><div class="text-[10px] text-slate-400 uppercase">Speed</div><div class="text-xs font-bold text-white">${escHtml(m.speed)}</div></div>
+        <button type="button" onclick="rollMonsterExpr('${safeMonName}', '${safeMonName} Initiative', 'Monster Initiative', 20, 1, ${dexMod}, false)" class="ddb-card-alt p-2.5 text-left hover:border-amber-400 transition-colors cursor-pointer" title="Roll ${escHtml(m.name)} Initiative">
+          <div class="text-[10px] text-slate-400 uppercase">Initiative</div>
+          <div class="text-sm font-extrabold text-amber-400">${fmtMod(dexMod)}</div>
+        </button>
       </div>
-      <div class="grid grid-cols-6 gap-1.5 text-center">
+      <div class="grid grid-cols-3 sm:grid-cols-6 gap-1.5 text-center">
         ${[['STR', m.str], ['DEX', m.dex], ['CON', m.con], ['INT', m.int], ['WIS', m.wis], ['CHA', m.cha]].map(([lbl, val]) => {
           const mod = getMod(val);
           return `
-            <button type="button" onclick="rollDiceExpr('${safeMonName} ${lbl}', 'Monster Check', 20, 1, ${mod})" class="ddb-card-alt p-2 hover:border-[#c53131] transition-colors cursor-pointer" title="Roll ${escHtml(m.name)} ${lbl} check">
-              <div class="text-[10px] font-bold text-slate-400">${lbl}</div>
-              <div class="text-xs font-extrabold text-amber-400">${fmtMod(mod)}</div>
-              <div class="text-[10px] text-slate-300">${escHtml(val)}</div>
-            </button>
+            <div class="ddb-card-alt p-1.5 space-y-1">
+              <button type="button" onclick="rollMonsterExpr('${safeMonName}', '${safeMonName} ${lbl} Check', 'Monster Check', 20, 1, ${mod}, false)" class="w-full hover:text-amber-300 transition-colors cursor-pointer" title="Roll ${escHtml(m.name)} ${lbl} check">
+                <div class="text-[10px] font-bold text-slate-400">${lbl}</div>
+                <div class="text-xs font-extrabold text-amber-400">${fmtMod(mod)}</div>
+                <div class="text-[10px] text-slate-300">${escHtml(val)}</div>
+              </button>
+              <button type="button" onclick="rollMonsterExpr('${safeMonName}', '${safeMonName} ${lbl} Save', 'Monster Save', 20, 1, ${mod}, false)" class="w-full py-0.5 rounded bg-[#14171f] hover:bg-[#232833] border border-[#2e3543] text-[9px] font-bold text-slate-300 hover:text-white" title="Roll ${escHtml(m.name)} ${lbl} saving throw">Save</button>
+            </div>
           `;
         }).join('')}
       </div>
       <div class="space-y-2">
-        ${(m.traits || []).map(t => `
-          <div class="ddb-card-alt p-2.5 text-xs">
-            <strong class="text-amber-400">${escHtml(t.name)}.</strong> <span class="text-slate-200 whitespace-pre-line">${escHtml(t.description)}</span>
-          </div>
-        `).join('')}
+        ${(m.traits || []).map(t => {
+          const parsed = parseMonsterTraitRolls(t, DB.spells || []);
+          const safeTraitName = escJsAttr(t.name || 'Action');
+          const hasControls = parsed.attacks.length > 0 || parsed.damages.length > 0 || parsed.recharge;
+          return `
+            <div class="ddb-card-alt p-2.5 text-xs space-y-2">
+              <div class="flex flex-wrap items-center gap-1.5">
+                <strong class="text-amber-400">${escHtml(t.name)}.</strong>
+                ${parsed.saveDcs.map(dc => `<span class="px-1.5 py-0.5 rounded bg-sky-950/70 border border-sky-500/40 text-[9px] font-bold text-sky-200">${escHtml(dc)}</span>`).join('')}
+              </div>
+              <div class="text-slate-200 whitespace-pre-line leading-relaxed">${escHtml(t.description)}</div>
+              ${hasControls ? `
+                <div class="flex flex-wrap items-center gap-1.5 pt-1">
+                  ${parsed.attacks.map(atk => `
+                    <button type="button" onclick="rollMonsterExpr('${safeMonName}', '${safeMonName} ${escJsAttr(atk.label)} Attack', 'Monster Attack', 20, 1, ${atk.bonus}, false)" class="px-2 py-1 rounded-lg bg-[#14171f] hover:bg-[#232833] border border-amber-500/50 text-[10px] font-extrabold text-amber-300">
+                      ${escHtml(atk.label)} ${fmtMod(atk.bonus)}
+                    </button>
+                  `).join('')}
+                  ${parsed.damages.map(dmg => `
+                    <button type="button" onclick="rollMonsterDamageFormula('${safeMonName}', '${safeMonName} ${safeTraitName}', '${escJsAttr(dmg.expr)}', '${escJsAttr(dmg.type)}', false)" class="px-2 py-1 rounded-lg bg-[#14171f] hover:bg-[#232833] border border-rose-500/50 text-[10px] font-bold text-rose-200">
+                      ${escHtml(dmg.expr)}${dmg.type ? ` ${escHtml(dmg.type)}` : ''}
+                    </button>
+                    <button type="button" onclick="rollMonsterDamageFormula('${safeMonName}', '${safeMonName} ${safeTraitName}', '${escJsAttr(dmg.expr)}', '${escJsAttr(dmg.type)}', true)" class="px-1.5 py-1 rounded-lg bg-emerald-950/60 hover:bg-emerald-900/60 border border-emerald-500/40 text-[9px] font-bold text-emerald-300" title="Roll crunchy crit damage">Crit</button>
+                  `).join('')}
+                  ${parsed.recharge ? `
+                    <button type="button" onclick="rollMonsterRecharge('${safeMonName}', '${safeTraitName}', ${parsed.recharge.minRoll})" class="px-2 py-1 rounded-lg bg-purple-950/60 hover:bg-purple-900/60 border border-purple-500/50 text-[10px] font-bold text-purple-200">
+                      ${escHtml(parsed.recharge.label)}
+                    </button>
+                  ` : ''}
+                </div>
+              ` : ''}
+              ${parsed.spells.length > 0 ? `
+                <div class="pt-1.5 border-t border-[#2a303c] space-y-1.5">
+                  <div class="flex flex-wrap gap-1.5">
+                    ${parsed.spells.map(sp => {
+                      const spKey = `${(m.name || '').toLowerCase()}:${(sp.name || '').toLowerCase()}`;
+                      const isOpen = Boolean(expMap[spKey]);
+                      return `<button type="button" onclick="toggleMonsterInlineSpell('${escJsAttr(spKey)}')" class="px-2 py-1 rounded-lg border text-[10px] font-bold transition-colors ${isOpen ? 'bg-sky-600 border-sky-400 text-white' : 'bg-[#14171f] hover:bg-[#232833] border-sky-500/40 text-sky-300'}">${escHtml(sp.name)}</button>`;
+                    }).join('')}
+                  </div>
+                  ${parsed.spells.filter(sp => expMap[`${(m.name || '').toLowerCase()}:${(sp.name || '').toLowerCase()}`]).map(sp => {
+                    const spDmg = parseMonsterTraitRolls({ name: sp.name, description: sp.description || '' }, []);
+                    const atkBonus = parsed.attacks[0] ? parsed.attacks[0].bonus : null;
+                    return `
+                      <div class="p-2.5 rounded-lg bg-[#0e1117] border border-sky-500/40 space-y-1.5">
+                        <div class="flex items-center justify-between gap-2">
+                          <strong class="text-sky-300">${escHtml(sp.name)}</strong>
+                          <span class="text-[10px] text-slate-400">${sp.level === 0 ? 'Cantrip' : `Lvl ${escHtml(sp.level)}`} ${escHtml(sp.school || '')}</span>
+                        </div>
+                        <div class="text-[10px] text-slate-400">${escHtml(sp.castingTime || '')}${sp.range ? ` &bull; ${escHtml(sp.range)}` : ''}</div>
+                        <div class="text-[11px] text-slate-200 whitespace-pre-line leading-relaxed">${escHtml(sp.description || '')}</div>
+                        <div class="flex flex-wrap gap-1.5 pt-1">
+                          ${atkBonus !== null ? `<button type="button" onclick="rollMonsterExpr('${safeMonName}', '${safeMonName} ${escJsAttr(sp.name)} Attack', 'Monster Spell Attack', 20, 1, ${atkBonus}, false)" class="px-2 py-0.5 rounded bg-[#14171f] border border-amber-500/50 text-[10px] font-bold text-amber-300">Spell Atk ${fmtMod(atkBonus)}</button>` : ''}
+                          ${spDmg.damages.map(d => `<button type="button" onclick="rollMonsterDamageFormula('${safeMonName}', '${safeMonName} ${escJsAttr(sp.name)}', '${escJsAttr(d.expr)}', '${escJsAttr(d.type)}', false)" class="px-2 py-0.5 rounded bg-[#14171f] border border-rose-500/50 text-[10px] font-bold text-rose-200">${escHtml(d.expr)}${d.type ? ` ${escHtml(d.type)}` : ''}</button>`).join('')}
+                        </div>
+                      </div>
+                    `;
+                  }).join('')}
+                </div>
+              ` : ''}
+            </div>
+          `;
+        }).join('')}
       </div>
       <div class="text-[11px] text-slate-400">Challenge Rating: ${escHtml(m.cr)} &bull; Source: ${escHtml(m.source)}</div>
     </div>
@@ -13840,12 +14140,13 @@ function renderMonsterStatblockHtml(m) {
 function showMonsterModal(monsterName) {
   const m = DB.monsters.find(x => x.name.toLowerCase() === (monsterName || '').toLowerCase());
   if (!m) return;
+  window._openMonsterModalName = m.name;
   const ch = getActiveOrFirstChar();
   const body = renderMonsterStatblockHtml(m);
   const footer = `
     ${m.isHomebrew ? `<button type="button" onclick="openHomebrewCreatorModal('monster', '${escJsAttr(m.key || m.name)}')" class="px-3 py-1.5 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-amber-500/50 text-xs font-bold text-amber-300">Edit Homebrew</button><button type="button" onclick="deleteHomebrewEntry('monsters', '${escJsAttr(m.key || m.name)}')" class="px-3 py-1.5 rounded-lg bg-rose-950 hover:bg-rose-800 border border-rose-700 text-xs font-bold text-rose-200">Delete</button>` : ''}
     ${ch ? `<button type="button" onclick="addCreatureToChar('${escJsAttr(ch.id)}', '${escJsAttr(m.name)}')" class="px-3.5 py-1.5 rounded-lg ddb-btn-primary text-xs font-bold">+ Attach to ${escHtml(ch.name)} (Extras)</button>` : ''}
-    <button type="button" onclick="closeModal()" class="px-4 py-1.5 rounded-lg bg-[#262b36] hover:bg-[#323846] text-xs font-semibold text-slate-200">Close</button>
+    <button type="button" onclick="window._openMonsterModalName=null; closeModal()" class="px-4 py-1.5 rounded-lg bg-[#262b36] hover:bg-[#323846] text-xs font-semibold text-slate-200">Close</button>
   `;
   openModal(m.name, `CR ${m.cr} ${m.type}`, body, footer);
 }
@@ -24079,6 +24380,11 @@ const __HESAVI_GLOBALS = {
   renderModalSpellPickerRows,
   renderCampaignSidePanel,
   renderMonsterStatblockHtml,
+  parseMonsterTraitRolls,
+  rollMonsterExpr,
+  rollMonsterDamageFormula,
+  rollMonsterRecharge,
+  toggleMonsterInlineSpell,
   renderSearchDidYouMeanBannerHtml,
   renderSearchSidePanel,
   renderSearchTab,
@@ -24350,6 +24656,11 @@ globalThis.HesaviApp = {
   closeSourcebooksModal,
   showMonsterModal,
   rollDiceExpr,
+  parseMonsterTraitRolls,
+  rollMonsterExpr,
+  rollMonsterDamageFormula,
+  rollMonsterRecharge,
+  toggleMonsterInlineSpell,
   getAllEffectiveFeats,
   getCharClassLevel,
   getMod

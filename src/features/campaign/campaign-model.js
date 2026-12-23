@@ -146,21 +146,46 @@ export function getSharedDiceFeed(sharedDoc) {
   return sharedDoc.getArray('diceFeed').toArray();
 }
 
+export function clearSharedDiceFeed(sharedDoc) {
+  const feed = sharedDoc.getArray('diceFeed');
+  if (feed.length > 0) {
+    sharedDoc.transact(() => {
+      feed.delete(0, feed.length);
+    });
+  }
+}
+
+function parseNullableInit(val) {
+  if (val === null || val === undefined || val === '') return null;
+  const n = Number(val);
+  return Number.isFinite(n) ? n : null;
+}
+
 function sortInitiativeEntries(entries) {
   return entries.slice().sort((a, b) => {
-    const diff = (Number(b.init) || 0) - (Number(a.init) || 0);
-    if (diff !== 0) return diff;
+    const aHas = a.init !== null && a.init !== undefined && Number.isFinite(Number(a.init));
+    const bHas = b.init !== null && b.init !== undefined && Number.isFinite(Number(b.init));
+    if (aHas && !bHas) return -1;
+    if (!aHas && bHas) return 1;
+    if (aHas && bHas) {
+      const diff = Number(b.init) - Number(a.init);
+      if (diff !== 0) return diff;
+    }
+    const modDiff = (Number(b.initMod) || 0) - (Number(a.initMod) || 0);
+    if (modDiff !== 0) return modDiff;
     return String(a.name || '').localeCompare(String(b.name || ''));
   });
 }
 
 export function getInitiativeState(sharedDoc) {
   const initMap = sharedDoc.getMap('initiative');
-  const entries = sortInitiativeEntries(Array.isArray(initMap.get('entries')) ? initMap.get('entries') : []);
+  const rawEntries = Array.isArray(initMap.get('entries')) ? initMap.get('entries') : [];
+  const entries = rawEntries.filter((e) => e && e.name);
   const round = Math.max(1, Number(initMap.get('round') || 1));
   const rawIdx = Number(initMap.get('activeIndex') || 0);
   const activeIndex = entries.length > 0 ? Math.min(entries.length - 1, Math.max(0, rawIdx)) : 0;
-  return { round, activeIndex, entries };
+  const combatStarted = Boolean(initMap.get('combatStarted'));
+  return { round, activeIndex, combatStarted, entries };
 }
 
 export function computeMonsterInitBonus(monster) {
@@ -183,21 +208,37 @@ export function upsertInitiativeEntry(sharedDoc, raw) {
   const cur = getInitiativeState(sharedDoc);
   const activeId = cur.entries[cur.activeIndex] ? cur.entries[cur.activeIndex].id : null;
   const id = String(raw.id || makeId('init'));
+  const incomingCharId = raw.charId ? String(raw.charId) : '';
+
+  const existingIdx = cur.entries.findIndex((e) => e.id === id || (incomingCharId && e.charId === incomingCharId));
+  const prev = existingIdx >= 0 ? cur.entries[existingIdx] : null;
   const entry = {
-    id,
-    name: String(raw.name).trim().slice(0, 80),
-    init: Number(raw.init) || 0,
-    hp: raw.hp !== undefined && raw.hp !== null ? Math.max(0, Number(raw.hp) || 0) : null,
-    maxHp: raw.maxHp !== undefined && raw.maxHp !== null ? Math.max(1, Number(raw.maxHp) || 1) : null,
-    ac: raw.ac !== undefined && raw.ac !== null ? Math.max(0, Number(raw.ac) || 0) : null,
-    type: raw.type === 'npc' ? 'npc' : 'pc',
-    charId: raw.charId ? String(raw.charId) : '',
-    monsterName: raw.monsterName ? String(raw.monsterName).trim().slice(0, 80) : ''
+    id: prev ? prev.id : id,
+    name: String(raw.name || (prev && prev.name) || '').trim().slice(0, 80),
+    init: raw.init !== undefined ? parseNullableInit(raw.init) : (prev ? parseNullableInit(prev.init) : null),
+    initMod: raw.initMod !== undefined && Number.isFinite(Number(raw.initMod))
+      ? Number(raw.initMod)
+      : (prev && Number.isFinite(Number(prev.initMod)) ? Number(prev.initMod) : 0),
+    hp: raw.hp !== undefined && raw.hp !== null
+      ? Math.max(0, Number(raw.hp) || 0)
+      : (prev ? prev.hp : null),
+    maxHp: raw.maxHp !== undefined && raw.maxHp !== null
+      ? Math.max(1, Number(raw.maxHp) || 1)
+      : (prev ? prev.maxHp : null),
+    ac: raw.ac !== undefined && raw.ac !== null
+      ? Math.max(0, Number(raw.ac) || 0)
+      : (prev ? prev.ac : null),
+    type: raw.type === 'npc' ? 'npc' : (raw.type === 'pc' ? 'pc' : (prev ? prev.type : 'pc')),
+    charId: incomingCharId || (prev ? (prev.charId || '') : ''),
+    monsterName: raw.monsterName
+      ? String(raw.monsterName).trim().slice(0, 80)
+      : (prev ? (prev.monsterName || '') : '')
   };
-  const nextList = sortInitiativeEntries([
-    ...cur.entries.filter((e) => e.id !== id && (!entry.charId || e.charId !== entry.charId)),
-    entry
-  ]);
+
+  const nextList = cur.entries.slice();
+  if (existingIdx >= 0) nextList[existingIdx] = entry;
+  else nextList.push(entry);
+
   const nextIdx = activeId ? Math.max(0, nextList.findIndex((e) => e.id === activeId)) : 0;
   sharedDoc.transact(() => {
     initMap.set('entries', nextList);
@@ -205,6 +246,85 @@ export function upsertInitiativeEntry(sharedDoc, raw) {
     if (!initMap.has('round')) initMap.set('round', 1);
   });
   return entry;
+}
+
+export function setInitiativeValue(sharedDoc, id, val) {
+  const initMap = sharedDoc.getMap('initiative');
+  const cur = getInitiativeState(sharedDoc);
+  const parsed = parseNullableInit(val);
+  const nextList = cur.entries.map((e) => (e.id === id ? Object.assign({}, e, { init: parsed }) : e));
+  initMap.set('entries', nextList);
+}
+
+export function sortInitiativeByRoll(sharedDoc) {
+  const initMap = sharedDoc.getMap('initiative');
+  const cur = getInitiativeState(sharedDoc);
+  const activeId = cur.entries[cur.activeIndex] ? cur.entries[cur.activeIndex].id : null;
+  const nextList = sortInitiativeEntries(cur.entries);
+  const nextIdx = activeId ? Math.max(0, nextList.findIndex((e) => e.id === activeId)) : 0;
+  sharedDoc.transact(() => {
+    initMap.set('entries', nextList);
+    initMap.set('activeIndex', nextIdx);
+  });
+  return nextList;
+}
+
+export function moveInitiativeEntry(sharedDoc, id, delta) {
+  const initMap = sharedDoc.getMap('initiative');
+  const cur = getInitiativeState(sharedDoc);
+  const idx = cur.entries.findIndex((e) => e.id === id);
+  const targetIdx = idx + (delta >= 0 ? 1 : -1);
+  if (idx < 0 || targetIdx < 0 || targetIdx >= cur.entries.length) return cur.entries;
+  const activeId = cur.entries[cur.activeIndex] ? cur.entries[cur.activeIndex].id : null;
+  const nextList = cur.entries.slice();
+  const [item] = nextList.splice(idx, 1);
+  nextList.splice(targetIdx, 0, item);
+  const nextIdx = activeId ? Math.max(0, nextList.findIndex((e) => e.id === activeId)) : 0;
+  sharedDoc.transact(() => {
+    initMap.set('entries', nextList);
+    initMap.set('activeIndex', nextIdx);
+  });
+  return nextList;
+}
+
+export function rollInitiativeEntries(sharedDoc, { ids = null, onlyUnrolled = true, onlyNpcs = false, rng = Math.random } = {}) {
+  const initMap = sharedDoc.getMap('initiative');
+  const cur = getInitiativeState(sharedDoc);
+  const idSet = Array.isArray(ids) ? new Set(ids) : null;
+  const rolled = [];
+  const nextList = cur.entries.map((e) => {
+    if (idSet && !idSet.has(e.id)) return e;
+    if (onlyNpcs && e.type !== 'npc') return e;
+    const isUnrolled = e.init === null || e.init === undefined;
+    if (onlyUnrolled && !isUnrolled) return e;
+    const roll = Math.floor(rng() * 20) + 1;
+    const mod = Number(e.initMod) || 0;
+    const total = roll + mod;
+    const updated = Object.assign({}, e, { init: total });
+    rolled.push({ entry: updated, roll, mod, total });
+    return updated;
+  });
+  if (rolled.length > 0) {
+    initMap.set('entries', nextList);
+  }
+  return rolled;
+}
+
+export function startCombat(sharedDoc) {
+  const initMap = sharedDoc.getMap('initiative');
+  const cur = getInitiativeState(sharedDoc);
+  const nextList = sortInitiativeEntries(cur.entries);
+  sharedDoc.transact(() => {
+    initMap.set('entries', nextList);
+    initMap.set('round', 1);
+    initMap.set('activeIndex', 0);
+    initMap.set('combatStarted', true);
+  });
+  return { round: 1, activeIndex: 0, combatStarted: true, entries: nextList };
+}
+
+export function endCombat(sharedDoc) {
+  sharedDoc.getMap('initiative').set('combatStarted', false);
 }
 
 export function updateInitiativeHp(sharedDoc, id, deltaOrVal, isDelta = true) {
@@ -257,16 +377,26 @@ export function advanceInitiativeTurn(sharedDoc, delta = 1) {
     initMap.set('activeIndex', nextIdx);
     initMap.set('round', nextRound);
   });
-  return { round: nextRound, activeIndex: nextIdx, entries: cur.entries };
+  return { round: nextRound, activeIndex: nextIdx, combatStarted: cur.combatStarted, entries: cur.entries };
 }
 
-export function clearInitiative(sharedDoc) {
+export function clearInitiative(sharedDoc, dmOnlyDoc = null) {
   const initMap = sharedDoc.getMap('initiative');
   sharedDoc.transact(() => {
     initMap.set('entries', []);
     initMap.set('activeIndex', 0);
     initMap.set('round', 1);
+    initMap.set('combatStarted', false);
   });
+  if (dmOnlyDoc) {
+    const hiddenMap = dmOnlyDoc.getMap('hiddenMonsters');
+    const keys = Array.from(hiddenMap.keys());
+    if (keys.length > 0) {
+      dmOnlyDoc.transact(() => {
+        keys.forEach((k) => hiddenMap.delete(k));
+      });
+    }
+  }
 }
 
 function assertListName(listName) {
@@ -345,22 +475,76 @@ export function setDmPrivateNotes(dmOnlyDoc, text) {
 
 export function upsertHiddenMonster(dmOnlyDoc, raw) {
   if (!dmOnlyDoc || !raw || !raw.name) return null;
+  const map = dmOnlyDoc.getMap('hiddenMonsters');
   const id = String(raw.id || makeId('hid'));
-  const maxHp = Math.max(1, Number(raw.maxHp !== undefined ? raw.maxHp : raw.hp) || 10);
-  const hp = Math.max(0, Math.min(maxHp, Number(raw.hp !== undefined ? raw.hp : maxHp) || maxHp));
+  const prev = map.get(id) || null;
+  const maxHp = Math.max(1, Number(raw.maxHp !== undefined ? raw.maxHp : (raw.hp !== undefined ? raw.hp : (prev && prev.maxHp))) || 10);
+  const hp = Math.max(0, Math.min(maxHp, Number(raw.hp !== undefined ? raw.hp : (prev && prev.hp !== undefined ? prev.hp : maxHp)) || 0));
   const entry = {
     id,
-    name: String(raw.name).trim().slice(0, 80),
-    cr: String(raw.cr || '').slice(0, 12),
-    ac: Math.max(0, Number(raw.ac) || 10),
+    name: String(raw.name || (prev && prev.name) || '').trim().slice(0, 80),
+    monsterName: String(raw.monsterName || raw.name || (prev && prev.monsterName) || '').trim().slice(0, 80),
+    cr: String(raw.cr !== undefined ? raw.cr : ((prev && prev.cr) || '')).slice(0, 12),
+    ac: Math.max(0, Number(raw.ac !== undefined ? raw.ac : ((prev && prev.ac) || 10)) || 0),
     hp,
     maxHp,
-    init: Number(raw.init) || 0,
-    monsterKey: String(raw.monsterKey || ''),
-    privateNotes: String(raw.privateNotes || '').slice(0, 500)
+    init: raw.init !== undefined ? parseNullableInit(raw.init) : (prev ? parseNullableInit(prev.init) : null),
+    initMod: raw.initMod !== undefined && Number.isFinite(Number(raw.initMod))
+      ? Number(raw.initMod)
+      : (prev && Number.isFinite(Number(prev.initMod)) ? Number(prev.initMod) : 0),
+    monsterKey: String(raw.monsterKey !== undefined ? raw.monsterKey : ((prev && prev.monsterKey) || '')),
+    privateNotes: String(raw.privateNotes !== undefined ? raw.privateNotes : ((prev && prev.privateNotes) || '')).slice(0, 500)
   };
-  dmOnlyDoc.getMap('hiddenMonsters').set(id, entry);
+  map.set(id, entry);
   return entry;
+}
+
+export function setHiddenMonsterInit(dmOnlyDoc, id, val) {
+  if (!dmOnlyDoc) return;
+  const map = dmOnlyDoc.getMap('hiddenMonsters');
+  const cur = map.get(id);
+  if (!cur) return;
+  map.set(id, Object.assign({}, cur, { init: parseNullableInit(val) }));
+}
+
+export function rollHiddenMonstersInitiative(dmOnlyDoc, { ids = null, onlyUnrolled = true, rng = Math.random } = {}) {
+  if (!dmOnlyDoc) return [];
+  const map = dmOnlyDoc.getMap('hiddenMonsters');
+  const idSet = Array.isArray(ids) ? new Set(ids) : null;
+  const rolled = [];
+  dmOnlyDoc.transact(() => {
+    map.forEach((m, key) => {
+      if (!m || (idSet && !idSet.has(key))) return;
+      const isUnrolled = m.init === null || m.init === undefined;
+      if (onlyUnrolled && !isUnrolled) return;
+      const roll = Math.floor(rng() * 20) + 1;
+      const mod = Number(m.initMod) || 0;
+      const total = roll + mod;
+      const updated = Object.assign({}, m, { init: total });
+      map.set(key, updated);
+      rolled.push({ entry: updated, roll, mod, total });
+    });
+  });
+  return rolled;
+}
+
+export function hidePublicInitiativeEntry(dmOnlyDoc, sharedDoc, entryId) {
+  if (!dmOnlyDoc || !sharedDoc || !entryId) return null;
+  const cur = getInitiativeState(sharedDoc);
+  const found = cur.entries.find((e) => e.id === entryId);
+  if (!found || found.type !== 'npc') return null;
+  const hidden = upsertHiddenMonster(dmOnlyDoc, {
+    id: found.id.replace(/^npc_/, ''),
+    name: found.name,
+    monsterName: found.monsterName || found.name,
+    ac: found.ac !== null ? found.ac : 10,
+    hp: found.hp !== null ? found.hp : 10,
+    maxHp: found.maxHp !== null ? found.maxHp : 10,
+    init: found.init,
+    initMod: found.initMod || 0
+  });
+  removeInitiativeEntry(sharedDoc, found.id);
+  return hidden;
 }
 
 export function updateHiddenMonsterHp(dmOnlyDoc, id, delta) {
@@ -396,12 +580,13 @@ export function revealHiddenMonster(dmOnlyDoc, sharedDoc, monsterId) {
   const publicEntry = upsertInitiativeEntry(sharedDoc, {
     id: `npc_${mon.id}`,
     name: mon.name,
-    init: mon.init,
+    init: mon.init !== undefined ? mon.init : null,
+    initMod: mon.initMod || 0,
     hp: mon.hp,
     maxHp: mon.maxHp,
     ac: mon.ac,
     type: 'npc',
-    monsterName: mon.name
+    monsterName: mon.monsterName || mon.name
   });
   map.delete(monsterId);
   return publicEntry;
@@ -447,7 +632,8 @@ export function importCampaignSnapshotData(sharedDoc, snap) {
       const initMap = sharedDoc.getMap('initiative');
       initMap.set('round', Math.max(1, Number(snap.initiative.round || 1)));
       initMap.set('activeIndex', Math.max(0, Number(snap.initiative.activeIndex || 0)));
-      initMap.set('entries', sortInitiativeEntries(Array.isArray(snap.initiative.entries) ? snap.initiative.entries : []));
+      initMap.set('combatStarted', Boolean(snap.initiative.combatStarted));
+      initMap.set('entries', Array.isArray(snap.initiative.entries) ? snap.initiative.entries.filter((e) => e && e.name) : []);
     }
     ['quests', 'partyLoot', 'notes'].forEach((listName) => {
       if (!Array.isArray(snap[listName])) return;
