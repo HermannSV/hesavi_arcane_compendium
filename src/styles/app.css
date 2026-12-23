@@ -1335,9 +1335,53 @@
       border: none;
       border-radius: 0;
       padding: 0.5rem;
+      padding-top: max(0.5rem, env(safe-area-inset-top, 0px));
+      padding-bottom: max(0.5rem, env(safe-area-inset-bottom, 0px));
       gap: 0.5rem;
       display: flex;
       flex-direction: column;
+    }
+    .hesavi-vtt-mobile-tabs {
+      display: none;
+    }
+    .hesavi-vtt-mobile-tab {
+      min-height: 2rem;
+      padding: 0.25rem 0.5rem;
+      border-radius: 0.45rem;
+      font-size: 0.72rem;
+      font-weight: 800;
+      color: var(--ddb-text-muted);
+      white-space: nowrap;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 0.25rem;
+      transition: background-color 140ms ease, color 140ms ease;
+    }
+    .hesavi-vtt-mobile-tab:hover {
+      color: var(--ddb-text);
+    }
+    .hesavi-vtt-mobile-tab.is-active {
+      background: var(--ddb-red);
+      color: #ffffff;
+    }
+    .hesavi-vtt-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.375rem;
+    }
+    .hesavi-vtt-toolbar-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.25rem;
+      flex-wrap: wrap;
+    }
+    .hesavi-vtt-toolbar-right {
+      margin-left: auto;
+    }
+    .hesavi-vtt-map-label {
+      max-width: 130px;
     }
     .hesavi-vtt-canvas-wrap {
       position: relative;
@@ -1406,20 +1450,32 @@
       font-weight: 700;
       backdrop-filter: blur(4px);
     }
+    .hesavi-vtt-badge-tl {
+      top: 0.5rem;
+      left: 0.5rem;
+    }
+    .hesavi-vtt-badge-bl {
+      bottom: 0.5rem;
+      left: 0.5rem;
+    }
     .hesavi-vtt-workspace {
       position: relative;
       flex: 1 1 auto;
-      min-height: min(64vh, 520px);
+      height: min(66vh, 600px);
+      min-height: 420px;
       display: flex;
       gap: 0.5rem;
       overflow: hidden;
     }
     .hesavi-vtt-fullscreen .hesavi-vtt-workspace {
+      height: auto;
       min-height: 0;
+      flex: 1 1 auto;
     }
     .hesavi-vtt-workspace .hesavi-vtt-canvas-wrap {
       min-height: 0;
       min-width: 0;
+      height: 100%;
     }
     .hesavi-vtt-side-drawer {
       width: 300px;
@@ -1458,15 +1514,77 @@
       white-space: nowrap;
       cursor: pointer;
     }
-    @media (max-width: 767px) {
-      .hesavi-vtt-side-drawer {
-        position: absolute;
-        top: 0;
-        bottom: 0;
-        box-shadow: 0 18px 40px rgba(0, 0, 0, 0.7);
-      }
-      .hesavi-vtt-side-drawer.is-left { left: 0; }
-      .hesavi-vtt-side-drawer.is-right { right: 0; }
+    .hesavi-vtt-side-drawer.hidden,
+    .hesavi-vtt-pov-banner.hidden,
+    .hesavi-vtt-overlay-badge.hidden {
+      display: none;
     }
-
-
+    @media (max-width: 767px) {
+      .hesavi-vtt-mobile-tabs {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 0.25rem;
+        padding: 0.22rem;
+        border-radius: 0.65rem;
+        background: var(--ddb-input-bg);
+        border: 1px solid var(--ddb-border);
+      }
+      .hesavi-vtt-desktop-only {
+        display: none;
+      }
+      .hesavi-vtt-toolbar {
+        flex-wrap: nowrap;
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+        scrollbar-width: none;
+        gap: 0.3rem;
+        padding-bottom: 0.1rem;
+      }
+      .hesavi-vtt-toolbar::-webkit-scrollbar {
+        display: none;
+      }
+      .hesavi-vtt-toolbar-group {
+        flex-wrap: nowrap;
+        flex-shrink: 0;
+      }
+      .hesavi-vtt-toolbar-right {
+        margin-left: 0;
+      }
+      .hesavi-vtt-tool-btn {
+        flex-shrink: 0;
+      }
+      .hesavi-vtt-shell.is-mobile-panel-open .hesavi-vtt-map-only {
+        display: none;
+      }
+      .hesavi-vtt-workspace {
+        height: min(60dvh, 480px);
+        min-height: 320px;
+      }
+      .hesavi-vtt-workspace.is-mobile-panel-open {
+        height: auto;
+        min-height: 20rem;
+        overflow: visible;
+      }
+      .hesavi-vtt-fullscreen .hesavi-vtt-workspace.is-mobile-panel-open {
+        height: auto;
+        min-height: 0;
+        flex: 1 1 auto;
+        overflow: hidden;
+      }
+      .hesavi-vtt-workspace.is-mobile-panel-open .hesavi-vtt-canvas-wrap {
+        display: none;
+      }
+      .hesavi-vtt-side-drawer {
+        position: static;
+        width: 100%;
+        max-width: 100%;
+        flex: 1 1 auto;
+        box-shadow: none;
+      }
+      .hesavi-vtt-side-drawer-body {
+        padding-bottom: 4.5rem;
+      }
+      #vtt-init-panel:not(.hidden) ~ #vtt-dice-panel {
+        display: none;
+      }
+    }

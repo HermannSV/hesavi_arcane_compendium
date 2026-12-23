@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import * as Y from 'yjs';
 import { openCampaignDocs } from '../src/sync/crdt-store.js';
 import { connectP2PRoom } from '../src/sync/p2p-transport.js';
@@ -259,3 +261,34 @@ test('5. filterTokensForView hides DM-hidden and fogged tokens in Player POV mod
   const noFogTokens = filterTokensForView(tokens, Object.assign({}, map, { fogEnabled: false }), revealed, false);
   assert.deepEqual(noFogTokens.map((t) => t.id), ['pc_lit', 'npc_fog']);
 });
+
+test('6. VTT .hidden cascade fix, mobile 3-way switcher, compiled classes, and zero inline handlers', () => {
+  const root = process.cwd();
+  const css = fs.readFileSync(path.join(root, 'src/styles/app.css'), 'utf8');
+  const viewSrc = fs.readFileSync(path.join(root, 'src/features/battlemap/battlemap-view.js'), 'utf8');
+
+  const povBannerIdx = css.indexOf('.hesavi-vtt-pov-banner {');
+  const hiddenRuleIdx = css.indexOf('.hesavi-vtt-side-drawer.hidden');
+  assert.ok(povBannerIdx > 0, '.hesavi-vtt-pov-banner rule must exist');
+  assert.ok(hiddenRuleIdx > povBannerIdx, 'VTT .hidden override must appear after .hesavi-vtt-pov-banner');
+
+  const hiddenRuleBlock = css.slice(hiddenRuleIdx, css.indexOf('}', hiddenRuleIdx) + 1);
+  assert.ok(hiddenRuleBlock.includes('.hesavi-vtt-pov-banner.hidden'), 'POV banner .hidden override must be present');
+  assert.ok(hiddenRuleBlock.includes('.hesavi-vtt-overlay-badge.hidden'), 'Overlay badge .hidden override must be present');
+  assert.ok(/display\s*:\s*none/.test(hiddenRuleBlock), 'VTT .hidden override must set display: none');
+
+  assert.ok(css.includes('.hesavi-vtt-mobile-tabs'), 'Mobile 3-way switcher CSS must exist');
+  assert.ok(css.includes('.hesavi-vtt-shell.is-mobile-panel-open .hesavi-vtt-map-only'), 'Mobile panel-open rule must hide map-only chrome');
+  assert.ok(css.includes('.hesavi-vtt-workspace.is-mobile-panel-open .hesavi-vtt-canvas-wrap'), 'Mobile panel-open rule must hide canvas');
+
+  assert.ok(viewSrc.includes('id="vtt-mobile-tabs"'), 'battlemap-view.js must render #vtt-mobile-tabs');
+  assert.ok(viewSrc.includes('id="vtt-mobile-tab-map"'), 'battlemap-view.js must render Map mobile tab');
+  assert.ok(viewSrc.includes('id="vtt-mobile-tab-init"'), 'battlemap-view.js must render Init mobile tab');
+  assert.ok(viewSrc.includes('id="vtt-mobile-tab-dice"'), 'battlemap-view.js must render Dice mobile tab');
+
+  assert.ok(!/\btop-2\b/.test(viewSrc), 'battlemap-view.js must not use uncompiled top-2');
+  assert.ok(!/\bbottom-2\b/.test(viewSrc), 'battlemap-view.js must not use uncompiled bottom-2');
+  assert.ok(!viewSrc.includes('bg-[#0e0e11]'), 'battlemap-view.js must not use uncompiled bg-[#0e0e11]');
+  assert.ok(!/\bon(?:click|change|input|submit|keydown|keyup)=/.test(viewSrc), 'battlemap-view.js must have zero inline event handlers');
+});
+

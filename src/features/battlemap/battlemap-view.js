@@ -141,16 +141,17 @@ export function mountBattlemapView(container, initialSess, app) {
 
   container.innerHTML = `
     <div id="vtt-shell" class="hesavi-vtt-shell">
-      <div id="vtt-toolbar" class="flex flex-wrap items-center gap-1.5"></div>
-      <div id="vtt-drawer" class="empty:hidden"></div>
-      <div id="vtt-token-bar" class="empty:hidden"></div>
+      <div id="vtt-mobile-tabs" class="hesavi-vtt-mobile-tabs" role="tablist" aria-label="Maps view"></div>
+      <div id="vtt-toolbar" class="hesavi-vtt-toolbar hesavi-vtt-map-only"></div>
+      <div id="vtt-drawer" class="hesavi-vtt-map-only empty:hidden"></div>
+      <div id="vtt-token-bar" class="hesavi-vtt-map-only empty:hidden"></div>
       <div id="vtt-workspace" class="hesavi-vtt-workspace">
         <aside id="vtt-init-panel" class="hesavi-vtt-side-drawer is-left hidden" aria-label="Initiative Tracker"></aside>
         <div id="vtt-canvas-wrap" class="hesavi-vtt-canvas-wrap flex-1">
           <canvas id="vtt-canvas" class="hesavi-vtt-canvas"></canvas>
           <button type="button" id="vtt-pov-banner" class="hesavi-vtt-pov-banner hidden">Viewing as Player &middot; Exit POV</button>
-          <div id="vtt-badge-tl" class="hesavi-vtt-overlay-badge top-2 left-2 hidden"></div>
-          <div id="vtt-badge-br" class="hesavi-vtt-overlay-badge bottom-2 right-2 ui-num">100%</div>
+          <div id="vtt-badge-tl" class="hesavi-vtt-overlay-badge hesavi-vtt-badge-tl hidden"></div>
+          <div id="vtt-badge-br" class="hesavi-vtt-overlay-badge hesavi-vtt-badge-bl ui-num">100%</div>
         </div>
         <aside id="vtt-dice-panel" class="hesavi-vtt-side-drawer is-right hidden" aria-label="Live Dice Feed"></aside>
       </div>
@@ -158,9 +159,11 @@ export function mountBattlemapView(container, initialSess, app) {
   `;
 
   const shellEl = container.querySelector('#vtt-shell');
+  const mobileTabsEl = container.querySelector('#vtt-mobile-tabs');
   const toolbarEl = container.querySelector('#vtt-toolbar');
   const drawerEl = container.querySelector('#vtt-drawer');
   const tokenBarEl = container.querySelector('#vtt-token-bar');
+  const workspaceEl = container.querySelector('#vtt-workspace');
   const initPanelEl = container.querySelector('#vtt-init-panel');
   const dicePanelEl = container.querySelector('#vtt-dice-panel');
   const wrapEl = container.querySelector('#vtt-canvas-wrap');
@@ -211,7 +214,7 @@ export function mountBattlemapView(container, initialSess, app) {
   }
 
   function fitCameraToMap(map) {
-    if (!wrapEl) return;
+    if (!wrapEl || wrapEl.clientWidth < 20 || wrapEl.clientHeight < 20) return;
     const vw = Math.max(100, wrapEl.clientWidth || 640);
     const vh = Math.max(100, wrapEl.clientHeight || 420);
     const mw = map ? map.width : 1400;
@@ -227,9 +230,10 @@ export function mountBattlemapView(container, initialSess, app) {
   function spawnTokenAtCenter(raw, hidden = false) {
     const map = getActiveMap();
     if (!map) { toast('Load or create a map first in Assets.'); return null; }
-    const vw = wrapEl ? wrapEl.clientWidth : 640;
-    const vh = wrapEl ? wrapEl.clientHeight : 420;
-    const w = screenToWorld(vw / 2, vh / 2);
+    const hasVisibleCanvas = Boolean(wrapEl && wrapEl.clientWidth >= 20 && wrapEl.clientHeight >= 20);
+    const w = hasVisibleCanvas
+      ? screenToWorld(wrapEl.clientWidth / 2, wrapEl.clientHeight / 2)
+      : { x: map.width / 2, y: map.height / 2 };
     const p = snapToGrid(w.x, w.y, map, raw.size || 1, ui.snap && map.gridEnabled);
     const tok = upsertBattlemapToken(
       sess.sharedDoc,
@@ -817,6 +821,39 @@ export function mountBattlemapView(container, initialSess, app) {
     }
   }
 
+  function renderMobileTabs() {
+    if (!mobileTabsEl) return;
+    const effDM = effectiveDM();
+    const initState = getInitiativeState(sess.sharedDoc);
+    const hiddenCount = effDM ? getHiddenMonsters(sess.dmOnlyDoc).length : 0;
+    const totalInit = initState.entries.length + hiddenCount;
+    const diceCount = getSharedDiceFeed(sess.sharedDoc).length;
+    const activeView = ui.initPanelOpen ? 'init' : (ui.dicePanelOpen ? 'dice' : 'map');
+
+    mobileTabsEl.innerHTML = `
+      <button type="button" id="vtt-mobile-tab-map" role="tab" aria-selected="${activeView === 'map'}" class="hesavi-vtt-mobile-tab ${activeView === 'map' ? 'is-active' : ''}">Map</button>
+      <button type="button" id="vtt-mobile-tab-init" role="tab" aria-selected="${activeView === 'init'}" class="hesavi-vtt-mobile-tab ${activeView === 'init' ? 'is-active' : ''}">${initState.combatStarted ? `Init &middot; R${initState.round}` : `Init (${totalInit})`}</button>
+      <button type="button" id="vtt-mobile-tab-dice" role="tab" aria-selected="${activeView === 'dice'}" class="hesavi-vtt-mobile-tab ${activeView === 'dice' ? 'is-active' : ''}">Dice (${diceCount})</button>
+    `;
+
+    mobileTabsEl.querySelector('#vtt-mobile-tab-map')?.addEventListener('click', () => {
+      ui.initPanelOpen = false;
+      ui.dicePanelOpen = false;
+      renderChrome();
+      scheduleDraw();
+    });
+    mobileTabsEl.querySelector('#vtt-mobile-tab-init')?.addEventListener('click', () => {
+      ui.initPanelOpen = true;
+      ui.dicePanelOpen = false;
+      renderChrome();
+    });
+    mobileTabsEl.querySelector('#vtt-mobile-tab-dice')?.addEventListener('click', () => {
+      ui.dicePanelOpen = true;
+      ui.initPanelOpen = false;
+      renderChrome();
+    });
+  }
+
   function renderToolbar(maps, activeMap) {
     const effDM = effectiveDM();
     const storageLabel = ui.storageSummary ? formatBytes(ui.storageSummary.vttBytes) : '...';
@@ -832,24 +869,24 @@ export function mountBattlemapView(container, initialSess, app) {
     ];
 
     toolbarEl.innerHTML = `
-      <button type="button" id="vtt-btn-init-panel" class="hesavi-vtt-tool-btn ${ui.initPanelOpen ? 'is-active' : ''}">${initState.combatStarted ? `Init &middot; R${initState.round}` : `Init (${totalInit})`}</button>
+      <button type="button" id="vtt-btn-init-panel" class="hesavi-vtt-tool-btn hesavi-vtt-desktop-only ${ui.initPanelOpen ? 'is-active' : ''}">${initState.combatStarted ? `Init &middot; R${initState.round}` : `Init (${totalInit})`}</button>
       ${maps.length > 1 ? `
-        <select id="vtt-map-select" class="h-8 px-2 rounded-lg bg-[#0e0e11] border border-[#323949] text-xs font-bold text-white max-w-[130px]">
+        <select id="vtt-map-select" class="h-8 px-2 rounded-lg bg-[#0f1218] border border-[#323949] text-xs font-bold text-white hesavi-vtt-map-label shrink-0">
           ${maps.map((m) => `<option value="${esc(m.id)}" ${activeMap && activeMap.id === m.id ? 'selected' : ''}>${esc(m.name)}</option>`).join('')}
         </select>
-      ` : (activeMap ? `<span class="px-2 py-1 rounded-lg bg-[#14171f] border border-[#2a303c] text-[11px] font-bold text-amber-300 truncate max-w-[130px]">${esc(activeMap.name)}</span>` : '')}
+      ` : (activeMap ? `<span class="px-2 py-1 rounded-lg bg-[#14171f] border border-[#2a303c] text-[11px] font-bold text-amber-300 truncate hesavi-vtt-map-label shrink-0">${esc(activeMap.name)}</span>` : '')}
       <button type="button" id="vtt-btn-assets" class="hesavi-vtt-tool-btn ${ui.drawer === 'assets' ? 'is-active' : ''}">Assets &middot; ${esc(storageLabel)}</button>
-      <div class="flex items-center gap-1 flex-wrap">
+      <div class="hesavi-vtt-toolbar-group">
         ${tools.map((t) => `<button type="button" data-vtt-tool="${t.id}" class="hesavi-vtt-tool-btn ${ui.tool === t.id ? 'is-active' : ''}">${t.label}</button>`).join('')}
       </div>
-      <div class="flex items-center gap-1 flex-wrap ml-auto">
+      <div class="hesavi-vtt-toolbar-group hesavi-vtt-toolbar-right">
         <button type="button" id="vtt-btn-snap" class="hesavi-vtt-tool-btn ${ui.snap ? 'is-active' : ''}" title="Snap tokens to grid">Snap</button>
         <button type="button" id="vtt-btn-grid" class="hesavi-vtt-tool-btn ${ui.drawer === 'grid' ? 'is-active' : ''}">Grid</button>
         ${effDM ? `<button type="button" id="vtt-btn-tokens" class="hesavi-vtt-tool-btn ${ui.drawer === 'tokens' ? 'is-active' : ''}">+ Token</button>` : ''}
         <button type="button" id="vtt-btn-fit" class="hesavi-vtt-tool-btn">Fit</button>
         ${isDM ? `<button type="button" id="vtt-btn-pov" class="hesavi-vtt-tool-btn ${ui.playerViewPreview ? 'is-active' : ''}" title="Preview what players see">${ui.playerViewPreview ? 'Exit POV' : 'Player View'}</button>` : ''}
         <button type="button" id="vtt-btn-fs" class="hesavi-vtt-tool-btn ${ui.fullscreen ? 'is-active' : ''}">${ui.fullscreen ? 'Exit Full' : 'Full'}</button>
-        <button type="button" id="vtt-btn-dice-panel" class="hesavi-vtt-tool-btn ${ui.dicePanelOpen ? 'is-active' : ''}">Dice (${diceCount})</button>
+        <button type="button" id="vtt-btn-dice-panel" class="hesavi-vtt-tool-btn hesavi-vtt-desktop-only ${ui.dicePanelOpen ? 'is-active' : ''}">Dice (${diceCount})</button>
       </div>
     `;
 
@@ -910,7 +947,7 @@ export function mountBattlemapView(container, initialSess, app) {
   function renderInitPanel(activeMap) {
     if (!initPanelEl) return;
     initPanelEl.classList.toggle('hidden', !ui.initPanelOpen);
-    if (!ui.initPanelOpen) return;
+    if (!ui.initPanelOpen) { initPanelEl.innerHTML = ''; return; }
 
     const effDM = effectiveDM();
     const initState = getInitiativeState(sess.sharedDoc);
@@ -963,7 +1000,7 @@ export function mountBattlemapView(container, initialSess, app) {
                 <span>Stage Hidden</span>
               </label>
             </div>
-            <input id="vtt-init-mon-search" type="text" value="${esc(ui.initMonsterQuery)}" placeholder="Search Bestiary to stage..." class="w-full h-7 px-2 rounded-lg bg-[#0e0e11] border border-[#323949] focus:border-amber-400 focus:outline-none text-[11px] text-white" />
+            <input id="vtt-init-mon-search" type="text" value="${esc(ui.initMonsterQuery)}" placeholder="Search Bestiary to stage..." class="w-full h-7 px-2 rounded-lg bg-[#0f1218] border border-[#323949] focus:border-amber-400 focus:outline-none text-[11px] text-white" />
             ${monMatches.length > 0 ? `
               <div class="space-y-1">
                 ${monMatches.map((m) => `
@@ -979,16 +1016,16 @@ export function mountBattlemapView(container, initialSess, app) {
               </div>
             ` : ''}
             <form id="vtt-init-form" class="grid grid-cols-6 gap-1">
-              <input id="vtt-init-name" type="text" placeholder="Name" class="col-span-3 h-7 px-2 rounded bg-[#0e0e11] border border-[#323949] text-[11px] text-white" required />
-              <input id="vtt-init-val" type="number" placeholder="Init" class="col-span-1 h-7 px-1 rounded bg-[#0e0e11] border border-[#323949] text-[11px] text-center text-amber-300" />
-              <input id="vtt-init-hp" type="number" placeholder="HP" class="col-span-1 h-7 px-1 rounded bg-[#0e0e11] border border-[#323949] text-[11px] text-center text-emerald-300" />
+              <input id="vtt-init-name" type="text" placeholder="Name" class="col-span-3 h-7 px-2 rounded bg-[#0f1218] border border-[#323949] text-[11px] text-white" required />
+              <input id="vtt-init-val" type="number" placeholder="Init" class="col-span-1 h-7 px-1 rounded bg-[#0f1218] border border-[#323949] text-[11px] text-center text-amber-300" />
+              <input id="vtt-init-hp" type="number" placeholder="HP" class="col-span-1 h-7 px-1 rounded bg-[#0f1218] border border-[#323949] text-[11px] text-center text-emerald-300" />
               <button type="submit" class="col-span-1 h-7 rounded bg-[#232833] border border-[#384152] text-[11px] font-bold text-white">+</button>
             </form>
           </div>
         ` : `
           <form id="vtt-init-form" class="grid grid-cols-6 gap-1 pb-2 border-b border-[#2a303c]">
-            <input id="vtt-init-name" type="text" placeholder="Add hero..." class="col-span-3 h-7 px-2 rounded bg-[#0e0e11] border border-[#323949] text-[11px] text-white" required />
-            <input id="vtt-init-val" type="number" placeholder="Init" class="col-span-2 h-7 px-1 rounded bg-[#0e0e11] border border-[#323949] text-[11px] text-center text-amber-300" />
+            <input id="vtt-init-name" type="text" placeholder="Add hero..." class="col-span-3 h-7 px-2 rounded bg-[#0f1218] border border-[#323949] text-[11px] text-white" required />
+            <input id="vtt-init-val" type="number" placeholder="Init" class="col-span-2 h-7 px-1 rounded bg-[#0f1218] border border-[#323949] text-[11px] text-center text-amber-300" />
             <button type="submit" class="col-span-1 h-7 rounded bg-[#232833] border border-[#384152] text-[11px] font-bold text-white">+</button>
           </form>
         `}
@@ -1004,7 +1041,7 @@ export function mountBattlemapView(container, initialSess, app) {
             return `
               <div class="ddb-card-alt p-2 space-y-1.5 ${isTurn ? 'hesavi-turn-active' : ''}">
                 <div class="flex items-center gap-1.5">
-                  <input type="number" data-init-val-input="${esc(e.id)}" value="${e.init !== null && e.init !== undefined ? esc(e.init) : ''}" placeholder="—" ${canEditInit ? '' : 'readonly'} class="w-10 h-7 rounded bg-[#0e0e11] border border-[#384152] text-center text-xs font-extrabold text-amber-300 ui-num shrink-0" />
+                  <input type="number" data-init-val-input="${esc(e.id)}" value="${e.init !== null && e.init !== undefined ? esc(e.init) : ''}" placeholder="—" ${canEditInit ? '' : 'readonly'} class="w-10 h-7 rounded bg-[#0f1218] border border-[#384152] text-center text-xs font-extrabold text-amber-300 ui-num shrink-0" />
                   <div class="min-w-0 flex-1">
                     <div class="flex items-center gap-1 flex-wrap">
                       <span class="text-[11px] font-extrabold text-white truncate">${esc(e.name)}</span>
@@ -1039,7 +1076,7 @@ export function mountBattlemapView(container, initialSess, app) {
               ${hiddenMons.map((hm) => `
                 <div class="ddb-card-alt p-2 space-y-1.5 border border-dashed border-amber-500/50">
                   <div class="flex items-center gap-1.5">
-                    <input type="number" data-hid-val-input="${esc(hm.id)}" value="${hm.init !== null && hm.init !== undefined ? esc(hm.init) : ''}" placeholder="—" class="w-10 h-7 rounded bg-[#0e0e11] border border-amber-500/40 text-center text-xs font-extrabold text-amber-300 ui-num shrink-0" />
+                    <input type="number" data-hid-val-input="${esc(hm.id)}" value="${hm.init !== null && hm.init !== undefined ? esc(hm.init) : ''}" placeholder="—" class="w-10 h-7 rounded bg-[#0f1218] border border-amber-500/40 text-center text-xs font-extrabold text-amber-300 ui-num shrink-0" />
                     <div class="min-w-0 flex-1">
                       <div class="flex items-center gap-1 flex-wrap">
                         <span class="text-[11px] font-extrabold text-white truncate">${esc(hm.name)}</span>
@@ -1262,7 +1299,7 @@ export function mountBattlemapView(container, initialSess, app) {
   function renderDicePanel() {
     if (!dicePanelEl) return;
     dicePanelEl.classList.toggle('hidden', !ui.dicePanelOpen);
-    if (!ui.dicePanelOpen) return;
+    if (!ui.dicePanelOpen) { dicePanelEl.innerHTML = ''; return; }
 
     const diceFeed = getSharedDiceFeed(sess.sharedDoc);
     const privRolls = Boolean(sess.record.dmPrivateRolls);
@@ -1353,7 +1390,7 @@ export function mountBattlemapView(container, initialSess, app) {
             </div>
           </div>
           <div class="space-y-1">
-            <div class="w-full h-2 rounded-full bg-[#090b10] border border-[#2a303c] overflow-hidden">
+            <div class="w-full h-2 rounded-full bg-[#0f1218] border border-[#2a303c] overflow-hidden">
               <div class="h-full ${sum && sum.nearQuota ? 'bg-rose-500' : 'bg-emerald-500'} transition-all" style="width:${pct}%"></div>
             </div>
             <div class="flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-400">
@@ -1371,7 +1408,7 @@ export function mountBattlemapView(container, initialSess, app) {
               <span class="text-[10px] text-slate-400">Resizes up to 2048px WebP and syncs P2P automatically.</span>
             </div>
           ` : (missingActiveBlob ? `
-            <div class="flex items-center justify-between gap-2 p-2 rounded-lg bg-[#0f1318] border border-amber-500/40">
+            <div class="flex items-center justify-between gap-2 p-2 rounded-lg bg-[#0f1218] border border-amber-500/40">
               <span class="text-amber-300 font-semibold">Active map image not cached locally yet.</span>
               <button type="button" id="vtt-req-map" class="px-2.5 py-1 rounded bg-amber-500/20 border border-amber-400 text-[11px] font-bold text-amber-200">Request Map</button>
             </div>
@@ -1487,13 +1524,13 @@ export function mountBattlemapView(container, initialSess, app) {
             ${roster.length > 0 ? `<div class="flex flex-wrap items-center gap-1.5"><span class="text-[10px] font-bold uppercase text-slate-400">Party:</span>${roster.map((c) => `<button type="button" data-spawn-roster="${esc(c.id)}" class="px-2 py-1 rounded-lg bg-[#14171f] border border-sky-500/40 text-[11px] font-bold text-sky-200">+ ${esc(c.name)}</button>`).join('')}</div>` : ''}
             ${initEntries.length > 0 ? `<div class="flex flex-wrap items-center gap-1.5"><span class="text-[10px] font-bold uppercase text-slate-400">Initiative:</span>${initEntries.map((en) => `<button type="button" data-spawn-init="${esc(en.id)}" class="px-2 py-1 rounded-lg bg-[#14171f] border ${en.type === 'npc' ? 'border-rose-500/40 text-rose-200' : 'border-sky-500/40 text-sky-200'} text-[11px] font-bold">+ ${esc(en.name)}</button>`).join('')}</div>` : ''}
             <form id="vtt-custom-token-form" class="flex flex-wrap items-center gap-1.5 pt-2 border-t border-[#2a303c]">
-              <input id="vtt-tok-name" type="text" value="${esc(ui.spawnName)}" placeholder="Token name (e.g. Bandit)" class="flex-1 min-w-[130px] h-8 px-2.5 rounded-lg bg-[#0e0e11] border border-[#323949] text-xs text-white" required />
-              <select id="vtt-tok-type" class="h-8 px-2 rounded-lg bg-[#0e0e11] border border-[#323949] text-xs text-white">
+              <input id="vtt-tok-name" type="text" value="${esc(ui.spawnName)}" placeholder="Token name (e.g. Bandit)" class="flex-1 min-w-[130px] h-8 px-2.5 rounded-lg bg-[#0f1218] border border-[#323949] text-xs text-white" required />
+              <select id="vtt-tok-type" class="h-8 px-2 rounded-lg bg-[#0f1218] border border-[#323949] text-xs text-white">
                 <option value="npc" ${ui.spawnType === 'npc' ? 'selected' : ''}>NPC</option>
                 <option value="pc" ${ui.spawnType === 'pc' ? 'selected' : ''}>PC</option>
                 <option value="prop" ${ui.spawnType === 'prop' ? 'selected' : ''}>Prop</option>
               </select>
-              <select id="vtt-tok-size" class="h-8 px-2 rounded-lg bg-[#0e0e11] border border-[#323949] text-xs text-white">
+              <select id="vtt-tok-size" class="h-8 px-2 rounded-lg bg-[#0f1218] border border-[#323949] text-xs text-white">
                 ${[1, 2, 3, 4].map((s) => `<option value="${s}" ${ui.spawnSize === s ? 'selected' : ''}>${s}&times;${s}</option>`).join('')}
               </select>
               <div class="flex items-center gap-1">${TOKEN_COLORS.map((col) => `<button type="button" data-spawn-color="${col}" class="w-5 h-5 rounded-full border ${ui.spawnColor === col ? 'border-white scale-110' : 'border-black/40'}" style="background:${col}" aria-label="Color ${col}"></button>`).join('')}</div>
@@ -1550,7 +1587,7 @@ export function mountBattlemapView(container, initialSess, app) {
               <label class="space-y-0.5"><span class="text-[10px] text-slate-400">Offset X (${activeMap.gridOffsetX})</span><input id="vtt-g-ox" type="range" min="-200" max="200" value="${activeMap.gridOffsetX}" class="w-full accent-[#c53131]" /></label>
               <label class="space-y-0.5"><span class="text-[10px] text-slate-400">Offset Y (${activeMap.gridOffsetY})</span><input id="vtt-g-oy" type="range" min="-200" max="200" value="${activeMap.gridOffsetY}" class="w-full accent-[#c53131]" /></label>
               <label class="space-y-0.5"><span class="text-[10px] text-slate-400">Opacity (${Math.round((activeMap.gridOpacity || 0.28) * 100)}%)</span><input id="vtt-g-op" type="range" min="5" max="85" value="${Math.round((activeMap.gridOpacity || 0.28) * 100)}" class="w-full accent-[#c53131]" /></label>
-              <label class="space-y-0.5"><span class="text-[10px] text-slate-400">Feet / Sq</span><select id="vtt-g-fps" class="w-full h-7 px-2 rounded bg-[#0e0e11] border border-[#323949] text-xs text-white"><option value="5" ${activeMap.feetPerSquare === 5 ? 'selected' : ''}>5 ft</option><option value="10" ${activeMap.feetPerSquare === 10 ? 'selected' : ''}>10 ft</option></select></label>
+              <label class="space-y-0.5"><span class="text-[10px] text-slate-400">Feet / Sq</span><select id="vtt-g-fps" class="w-full h-7 px-2 rounded bg-[#0f1218] border border-[#323949] text-xs text-white"><option value="5" ${activeMap.feetPerSquare === 5 ? 'selected' : ''}>5 ft</option><option value="10" ${activeMap.feetPerSquare === 10 ? 'selected' : ''}>10 ft</option></select></label>
             </div>
           ` : ''}
         </div>
@@ -1583,7 +1620,7 @@ export function mountBattlemapView(container, initialSess, app) {
     tokenBarEl.innerHTML = `
       <div class="ddb-card-alt px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
         <div class="flex items-center gap-2 min-w-0 flex-wrap">
-          <span class="w-3 h-3 rounded-full shrink-0" style="background:${esc(tok.color)}"></span>
+          <span class="rounded-full shrink-0" style="width:0.75rem;height:0.75rem;background:${esc(tok.color)}"></span>
           <strong class="text-white truncate">${esc(tok.name)}</strong>
           ${tok.isHidden ? `<span class="px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-500/40 text-[9px] font-bold text-amber-300 uppercase">Hidden</span>` : ''}
           ${tok.hp !== null ? `<span class="ui-num text-[11px] font-bold text-emerald-300">HP ${tok.hp}${tok.maxHp ? `/${tok.maxHp}` : ''}</span>` : ''}
@@ -1635,9 +1672,16 @@ export function mountBattlemapView(container, initialSess, app) {
 
   function renderChrome({ preserveFocus = false } = {}) {
     if (destroyed) return;
+    if (isNarrowViewport() && ui.initPanelOpen && ui.dicePanelOpen) {
+      ui.dicePanelOpen = false;
+    }
+    const mobilePanelOpen = Boolean(ui.initPanelOpen || ui.dicePanelOpen);
+    shellEl?.classList.toggle('is-mobile-panel-open', mobilePanelOpen);
+    workspaceEl?.classList.toggle('is-mobile-panel-open', mobilePanelOpen);
     const maps = getBattlemaps(sess.sharedDoc);
     const activeMap = getActiveMap();
     if (activeMap) ensureMapBlob(activeMap);
+    renderMobileTabs();
     renderToolbar(maps, activeMap);
     const activeEl = document.activeElement;
     const drawerFocused = preserveFocus && activeEl && drawerEl && drawerEl.contains(activeEl) && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'SELECT');
