@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "test": "node --test tests/pwa-audit.test.mjs tests/engine-modules.test.mjs tests/p2p-sync.test.mjs tests/campaign-hub.test.mjs"
+    "test": "node --test tests/pwa-audit.test.mjs tests/engine-modules.test.mjs tests/p2p-sync.test.mjs tests/campaign-hub.test.mjs tests/battlemap.test.mjs"
   },
   "dependencies": {
     "@trystero-p2p/nostr": "^0.27.0",

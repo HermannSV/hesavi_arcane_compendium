@@ -1,8 +1,14 @@
 import qrcode from 'qrcode-generator';
+import { getBlob, putBlob, sha256Bytes } from './blob-cache.js';
 import { applyDocUpdate, encodeDocDiff, encodeDocStateVector } from './crdt-store.js';
 import { frameYjsMessage, MSG_DOC_UPDATE, MSG_STATE_VECTOR, unframeYjsMessage } from './p2p-transport.js';
 
 const SDP_PREFIX = 'H1:';
+export const MSG_EPHEMERAL = 2;
+export const MSG_BLOB_REQ = 3;
+export const MSG_BLOB_CHUNK = 4;
+const MAX_CHUNK_BYTES = 14000;
+const MAX_BUFFERED_AMOUNT = 262144;
 
 function toBase64Url(bytes) {
   let binary = '';
@@ -158,11 +164,63 @@ function waitForIceComplete(pc, timeoutMs = 2500) {
   });
 }
 
-export function bindDataChannelToDoc(channel, doc, onStatus = () => {}) {
+function packBlobChunk(headerObj, slice) {
+  const headerBytes = new TextEncoder().encode(JSON.stringify(headerObj));
+  const payload = new Uint8Array(2 + headerBytes.byteLength + slice.byteLength);
+  payload[0] = (headerBytes.byteLength >> 8) & 0xff;
+  payload[1] = headerBytes.byteLength & 0xff;
+  payload.set(headerBytes, 2);
+  payload.set(slice, 2 + headerBytes.byteLength);
+  return frameYjsMessage(MSG_BLOB_CHUNK, payload);
+}
+
+function unpackBlobChunk(payload) {
+  if (!payload || payload.byteLength < 2) return null;
+  const headerLen = (payload[0] << 8) | payload[1];
+  if (payload.byteLength < 2 + headerLen) return null;
+  const headerStr = new TextDecoder().decode(payload.subarray(2, 2 + headerLen));
+  const header = JSON.parse(headerStr);
+  const chunk = payload.subarray(2 + headerLen);
+  return { header, chunk };
+}
+
+export function bindDataChannelToDoc(channel, doc, onStatus = () => {}, opts = {}) {
+  const onEphemeral = typeof opts.onEphemeral === 'function' ? opts.onEphemeral : () => {};
+  const onBlob = typeof opts.onBlob === 'function' ? opts.onBlob : () => {};
+  const encoder = new TextEncoder();
+  const decoder = new TextDecoder();
+  const incomingBlobs = new Map();
+
   channel.binaryType = 'arraybuffer';
   const sendBytes = (bytes) => {
     if (channel.readyState === 'open') channel.send(bytes);
   };
+  const sendEphemeral = (payload) => {
+    try {
+      sendBytes(frameYjsMessage(MSG_EPHEMERAL, encoder.encode(JSON.stringify(payload))));
+    } catch (_) {}
+  };
+  const requestBlob = (hash) => {
+    const clean = String(hash || '').trim().toLowerCase();
+    if (!clean) return;
+    sendBytes(frameYjsMessage(MSG_BLOB_REQ, encoder.encode(JSON.stringify({ hash: clean }))));
+  };
+  const sendBlob = async (bytes, { hash, mime = 'application/octet-stream' } = {}) => {
+    if (channel.readyState !== 'open') return;
+    const raw = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+    const actualHash = hash || await sha256Bytes(raw);
+    const count = Math.max(1, Math.ceil(raw.byteLength / MAX_CHUNK_BYTES));
+    for (let seq = 0; seq < count; seq++) {
+      if (channel.readyState !== 'open') return;
+      if (typeof channel.bufferedAmount === 'number' && channel.bufferedAmount > MAX_BUFFERED_AMOUNT) {
+        await new Promise((r) => setTimeout(r, 15));
+      }
+      const start = seq * MAX_CHUNK_BYTES;
+      const slice = raw.subarray(start, Math.min(raw.byteLength, start + MAX_CHUNK_BYTES));
+      sendBytes(packBlobChunk({ hash: actualHash, mime, total: raw.byteLength, seq, count }, slice));
+    }
+  };
+
   const onUpdate = (update, origin) => {
     if (origin === 'remote') return;
     sendBytes(frameYjsMessage(MSG_DOC_UPDATE, update));
@@ -181,13 +239,67 @@ export function bindDataChannelToDoc(channel, doc, onStatus = () => {}) {
     } else if (frame.typeByte === MSG_DOC_UPDATE) {
       applyDocUpdate(doc, frame.payload, 'remote');
       onStatus({ state: 'live', text: 'Offline LAN Synced!' });
+    } else if (frame.typeByte === MSG_EPHEMERAL) {
+      try {
+        const msg = JSON.parse(decoder.decode(frame.payload));
+        onEphemeral(msg, 'offline-peer');
+      } catch (_) {}
+    } else if (frame.typeByte === MSG_BLOB_REQ) {
+      (async () => {
+        try {
+          const req = JSON.parse(decoder.decode(frame.payload));
+          const hash = req && typeof req.hash === 'string' ? req.hash : '';
+          const found = await getBlob(hash);
+          if (found) await sendBlob(found.data, { hash: found.hash, mime: found.mime });
+        } catch (_) {}
+      })();
+    } else if (frame.typeByte === MSG_BLOB_CHUNK) {
+      (async () => {
+        try {
+          const parsed = unpackBlobChunk(frame.payload);
+          if (!parsed || !parsed.header || !parsed.header.hash) return;
+          const { hash, mime, total, seq, count } = parsed.header;
+          if (!count || count < 1 || seq < 0 || seq >= count) return;
+          let entry = incomingBlobs.get(hash);
+          if (!entry || entry.count !== count) {
+            entry = { mime: mime || 'application/octet-stream', total: Number(total) || 0, count, chunks: new Array(count), received: 0 };
+            incomingBlobs.set(hash, entry);
+          }
+          if (!entry.chunks[seq]) {
+            entry.chunks[seq] = parsed.chunk;
+            entry.received += 1;
+          }
+          if (entry.received === entry.count) {
+            const fullLen = entry.chunks.reduce((acc, c) => acc + c.byteLength, 0);
+            const full = new Uint8Array(fullLen);
+            let off = 0;
+            for (const c of entry.chunks) {
+              full.set(c, off);
+              off += c.byteLength;
+            }
+            incomingBlobs.delete(hash);
+            const actualHash = await sha256Bytes(full);
+            if (actualHash !== String(hash).toLowerCase()) return;
+            await putBlob(full, entry.mime);
+            onBlob({ hash: actualHash, mime: entry.mime, size: full.byteLength, peerId: 'offline-peer' });
+          }
+        } catch (_) {}
+      })();
     }
   };
   channel.onclose = () => onStatus({ state: 'idle', text: 'Offline channel closed.' });
   channel.onerror = () => onStatus({ state: 'error', text: 'Offline channel error.' });
   doc.on('update', onUpdate);
   if (channel.readyState === 'open') handleOpen();
-  return () => doc.off('update', onUpdate);
+
+  const unbind = () => {
+    incomingBlobs.clear();
+    doc.off('update', onUpdate);
+  };
+  unbind.sendEphemeral = sendEphemeral;
+  unbind.requestBlob = requestBlob;
+  unbind.sendBlob = sendBlob;
+  return unbind;
 }
 
 function wirePeerStateStatus(pc, onStatus = () => {}) {
@@ -199,17 +311,20 @@ function wirePeerStateStatus(pc, onStatus = () => {}) {
   };
 }
 
-export async function createOfflineQrHost(doc, { iceServers = [], onStatus = () => {} } = {}) {
+export async function createOfflineQrHost(doc, { iceServers = [], onStatus = () => {}, onEphemeral, onBlob } = {}) {
   const pc = new RTCPeerConnection({ iceServers });
   wirePeerStateStatus(pc, onStatus);
   const channel = pc.createDataChannel('hesavi-sync');
-  const unbind = bindDataChannelToDoc(channel, doc, onStatus);
+  const unbind = bindDataChannelToDoc(channel, doc, onStatus, { onEphemeral, onBlob });
   const offer = await pc.createOffer();
   await pc.setLocalDescription(offer);
   await waitForIceComplete(pc);
   const offerCode = await compressSdp(pc.localDescription);
   return {
     offerCode,
+    sendEphemeral: (payload) => unbind.sendEphemeral(payload),
+    requestBlob: (hash) => unbind.requestBlob(hash),
+    sendBlob: (bytes, meta) => unbind.sendBlob(bytes, meta),
     acceptAnswer: async (answerCode) => {
       const desc = await decompressSdp(answerCode);
       await pc.setRemoteDescription(desc);
@@ -222,13 +337,13 @@ export async function createOfflineQrHost(doc, { iceServers = [], onStatus = () 
   };
 }
 
-export async function joinOfflineQrHost(offerCode, doc, { iceServers = [], onStatus = () => {} } = {}) {
+export async function joinOfflineQrHost(offerCode, doc, { iceServers = [], onStatus = () => {}, onEphemeral, onBlob } = {}) {
   const pc = new RTCPeerConnection({ iceServers });
   wirePeerStateStatus(pc, onStatus);
   let unbind = () => {};
   pc.ondatachannel = (ev) => {
     if (ev.channel && ev.channel.label === 'hesavi-sync') {
-      unbind = bindDataChannelToDoc(ev.channel, doc, onStatus);
+      unbind = bindDataChannelToDoc(ev.channel, doc, onStatus, { onEphemeral, onBlob });
     }
   };
   const remoteOffer = await decompressSdp(offerCode);
@@ -239,6 +354,9 @@ export async function joinOfflineQrHost(offerCode, doc, { iceServers = [], onSta
   const answerCode = await compressSdp(pc.localDescription);
   return {
     answerCode,
+    sendEphemeral: (payload) => { if (unbind.sendEphemeral) unbind.sendEphemeral(payload); },
+    requestBlob: (hash) => { if (unbind.requestBlob) unbind.requestBlob(hash); },
+    sendBlob: (bytes, meta) => (unbind.sendBlob ? unbind.sendBlob(bytes, meta) : Promise.resolve()),
     destroy: () => {
       unbind();
       pc.close();

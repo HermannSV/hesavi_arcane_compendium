@@ -1,0 +1,414 @@
+// Pure ESM data model for Phase 4 Live Battlemap / VTT (zero DOM dependencies).
+// Shared maps, visible tokens, and Fog of War live in sharedDoc.
+// DM-hidden tokens live exclusively in dmOnlyDoc (never transmitted to players).
+
+export const MAX_TOKEN_AVATAR_BYTES = 45000;
+const MAX_FOG_CELLS = 10000;
+
+function makeId(prefix = 'bm') {
+  return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+}
+
+function clamp(num, min, max, fallback) {
+  const n = Number(num);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, n));
+}
+
+function estimateStringBytes(str) {
+  if (!str) return 0;
+  return new TextEncoder().encode(String(str)).byteLength;
+}
+
+function defaultLabel(name) {
+  const parts = String(name || '?').trim().split(/\s+/).filter(Boolean);
+  if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
+  return String(name || '?').trim().slice(0, 2).toUpperCase() || '?';
+}
+
+function normalizeMap(raw = {}) {
+  const width = clamp(raw.width, 200, 8192, 1400);
+  const height = clamp(raw.height, 200, 8192, 1050);
+  return {
+    id: String(raw.id || makeId('map')),
+    name: String(raw.name || 'Untitled Map').trim().slice(0, 80) || 'Untitled Map',
+    blobHash: String(raw.blobHash || '').trim().toLowerCase(),
+    mime: String(raw.mime || '').trim(),
+    blobSize: Math.max(0, Number(raw.blobSize) || 0),
+    width: Math.round(width),
+    height: Math.round(height),
+    gridEnabled: raw.gridEnabled !== undefined ? Boolean(raw.gridEnabled) : true,
+    gridSize: Math.round(clamp(raw.gridSize, 16, 300, 70)),
+    gridOffsetX: Math.round(clamp(raw.gridOffsetX, -500, 500, 0)),
+    gridOffsetY: Math.round(clamp(raw.gridOffsetY, -500, 500, 0)),
+    gridColor: /^#[0-9a-fA-F]{3,8}$/.test(String(raw.gridColor || '')) ? String(raw.gridColor) : '#ffffff',
+    gridOpacity: Number(clamp(raw.gridOpacity, 0.05, 0.9, 0.28).toFixed(2)),
+    feetPerSquare: clamp(raw.feetPerSquare, 1, 100, 5),
+    fogEnabled: Boolean(raw.fogEnabled),
+    createdAt: Number(raw.createdAt || Date.now()),
+    updatedAt: Number(raw.updatedAt || Date.now())
+  };
+}
+
+function normalizeToken(raw = {}) {
+  const rawAvatar = typeof raw.avatarDataUrl === 'string' ? raw.avatarDataUrl.trim() : '';
+  const avatarDataUrl = rawAvatar && estimateStringBytes(rawAvatar) <= MAX_TOKEN_AVATAR_BYTES ? rawAvatar : '';
+  const type = raw.type === 'npc' ? 'npc' : (raw.type === 'prop' ? 'prop' : 'pc');
+  const sizeVal = Number(raw.size);
+  const size = [1, 2, 3, 4].includes(sizeVal) ? sizeVal : 1;
+  const fallbackColor = type === 'npc' ? '#f43f5e' : (type === 'prop' ? '#f59e0b' : '#38bdf8');
+  return {
+    id: String(raw.id || makeId('tok')),
+    mapId: String(raw.mapId || ''),
+    name: String(raw.name || 'Token').trim().slice(0, 60) || 'Token',
+    label: String(raw.label || defaultLabel(raw.name)).trim().slice(0, 3) || '?',
+    x: Number(Number(raw.x || 0).toFixed(2)),
+    y: Number(Number(raw.y || 0).toFixed(2)),
+    size,
+    color: /^#[0-9a-fA-F]{3,8}$/.test(String(raw.color || '')) ? String(raw.color) : fallbackColor,
+    type,
+    charId: raw.charId ? String(raw.charId) : '',
+    initId: raw.initId ? String(raw.initId) : '',
+    monsterName: raw.monsterName ? String(raw.monsterName).trim().slice(0, 80) : '',
+    avatarDataUrl,
+    hp: raw.hp !== undefined && raw.hp !== null && raw.hp !== '' ? Math.max(0, Number(raw.hp) || 0) : null,
+    maxHp: raw.maxHp !== undefined && raw.maxHp !== null && raw.maxHp !== '' ? Math.max(1, Number(raw.maxHp) || 1) : null,
+    updatedAt: Number(raw.updatedAt || Date.now())
+  };
+}
+
+// ============================================================================
+// Battlemap Maps (sharedDoc)
+// ============================================================================
+
+export function getActiveBattlemapId(sharedDoc) {
+  return String(sharedDoc.getMap('battlemapMeta').get('activeMapId') || '');
+}
+
+export function setActiveBattlemapId(sharedDoc, mapId) {
+  sharedDoc.getMap('battlemapMeta').set('activeMapId', String(mapId || ''));
+}
+
+export function getBattlemaps(sharedDoc) {
+  const list = [];
+  sharedDoc.getMap('battlemaps').forEach((m) => {
+    if (m && m.id) list.push(m);
+  });
+  return list.sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0));
+}
+
+export function getBattlemapById(sharedDoc, mapId) {
+  if (!mapId) return null;
+  return sharedDoc.getMap('battlemaps').get(String(mapId)) || null;
+}
+
+export function upsertBattlemap(sharedDoc, raw) {
+  const maps = sharedDoc.getMap('battlemaps');
+  const existing = raw && raw.id ? maps.get(String(raw.id)) : null;
+  const merged = normalizeMap(Object.assign({}, existing || {}, raw || {}, {
+    createdAt: existing ? existing.createdAt : (raw && raw.createdAt),
+    updatedAt: Date.now()
+  }));
+  sharedDoc.transact(() => {
+    maps.set(merged.id, merged);
+    const meta = sharedDoc.getMap('battlemapMeta');
+    if (!meta.get('activeMapId')) meta.set('activeMapId', merged.id);
+  });
+  return merged;
+}
+
+export function deleteBattlemap(sharedDoc, dmOnlyDoc, mapId) {
+  const id = String(mapId || '');
+  const maps = sharedDoc.getMap('battlemaps');
+  const deletedMap = maps.get(id) || null;
+  if (!deletedMap) return { deletedMap: null, stillReferencedHash: false };
+
+  sharedDoc.transact(() => {
+    maps.delete(id);
+    sharedDoc.getMap('battlemapFog').delete(id);
+    const sharedTokens = sharedDoc.getMap('battlemapTokens');
+    const toRemove = [];
+    sharedTokens.forEach((tok, key) => {
+      if (tok && tok.mapId === id) toRemove.push(key);
+    });
+    toRemove.forEach((k) => sharedTokens.delete(k));
+
+    const meta = sharedDoc.getMap('battlemapMeta');
+    if (String(meta.get('activeMapId') || '') === id) {
+      const remaining = getBattlemaps(sharedDoc);
+      meta.set('activeMapId', remaining[0] ? remaining[0].id : '');
+    }
+  });
+
+  if (dmOnlyDoc) {
+    const hiddenMap = dmOnlyDoc.getMap('dmHiddenTokens');
+    const toRemove = [];
+    hiddenMap.forEach((tok, key) => {
+      if (tok && tok.mapId === id) toRemove.push(key);
+    });
+    if (toRemove.length > 0) {
+      dmOnlyDoc.transact(() => {
+        toRemove.forEach((k) => hiddenMap.delete(k));
+      });
+    }
+  }
+
+  let stillReferencedHash = false;
+  if (deletedMap.blobHash) {
+    maps.forEach((m) => {
+      if (m && m.blobHash === deletedMap.blobHash) stillReferencedHash = true;
+    });
+  }
+  return { deletedMap, stillReferencedHash };
+}
+
+// ============================================================================
+// Battlemap Tokens (Dual-Doc DM-Only Hidden Tokens)
+// ============================================================================
+
+export function upsertBattlemapToken(sharedDoc, dmOnlyDoc, raw, { hidden = false } = {}) {
+  const useHidden = Boolean(hidden && dmOnlyDoc);
+  const targetMap = useHidden ? dmOnlyDoc.getMap('dmHiddenTokens') : sharedDoc.getMap('battlemapTokens');
+  const existing = raw && raw.id ? targetMap.get(String(raw.id)) : null;
+  const tok = normalizeToken(Object.assign({}, existing || {}, raw || {}, { updatedAt: Date.now() }));
+  targetMap.set(tok.id, tok);
+  return useHidden ? Object.assign({}, tok, { isHidden: true }) : tok;
+}
+
+export function moveBattlemapToken(sharedDoc, dmOnlyDoc, tokenId, x, y) {
+  const id = String(tokenId || '');
+  const nextX = Number(Number(x || 0).toFixed(2));
+  const nextY = Number(Number(y || 0).toFixed(2));
+  if (dmOnlyDoc) {
+    const hiddenMap = dmOnlyDoc.getMap('dmHiddenTokens');
+    const hid = hiddenMap.get(id);
+    if (hid) {
+      const updated = Object.assign({}, hid, { x: nextX, y: nextY, updatedAt: Date.now() });
+      hiddenMap.set(id, updated);
+      return Object.assign({}, updated, { isHidden: true });
+    }
+  }
+  const sharedMap = sharedDoc.getMap('battlemapTokens');
+  const cur = sharedMap.get(id);
+  if (!cur) return null;
+  const updated = Object.assign({}, cur, { x: nextX, y: nextY, updatedAt: Date.now() });
+  sharedMap.set(id, updated);
+  return updated;
+}
+
+export function hideBattlemapToken(dmOnlyDoc, sharedDoc, tokenId) {
+  if (!dmOnlyDoc || !sharedDoc) return null;
+  const id = String(tokenId || '');
+  const sharedMap = sharedDoc.getMap('battlemapTokens');
+  const cur = sharedMap.get(id);
+  if (!cur) return null;
+  const tok = normalizeToken(Object.assign({}, cur, { updatedAt: Date.now() }));
+  dmOnlyDoc.getMap('dmHiddenTokens').set(id, tok);
+  sharedMap.delete(id);
+  return Object.assign({}, tok, { isHidden: true });
+}
+
+export function revealBattlemapToken(dmOnlyDoc, sharedDoc, tokenId) {
+  if (!dmOnlyDoc || !sharedDoc) return null;
+  const id = String(tokenId || '');
+  const hiddenMap = dmOnlyDoc.getMap('dmHiddenTokens');
+  const cur = hiddenMap.get(id);
+  if (!cur) return null;
+  const tok = normalizeToken(Object.assign({}, cur, { updatedAt: Date.now() }));
+  sharedDoc.getMap('battlemapTokens').set(id, tok);
+  hiddenMap.delete(id);
+  return tok;
+}
+
+export function deleteBattlemapToken(sharedDoc, dmOnlyDoc, tokenId) {
+  const id = String(tokenId || '');
+  sharedDoc.getMap('battlemapTokens').delete(id);
+  if (dmOnlyDoc) dmOnlyDoc.getMap('dmHiddenTokens').delete(id);
+}
+
+export function getTokensForMap(sharedDoc, dmOnlyDoc, mapId, isDM = false) {
+  const id = String(mapId || '');
+  const out = [];
+  sharedDoc.getMap('battlemapTokens').forEach((tok) => {
+    if (tok && tok.mapId === id) out.push(Object.assign({}, tok, { isHidden: false }));
+  });
+  if (isDM && dmOnlyDoc) {
+    dmOnlyDoc.getMap('dmHiddenTokens').forEach((tok) => {
+      if (tok && tok.mapId === id) out.push(Object.assign({}, tok, { isHidden: true }));
+    });
+  }
+  return out.sort((a, b) => Number(a.updatedAt || 0) - Number(b.updatedAt || 0));
+}
+
+// ============================================================================
+// Grid Fog of War (sharedDoc)
+// ============================================================================
+
+export function getFogRevealedSet(sharedDoc, mapId) {
+  const entry = sharedDoc.getMap('battlemapFog').get(String(mapId || ''));
+  const list = entry && Array.isArray(entry.revealed) ? entry.revealed : [];
+  return new Set(list.filter((k) => typeof k === 'string'));
+}
+
+export function paintFogCells(sharedDoc, mapId, cellKeys, mode = 'reveal') {
+  const id = String(mapId || '');
+  if (!id || !Array.isArray(cellKeys) || cellKeys.length === 0) return;
+  const fogMap = sharedDoc.getMap('battlemapFog');
+  const set = getFogRevealedSet(sharedDoc, id);
+  let changed = false;
+  for (const k of cellKeys) {
+    if (typeof k !== 'string' || !k) continue;
+    if (mode === 'hide') {
+      if (set.delete(k)) changed = true;
+    } else if (!set.has(k) && set.size < MAX_FOG_CELLS) {
+      set.add(k);
+      changed = true;
+    }
+  }
+  if (changed) {
+    fogMap.set(id, { revealed: Array.from(set) });
+  }
+}
+
+export function setAllFog(sharedDoc, mapId, cols, rows, revealAll) {
+  const id = String(mapId || '');
+  if (!id) return;
+  const fogMap = sharedDoc.getMap('battlemapFog');
+  if (!revealAll) {
+    fogMap.set(id, { revealed: [] });
+    return;
+  }
+  const list = [];
+  const maxC = Math.max(0, Math.min(300, Number(cols) || 0));
+  const maxR = Math.max(0, Math.min(300, Number(rows) || 0));
+  for (let r = 0; r < maxR && list.length < MAX_FOG_CELLS; r++) {
+    for (let c = 0; c < maxC && list.length < MAX_FOG_CELLS; c++) {
+      list.push(`${c},${r}`);
+    }
+  }
+  fogMap.set(id, { revealed: list });
+}
+
+// ============================================================================
+// Geometry, Distance & Live Vitals
+// ============================================================================
+
+export function getMapGridDimensions(mapCfg) {
+  if (!mapCfg) return { cols: 0, rows: 0 };
+  const gs = Math.max(16, Number(mapCfg.gridSize) || 70);
+  const w = Math.max(1, Number(mapCfg.width) || 1400);
+  const h = Math.max(1, Number(mapCfg.height) || 1050);
+  const ox = Number(mapCfg.gridOffsetX) || 0;
+  const oy = Number(mapCfg.gridOffsetY) || 0;
+  return {
+    cols: Math.max(1, Math.ceil((w - ox) / gs)),
+    rows: Math.max(1, Math.ceil((h - oy) / gs))
+  };
+}
+
+export function snapToGrid(mapPxX, mapPxY, mapCfg, tokenSize = 1, snap = true) {
+  const gs = Math.max(16, Number((mapCfg && mapCfg.gridSize) || 70));
+  const ox = Number((mapCfg && mapCfg.gridOffsetX) || 0);
+  const oy = Number((mapCfg && mapCfg.gridOffsetY) || 0);
+  const w = Number((mapCfg && mapCfg.width) || 1400);
+  const h = Number((mapCfg && mapCfg.height) || 1050);
+  if (!snap) {
+    return {
+      x: Number(clamp(mapPxX, 0, w, mapPxX).toFixed(2)),
+      y: Number(clamp(mapPxY, 0, h, mapPxY).toFixed(2))
+    };
+  }
+  const halfSpan = (Math.max(1, Number(tokenSize) || 1) * gs) / 2;
+  const col = Math.floor((mapPxX - ox - halfSpan) / gs + 0.5);
+  const row = Math.floor((mapPxY - oy - halfSpan) / gs + 0.5);
+  return {
+    x: Number(clamp(ox + col * gs + halfSpan, 0, w, mapPxX).toFixed(2)),
+    y: Number(clamp(oy + row * gs + halfSpan, 0, h, mapPxY).toFixed(2))
+  };
+}
+
+export function computeGridDistanceFeet(x1, y1, x2, y2, feetPerSquare = 5) {
+  const dx = Math.abs(Number(x2 || 0) - Number(x1 || 0));
+  const dy = Math.abs(Number(y2 || 0) - Number(y1 || 0));
+  const fps = Math.max(1, Number(feetPerSquare) || 5);
+  const squares = Math.max(dx, dy);
+  return {
+    squares: Number(squares.toFixed(1)),
+    feet: Math.round(squares * fps),
+    euclideanFeet: Math.round(Math.hypot(dx, dy) * fps)
+  };
+}
+
+export function syncBattlemapTokenVitals(token, rosterById = new Map(), initById = new Map()) {
+  if (!token) return token;
+  const r = token.charId ? rosterById.get(token.charId) : null;
+  const it = token.initId ? initById.get(token.initId) : null;
+  const hp = r && r.hp !== undefined ? r.hp : (it && it.hp !== null && it.hp !== undefined ? it.hp : token.hp);
+  const maxHp = r && r.maxHp !== undefined ? r.maxHp : (it && it.maxHp !== null && it.maxHp !== undefined ? it.maxHp : token.maxHp);
+  const ac = r && r.ac !== undefined ? r.ac : (it && it.ac !== null && it.ac !== undefined ? it.ac : null);
+  return Object.assign({}, token, {
+    hp: hp !== undefined ? hp : null,
+    maxHp: maxHp !== undefined ? maxHp : null,
+    ac,
+    avatarDataUrl: (r && r.avatarDataUrl) ? r.avatarDataUrl : token.avatarDataUrl,
+    conditions: (r && Array.isArray(r.conditions)) ? r.conditions : []
+  });
+}
+
+// ============================================================================
+// Snapshot Export / Import (sharedDoc ONLY — NEVER includes hidden tokens)
+// ============================================================================
+
+export function exportBattlemapSnapshotData(sharedDoc) {
+  const maps = getBattlemaps(sharedDoc);
+  const tokens = [];
+  sharedDoc.getMap('battlemapTokens').forEach((t) => { if (t && t.id) tokens.push(t); });
+  const fog = {};
+  sharedDoc.getMap('battlemapFog').forEach((v, k) => {
+    if (v && Array.isArray(v.revealed)) fog[k] = { revealed: v.revealed.slice(0, MAX_FOG_CELLS) };
+  });
+  return {
+    activeMapId: getActiveBattlemapId(sharedDoc),
+    maps,
+    tokens,
+    fog
+  };
+}
+
+export function importBattlemapSnapshotData(sharedDoc, data) {
+  if (!data || typeof data !== 'object') return;
+  sharedDoc.transact(() => {
+    const mapsMap = sharedDoc.getMap('battlemaps');
+    if (Array.isArray(data.maps)) {
+      data.maps.forEach((m) => {
+        if (!m || !m.id) return;
+        const norm = normalizeMap(m);
+        const cur = mapsMap.get(norm.id);
+        if (!cur || Number(norm.updatedAt || 0) >= Number(cur.updatedAt || 0)) {
+          mapsMap.set(norm.id, norm);
+        }
+      });
+    }
+    const tokMap = sharedDoc.getMap('battlemapTokens');
+    if (Array.isArray(data.tokens)) {
+      data.tokens.forEach((t) => {
+        if (!t || !t.id) return;
+        const norm = normalizeToken(t);
+        const cur = tokMap.get(norm.id);
+        if (!cur || Number(norm.updatedAt || 0) >= Number(cur.updatedAt || 0)) {
+          tokMap.set(norm.id, norm);
+        }
+      });
+    }
+    if (data.fog && typeof data.fog === 'object') {
+      const fogMap = sharedDoc.getMap('battlemapFog');
+      Object.entries(data.fog).forEach(([mapId, entry]) => {
+        if (!entry || !Array.isArray(entry.revealed)) return;
+        fogMap.set(mapId, { revealed: entry.revealed.filter((x) => typeof x === 'string').slice(0, MAX_FOG_CELLS) });
+      });
+    }
+    if (data.activeMapId && !sharedDoc.getMap('battlemapMeta').get('activeMapId')) {
+      sharedDoc.getMap('battlemapMeta').set('activeMapId', String(data.activeMapId));
+    }
+  }, 'snapshot-import');
+}

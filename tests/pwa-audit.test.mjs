@@ -1036,14 +1036,26 @@ test('19. Compendium tab rename, category summary grid, refresh & last-section p
     return { sandbox, elements, storage, sessionStore, scrollCalls, panelBody };
   };
 
-  // 1. Compendium alias, all 10 categories with exact counts, live search updates & collapse toggle
+  // 1. Compendium alias, collapsed-by-default pill strip between banner & search, expand to 10 cards, live search counts
   const sharedStorage = new Map();
   const app1 = await bootApp({ storage: sharedStorage });
   app1.sandbox.switchMainTab('compendium');
   assert.equal(vm.runInContext('state.activeTab', app1.sandbox), 'search', "switchMainTab('compendium') should alias to 'search'");
   const dbCounts = app1.sandbox.getCompendiumCategorySummary();
+  const collapsedHtml = app1.elements['app-main'].innerHTML;
+  assert.ok(collapsedHtml.includes('id="compendium-category-summary"'), 'Compendium view should render #compendium-category-summary');
+  assert.ok(collapsedHtml.includes('ui-pill-strip'), 'Compendium categories should start collapsed as a compact pill strip');
+  assert.ok(collapsedHtml.includes('Spells</span>'), 'Collapsed pill strip should still list categories');
+
+  const idxBanner = collapsedHtml.indexOf('ui-tab-banner');
+  const idxCats = collapsedHtml.indexOf('id="compendium-category-summary"');
+  const idxSearch = collapsedHtml.indexOf('id="global-search-input"');
+  const idxResults = collapsedHtml.indexOf('id="global-search-results"');
+  assert.ok(idxBanner > -1 && idxBanner < idxCats && idxCats < idxSearch && idxSearch < idxResults, 'Compendium layout must be Banner -> Categories -> Search -> Results');
+
+  // Expand category summary to verify all 10 cards with exact DB counts
+  app1.sandbox.toggleContainerCollapse('compendium_categories');
   const mainHtml = app1.elements['app-main'].innerHTML;
-  assert.ok(mainHtml.includes('id="compendium-category-summary"'), 'Compendium view should render #compendium-category-summary');
   for (const label of ['All Entries', 'Spells', 'Items &amp; Gear', 'Bestiary', 'Classes', 'Subclasses', 'Races', 'Feats', 'Backgrounds', 'Class Options']) {
     assert.ok(mainHtml.includes(label), `Compendium category summary should include "${label}"`);
   }
@@ -1061,7 +1073,7 @@ test('19. Compendium tab rename, category summary grid, refresh & last-section p
   assert.ok(app1.elements['compendium-category-summary'].innerHTML.includes('matches'), 'Summary header should show live match count while searching');
   assert.equal(JSON.parse(sharedStorage.get('dnd5e_companion_nav_state_v1')).globalSearchQuery, 'fire');
 
-  // Collapsing category summary shows compact pill strip with counts
+  // Re-collapsing category summary returns compact pill strip with counts
   app1.sandbox.toggleContainerCollapse('compendium_categories');
   assert.ok(app1.elements['app-main'].innerHTML.includes('ui-pill-strip'), 'Collapsed summary should render compact pill strip');
   assert.ok(app1.elements['app-main'].innerHTML.includes('Spells</span>'), 'Collapsed pill strip should still list categories');
@@ -1074,9 +1086,10 @@ test('19. Compendium tab rename, category summary grid, refresh & last-section p
   assert.ok(appReopenCompendium.elements['nav-search'].className.includes('is-active'), 'nav-search should be active immediately on reopen');
   assert.ok(appReopenCompendium.elements['app-main'].innerHTML.includes('Compendium Categories'), 'Reopened landing page should render Compendium');
 
-  // 3. Settings persists across cold reopen (no Library & Packs sub-tab), and legacy saved tab keys migrate cleanly
+  // 3. Settings persists across cold reopen (no Library & Packs sub-tab, no Local Browser Storage section), and legacy saved tab keys migrate cleanly
   appReopenCompendium.sandbox.openSettingsSyncSection();
   assert.ok(!appReopenCompendium.elements['app-main'].innerHTML.includes('Library &amp; Packs'), 'Settings tab should no longer display Library & Packs');
+  assert.ok(!appReopenCompendium.elements['app-main'].innerHTML.includes('Local Browser Storage'), 'Settings tab should no longer display Local Browser Storage');
   const appReopenSettings = await bootApp({ storage: sharedStorage, sessionStore: new Map() });
   assert.equal(vm.runInContext('state.activeTab', appReopenSettings.sandbox), 'settings');
   assert.ok(appReopenSettings.elements['nav-settings'].className.includes('is-active'), 'nav-settings should be active on reopen');

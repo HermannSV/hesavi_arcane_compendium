@@ -16,6 +16,20 @@ let _session = null;
 let _notifyTimer = null;
 let _unsubLocalChars = null;
 const _listeners = new Set();
+const _ephemeralListeners = new Set();
+const _blobListeners = new Set();
+
+function emitEphemeral(msg, peerId) {
+  for (const fn of _ephemeralListeners) {
+    try { fn(msg, peerId); } catch (_) {}
+  }
+}
+
+function emitBlob(info) {
+  for (const fn of _blobListeners) {
+    try { fn(info); } catch (_) {}
+  }
+}
 
 function notifyListeners() {
   if (_notifyTimer) return;
@@ -30,6 +44,46 @@ function notifyListeners() {
 export function subscribeSession(fn) {
   _listeners.add(fn);
   return () => _listeners.delete(fn);
+}
+
+export function subscribeEphemeral(fn) {
+  _ephemeralListeners.add(fn);
+  return () => _ephemeralListeners.delete(fn);
+}
+
+export function subscribeBlobs(fn) {
+  _blobListeners.add(fn);
+  return () => _blobListeners.delete(fn);
+}
+
+export function sendCampaignEphemeral(payload) {
+  if (!_session) return;
+  if (_session.room && typeof _session.room.sendEphemeral === 'function') {
+    _session.room.sendEphemeral(payload).catch(() => {});
+  }
+  if (_session.offline && typeof _session.offline.sendEphemeral === 'function') {
+    try { _session.offline.sendEphemeral(payload); } catch (_) {}
+  }
+}
+
+export function requestCampaignBlob(hash) {
+  if (!_session || !hash) return;
+  if (_session.room && typeof _session.room.requestBlob === 'function') {
+    _session.room.requestBlob(hash).catch(() => {});
+  }
+  if (_session.offline && typeof _session.offline.requestBlob === 'function') {
+    try { _session.offline.requestBlob(hash); } catch (_) {}
+  }
+}
+
+export function pushCampaignBlob(bytes, { hash, mime } = {}) {
+  if (!_session || !bytes) return;
+  if (_session.room && typeof _session.room.sendBlob === 'function') {
+    _session.room.sendBlob(bytes, { hash, mime }).catch(() => {});
+  }
+  if (_session.offline && typeof _session.offline.sendBlob === 'function') {
+    Promise.resolve(_session.offline.sendBlob(bytes, { hash, mime })).catch(() => {});
+  }
 }
 
 export function loadSavedCampaigns() {
@@ -226,6 +280,8 @@ export async function openCampaignSession(record, app, { autoConnect = true, per
       secret: updatedRec.roomCode,
       doc: docs.sharedDoc, // dmOnlyDoc is NEVER passed to any transport
       transportFactory,
+      onEphemeral: emitEphemeral,
+      onBlob: emitBlob,
       onStatus: ({ state, peerCount, text }) => {
         if (_session !== session) return;
         session.statusState = state;
@@ -256,6 +312,8 @@ export async function toggleSessionConnection(app, { transportFactory = null } =
       secret: _session.record.roomCode,
       doc: _session.sharedDoc,
       transportFactory,
+      onEphemeral: emitEphemeral,
+      onBlob: emitBlob,
       onStatus: ({ state, peerCount, text }) => {
         if (!_session) return;
         _session.statusState = state;
@@ -291,6 +349,8 @@ export async function startOfflineCampaignHost() {
   if (_session.offline) _session.offline.destroy();
   _session.offline = await createOfflineQrHost(_session.sharedDoc, {
     iceServers: [],
+    onEphemeral: emitEphemeral,
+    onBlob: emitBlob,
     onStatus: ({ state, text }) => {
       if (!_session) return;
       _session.statusState = state;
@@ -315,6 +375,8 @@ export async function joinOfflineCampaignOffer(offerCode) {
   if (_session.offline) _session.offline.destroy();
   _session.offline = await joinOfflineQrHost(String(offerCode || '').trim(), _session.sharedDoc, {
     iceServers: [],
+    onEphemeral: emitEphemeral,
+    onBlob: emitBlob,
     onStatus: ({ state, text }) => {
       if (!_session) return;
       _session.statusState = state;

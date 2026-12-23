@@ -65,6 +65,16 @@ let _activeScanner = null;
 let _notesSaveTimer = null;
 let _currentApp = null;
 let _heroMenuListenersBound = false;
+let _battlemapHandle = null;
+let _battlemapMounting = false;
+
+function destroyBattlemapHandle() {
+  _battlemapMounting = false;
+  if (_battlemapHandle) {
+    try { _battlemapHandle.destroy(); } catch (_) {}
+    _battlemapHandle = null;
+  }
+}
 
 function esc(str) {
   return String(str || '')
@@ -96,11 +106,20 @@ function parseHpNumber(raw, fallback = 10) {
 function rerenderIfMounted() {
   const root = document.getElementById('hesavi-campaign-root');
   if (!root || !_currentApp) return;
+  const sess = getActiveSession();
+  if (sess && sess.subTab === 'battlemap' && _battlemapHandle && root.querySelector('#hesavi-battlemap-root')) {
+    const pill = root.querySelector('#camp-live-status-pill');
+    if (pill) {
+      pill.textContent = sess.statusText;
+      pill.className = `hesavi-sync-pill ${statusPillClass(sess.statusState)}`;
+    }
+    _battlemapHandle.onSessionUpdate(sess);
+    return;
+  }
   const activeId = document.activeElement && document.activeElement.id;
   // Don't blow away focused textarea/search input on background CRDT updates
   if (activeId === 'camp-dm-notes' || activeId === 'camp-dm-mon-search') {
     const pill = root.querySelector('#camp-live-status-pill');
-    const sess = getActiveSession();
     if (pill && sess) {
       pill.textContent = sess.statusText;
       pill.className = `hesavi-sync-pill ${statusPillClass(sess.statusState)}`;
@@ -677,13 +696,16 @@ function renderActiveHubHtml(sess, app) {
       <!-- SUB-TABS -->
       <div class="flex flex-wrap gap-2">
         <button type="button" data-camp-subtab="overview" class="hesavi-subtab-btn ${sess.subTab === 'overview' ? 'is-active' : ''}">Overview</button>
+        <button type="button" data-camp-subtab="battlemap" class="hesavi-subtab-btn ${sess.subTab === 'battlemap' ? 'is-active' : ''}">Battlemap</button>
         <button type="button" data-camp-subtab="notes" class="hesavi-subtab-btn ${sess.subTab === 'notes' ? 'is-active' : ''}">Notes &amp; Loot</button>
         ${isDM ? `<button type="button" data-camp-subtab="dm" class="hesavi-subtab-btn ${sess.subTab === 'dm' ? 'is-active' : ''}">DM Screen</button>` : ''}
       </div>
 
-      ${sess.subTab === 'notes'
-        ? renderNotesLootSubTab(sess)
-        : (sess.subTab === 'dm' && isDM ? renderDmScreenSubTab(sess, app) : renderOverviewSubTab(sess, isDM, app))
+      ${sess.subTab === 'battlemap'
+        ? `<div id="hesavi-battlemap-root"><div class="ddb-card p-6 text-center text-xs text-slate-400">Loading Battlemap...</div></div>`
+        : (sess.subTab === 'notes'
+          ? renderNotesLootSubTab(sess)
+          : (sess.subTab === 'dm' && isDM ? renderDmScreenSubTab(sess, app) : renderOverviewSubTab(sess, isDM, app)))
       }
     </div>
   `;
@@ -777,6 +799,7 @@ function bindActiveEvents(root, sess, app) {
 
   root.querySelector('#camp-back-btn')?.addEventListener('click', async () => {
     if (_activeScanner) { _activeScanner.stop(); _activeScanner = null; viewState.scanning = false; }
+    destroyBattlemapHandle();
     await closeCampaignSession({ clearActiveKey: true });
     renderCampaignRoot(root, app);
   });
@@ -1096,12 +1119,35 @@ function bindActiveEvents(root, sess, app) {
 function renderCampaignRoot(root, app) {
   const sess = getActiveSession();
   if (!sess) {
+    destroyBattlemapHandle();
     root.innerHTML = renderLobbyHtml(app);
     bindLobbyEvents(root, app);
     return;
   }
+  destroyBattlemapHandle();
   root.innerHTML = renderActiveHubHtml(sess, app);
   bindActiveEvents(root, sess, app);
+  if (sess.subTab === 'battlemap') {
+    const bmRoot = root.querySelector('#hesavi-battlemap-root');
+    if (bmRoot && !_battlemapHandle && !_battlemapMounting) {
+      _battlemapMounting = true;
+      import('../battlemap/battlemap-view.js')
+        .then((mod) => {
+          _battlemapMounting = false;
+          const liveSess = getActiveSession();
+          const curBmRoot = document.getElementById('hesavi-battlemap-root');
+          if (!liveSess || liveSess.subTab !== 'battlemap' || !curBmRoot) return;
+          _battlemapHandle = mod.mountBattlemapView(curBmRoot, liveSess, app);
+        })
+        .catch((err) => {
+          _battlemapMounting = false;
+          const curBmRoot = document.getElementById('hesavi-battlemap-root');
+          if (curBmRoot) {
+            curBmRoot.innerHTML = `<div class="ddb-card p-4 text-xs text-rose-300">Failed to load Battlemap: ${esc(err && err.message ? err.message : err)}</div>`;
+          }
+        });
+    }
+  }
 }
 
 export async function mountCampaignHub(root, app) {

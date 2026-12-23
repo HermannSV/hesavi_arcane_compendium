@@ -9,7 +9,7 @@ import {
 import { connectP2PRoom } from '../src/sync/p2p-transport.js';
 import { bindDataChannelToDoc, compressSdp, decompressSdp, renderQrSvg } from '../src/sync/offline-qr-transport.js';
 import { decodeSnapshotBytes, encodeSnapshotBytes } from '../src/sync/snapshot-file.js';
-import { getBlob, hasBlob, putBlob, sha256Bytes } from '../src/sync/blob-cache.js';
+import { deleteBlob, getBlob, hasBlob, listBlobMeta, putBlob, sha256Bytes } from '../src/sync/blob-cache.js';
 import {
   P2P_SYNC_STORAGE_KEY,
   loadP2PSyncConfig,
@@ -192,7 +192,7 @@ test('4. Snapshot file gzip round-trip and invalid magic rejection', async () =>
   await assert.rejects(() => decodeSnapshotBytes(badBytes));
 });
 
-test('5. SHA-256 content-addressed blob cache put/get/has round-trip', async () => {
+test('5. SHA-256 content-addressed blob cache put/get/has/listBlobMeta/deleteBlob round-trip', async () => {
   const payload = new TextEncoder().encode('fake-battlemap-webp-bytes');
   const expected = await sha256Bytes(payload);
   assert.equal(await hasBlob(expected), false);
@@ -203,6 +203,16 @@ test('5. SHA-256 content-addressed blob cache put/get/has round-trip', async () 
   assert.equal(record.mime, 'image/webp');
   assert.equal(new TextDecoder().decode(record.data), 'fake-battlemap-webp-bytes');
   assert.equal(await getBlob('not-a-hash'), null);
+
+  const meta = await listBlobMeta();
+  assert.ok(meta.totalBytes >= payload.byteLength);
+  const entry = meta.items.find((it) => it.hash === expected);
+  assert.ok(entry && entry.mime === 'image/webp' && entry.size === payload.byteLength);
+  assert.equal('data' in entry, false, 'listBlobMeta must not return raw Uint8Array payloads');
+
+  assert.equal(await deleteBlob('not-a-hash'), false);
+  assert.equal(await deleteBlob(expected), true);
+  assert.equal(await hasBlob(expected), false);
 });
 
 test('6. Live post-connect P2P push propagates HP edits, persists config, resumes on reload, and stops cleanly', async () => {
@@ -334,6 +344,56 @@ test('7. bindDataChannelToDoc handles already-open channels and syncs live post-
   chA.onclose();
   assert.equal(statusA.state, 'idle');
 
+  unbindA();
+  unbindB();
+  docA.destroy();
+  docB.destroy();
+});
+
+test('8. bindDataChannelToDoc supports ephemeral pings and multi-chunk (>14KB) SHA-256 blob transfers', async () => {
+  const createChannelPair = () => {
+    const a = { readyState: 'open', binaryType: '', bufferedAmount: 0, onopen: null, onmessage: null, onclose: null, onerror: null };
+    const b = { readyState: 'open', binaryType: '', bufferedAmount: 0, onopen: null, onmessage: null, onclose: null, onerror: null };
+    a.send = (data) => { if (b.onmessage) b.onmessage({ data }); };
+    b.send = (data) => { if (a.onmessage) a.onmessage({ data }); };
+    return [a, b];
+  };
+
+  const docA = new Y.Doc();
+  const docB = new Y.Doc();
+  const [chA, chB] = createChannelPair();
+
+  const pings = [];
+  const blobs = [];
+  const unbindA = bindDataChannelToDoc(chA, docA, () => {});
+  const unbindB = bindDataChannelToDoc(chB, docB, () => {}, {
+    onEphemeral: (msg) => pings.push(msg),
+    onBlob: (info) => blobs.push(info)
+  });
+
+  // Ephemeral ping
+  unbindA.sendEphemeral({ kind: 'vtt-ping', mapId: 'm1', x: 120, y: 240, actor: 'DM' });
+  assert.equal(pings.length, 1);
+  assert.equal(pings[0].kind, 'vtt-ping');
+  assert.equal(pings[0].x, 120);
+
+  // Multi-chunk blob (> 14000 bytes => 3 chunks)
+  const bigBytes = new Uint8Array(32000);
+  for (let i = 0; i < bigBytes.length; i++) bigBytes[i] = (i * 31) % 256;
+  const expectedHash = await putBlob(bigBytes, 'image/webp');
+
+  await unbindA.sendBlob(bigBytes, { hash: expectedHash, mime: 'image/webp' });
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(blobs.length, 1, 'Receiver should assemble all chunks and fire onBlob');
+  assert.equal(blobs[0].hash, expectedHash);
+  assert.equal(blobs[0].size, 32000);
+
+  // Requesting an existing blob triggers chunked transfer back
+  unbindB.requestBlob(expectedHash);
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(blobs.length, 2, 'requestBlob should trigger chunked reply');
+
+  await deleteBlob(expectedHash);
   unbindA();
   unbindB();
   docA.destroy();

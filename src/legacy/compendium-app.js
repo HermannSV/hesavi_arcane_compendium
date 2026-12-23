@@ -233,7 +233,7 @@ const state = {
   expandedCompendium: {},
   expandedSubItems: {},
   collapsedContainers: {
-    compendium_categories: false,
+    compendium_categories: true,
     lib_sourcebooks: false,
     lib_homebrew: false,
     lib_categories: false,
@@ -11914,6 +11914,8 @@ function renderSearchTab(opts) {
         `
       })}
 
+      ${inDrawer ? '' : `<div id="compendium-category-summary">${renderCompendiumCategorySummaryHtml(false)}</div>`}
+
       <!-- UNIFIED SEARCH BAR + ON-DEMAND FILTERS -->
       <div class="ddb-card ${inDrawer ? 'p-3' : 'p-3 sm:p-3.5'} space-y-2.5">
 
@@ -11969,8 +11971,6 @@ function renderSearchTab(opts) {
           </div>
         ` : ''}
       </div>
-
-      ${inDrawer ? '' : `<div id="compendium-category-summary">${renderCompendiumCategorySummaryHtml(false)}</div>`}
 
       <div id="global-search-results" class="space-y-2">
         ${renderGlobalSearchResults()}
@@ -21382,7 +21382,7 @@ function openSettingsSyncSection() {
 
 function renderSettingsTab() {
   const _ht = document.getElementById('header-title'); if (_ht) _ht.textContent = 'Settings';
-  const _hs = document.getElementById('header-subtitle'); if (_hs) _hs.textContent = 'Cross-device sync, themes & local storage';
+  const _hs = document.getElementById('header-subtitle'); if (_hs) _hs.textContent = 'Cross-device sync & visual themes';
 
   const t = Object.assign({}, DEFAULT_APP_THEME, state.theme || {});
 
@@ -21397,10 +21397,6 @@ function renderSettingsTab() {
     { key: 'mutedTextColor', label: 'Muted Font', desc: 'Metadata & subtitles' }
   ];
 
-  if (!state.storageEstimate || !state.storageEstimate.loaded) {
-    setTimeout(() => refreshStorageEstimate(), 10);
-  }
-
   const syncCollapsed = isContainerCollapsed('settings_sync');
   const themeCollapsed = isContainerCollapsed('settings_theme');
   const customColorsCollapsed = isContainerCollapsed('settings_theme_custom_colors');
@@ -21408,9 +21404,9 @@ function renderSettingsTab() {
   return `
     <div class="space-y-4">
       ${renderTabIntroBannerHtml({
-        eyebrow: 'Sync, Theme & Storage',
+        eyebrow: 'Sync & Appearance',
         title: 'Settings',
-        description: 'Pair devices with zero-server P2P sync or offline QR codes, customize your theme, and manage local browser storage.'
+        description: 'Pair devices with zero-server P2P sync or offline QR codes, and customize your app theme.'
       })}
       <!-- 1. ARCANE VAULT SYNC (SUMMARY-OPEN) -->
       <div id="settings-sync-section" class="ddb-card overflow-hidden">
@@ -21490,11 +21486,6 @@ function renderSettingsTab() {
             </div>
           </div>
         `}
-      </div>
-
-      <!-- 3. LOCAL BROWSER STORAGE (COMPACT 1-BAR METER + DETAILS ON DEMAND) -->
-      <div id="settings-storage-meter-slot">
-        ${renderStorageUsageMeterHtml()}
       </div>
     </div>
   `;
@@ -22439,7 +22430,10 @@ function initMobileSwipeNavigation() {
     let cur = el;
     while (cur && cur !== document.body) {
       const tag = (cur.tagName || '').toUpperCase();
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || cur.isContentEditable) {
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'CANVAS' || cur.isContentEditable) {
+        return true;
+      }
+      if (cur.classList && (cur.classList.contains('hesavi-vtt-canvas-wrap') || cur.classList.contains('hesavi-vtt-fullscreen'))) {
         return true;
       }
       const style = window.getComputedStyle ? window.getComputedStyle(cur) : null;
@@ -22452,7 +22446,7 @@ function initMobileSwipeNavigation() {
   };
 
   document.addEventListener('touchstart', (e) => {
-    if (state.searchDrawerOpen) {
+    if (state.searchDrawerOpen || state.campaignDrawer || state.sourcebooksModalOpen) {
       ignoreSwipe = true;
       return;
     }

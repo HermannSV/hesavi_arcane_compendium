@@ -1,4 +1,5 @@
 import { decodeSnapshotBytes, encodeSnapshotBytes } from '../../sync/snapshot-file.js';
+import { exportBattlemapSnapshotData, importBattlemapSnapshotData } from '../battlemap/battlemap-model.js';
 
 export const MAX_DICE_FEED = 50;
 export const MAX_ROSTER_AVATAR_BYTES = 45000;
@@ -418,7 +419,8 @@ export function exportCampaignSnapshotData(sharedDoc) {
     initiative: getInitiativeState(sharedDoc),
     quests: getSharedList(sharedDoc, 'quests'),
     partyLoot: getSharedList(sharedDoc, 'partyLoot'),
-    notes: getSharedList(sharedDoc, 'notes')
+    notes: getSharedList(sharedDoc, 'notes'),
+    battlemap: exportBattlemapSnapshotData(sharedDoc)
   };
 }
 
@@ -462,6 +464,9 @@ export function importCampaignSnapshotData(sharedDoc, snap) {
         .slice(0, MAX_DICE_FEED);
       if (feed.length > 0) feed.delete(0, feed.length);
       if (merged.length > 0) feed.insert(0, merged);
+    }
+    if (snap.battlemap && typeof snap.battlemap === 'object') {
+      importBattlemapSnapshotData(sharedDoc, snap.battlemap);
     }
   }, 'snapshot-import');
 }

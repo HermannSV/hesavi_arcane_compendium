@@ -90,3 +90,56 @@ export async function hasBlob(hash) {
     }
   });
 }
+
+export async function deleteBlob(hash) {
+  const clean = String(hash || '').trim().toLowerCase();
+  if (!/^[a-f0-9]{64}$/.test(clean)) return false;
+  const db = await openBlobDb();
+  if (!db) {
+    return _memoryStore.delete(clean);
+  }
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      const req = tx.objectStore(STORE_NAME).delete(clean);
+      req.onsuccess = () => resolve(true);
+      req.onerror = () => resolve(false);
+    } catch (_) {
+      resolve(false);
+    }
+  });
+}
+
+export async function listBlobMeta() {
+  const normalize = (recs) => {
+    const items = [];
+    let totalBytes = 0;
+    for (const r of recs) {
+      if (!r || !r.hash) continue;
+      const size = Number(r.size || (r.data && r.data.byteLength) || 0);
+      totalBytes += size;
+      items.push({
+        hash: String(r.hash),
+        mime: String(r.mime || 'application/octet-stream'),
+        size,
+        savedAt: Number(r.savedAt || 0)
+      });
+    }
+    items.sort((a, b) => b.savedAt - a.savedAt);
+    return { items, totalBytes };
+  };
+
+  const db = await openBlobDb();
+  if (!db) return normalize(_memoryStore.values());
+
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(STORE_NAME, 'readonly');
+      const req = tx.objectStore(STORE_NAME).getAll();
+      req.onsuccess = () => resolve(normalize(Array.isArray(req.result) ? req.result : []));
+      req.onerror = () => resolve({ items: [], totalBytes: 0 });
+    } catch (_) {
+      resolve({ items: [], totalBytes: 0 });
+    }
+  });
+}

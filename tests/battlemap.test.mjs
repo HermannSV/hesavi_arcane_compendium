@@ -1,0 +1,239 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as Y from 'yjs';
+import { openCampaignDocs } from '../src/sync/crdt-store.js';
+import { connectP2PRoom } from '../src/sync/p2p-transport.js';
+import { putBlob, getBlob, sha256Bytes } from '../src/sync/blob-cache.js';
+import {
+  computeGridDistanceFeet,
+  deleteBattlemap,
+  deleteBattlemapToken,
+  getActiveBattlemapId,
+  getBattlemaps,
+  getFogRevealedSet,
+  getMapGridDimensions,
+  getTokensForMap,
+  hideBattlemapToken,
+  moveBattlemapToken,
+  paintFogCells,
+  revealBattlemapToken,
+  setActiveBattlemapId,
+  setAllFog,
+  snapToGrid,
+  syncBattlemapTokenVitals,
+  upsertBattlemap,
+  upsertBattlemapToken
+} from '../src/features/battlemap/battlemap-model.js';
+import { formatBytes, getBattlemapStorageSummary } from '../src/features/battlemap/battlemap-assets.js';
+import { exportCampaignSnapshotData, importCampaignSnapshotData } from '../src/features/campaign/campaign-model.js';
+
+function createMockP2PNetwork() {
+  const peers = new Map();
+  const makeTransportFactory = (peerId) => () => {
+    const entry = { actions: new Map(), joinHandlers: [], leaveHandlers: [], errHandlers: [] };
+    peers.set(peerId, entry);
+    return {
+      makeAction(ns) {
+        if (!entry.actions.has(ns)) entry.actions.set(ns, { handlers: [] });
+        const slot = entry.actions.get(ns);
+        return {
+          send: async (data, opts = {}) => {
+            const targets = opts && opts.target
+              ? (Array.isArray(opts.target) ? opts.target : [opts.target])
+              : Array.from(peers.keys()).filter((id) => id !== peerId);
+            for (const tid of targets) {
+              const dest = peers.get(tid);
+              const destSlot = dest && dest.actions.get(ns);
+              if (destSlot) {
+                for (const h of destSlot.handlers) {
+                  await h(data, { peerId, userId: peerId, metadata: opts && opts.metadata });
+                }
+              }
+            }
+          },
+          onMessage: (fn) => {
+            slot.handlers.push(fn);
+            return () => { slot.handlers = slot.handlers.filter((x) => x !== fn); };
+          }
+        };
+      },
+      onPeerJoin: (fn) => { entry.joinHandlers.push(fn); return () => {}; },
+      onPeerLeave: (fn) => { entry.leaveHandlers.push(fn); return () => {}; },
+      onError: (fn) => { entry.errHandlers.push(fn); return () => {}; },
+      leave: async () => { peers.delete(peerId); }
+    };
+  };
+  const connectAll = () => {
+    const ids = Array.from(peers.keys());
+    for (const a of ids) {
+      for (const b of ids) {
+        if (a !== b) peers.get(a).joinHandlers.forEach((fn) => fn({ peerId: b, userId: b }));
+      }
+    }
+  };
+  return { makeTransportFactory, connectAll };
+}
+
+test('1. Battlemap CRUD, grid math, snapToGrid, and 5e distance calculation', () => {
+  const { sharedDoc, dmOnlyDoc } = openCampaignDocs('bm-grid', { isDM: true, persist: false });
+
+  const m1 = upsertBattlemap(sharedDoc, { id: 'map_1', name: 'Goblin Cave', width: 1400, height: 1050, gridSize: 70 });
+  assert.equal(getActiveBattlemapId(sharedDoc), 'map_1');
+  assert.deepEqual(getMapGridDimensions(m1), { cols: 20, rows: 15 });
+
+  const snapped = snapToGrid(110, 120, m1, 1, true);
+  assert.deepEqual(snapped, { x: 105, y: 105 });
+  const largeSnap = snapToGrid(145, 145, m1, 2, true);
+  assert.deepEqual(largeSnap, { x: 140, y: 140 });
+  assert.deepEqual(snapToGrid(110, 120, m1, 1, false), { x: 110, y: 120 });
+
+  // 5e Chebyshev distance: dx=3, dy=4 => 4 squares = 20 ft; Euclidean = 25 ft
+  assert.deepEqual(computeGridDistanceFeet(0, 0, 3, 4, 5), { squares: 4, feet: 20, euclideanFeet: 25 });
+  assert.deepEqual(computeGridDistanceFeet(1, 2, 4, 2, 10), { squares: 3, feet: 30, euclideanFeet: 30 });
+
+  upsertBattlemap(sharedDoc, { id: 'map_2', name: 'Tavern', blobHash: 'a'.repeat(64) });
+  setActiveBattlemapId(sharedDoc, 'map_2');
+  const res = deleteBattlemap(sharedDoc, dmOnlyDoc, 'map_2');
+  assert.equal(res.deletedMap.id, 'map_2');
+  assert.equal(res.stillReferencedHash, false);
+  assert.equal(getActiveBattlemapId(sharedDoc), 'map_1');
+  assert.equal(getBattlemaps(sharedDoc).length, 1);
+});
+
+test('2. Dual-doc DM-only hidden token isolation emits 0 bytes on sharedDoc', () => {
+  const { sharedDoc, dmOnlyDoc } = openCampaignDocs('bm-sec', { isDM: true, persist: false });
+  const map = upsertBattlemap(sharedDoc, { id: 'map_sec', name: 'Ambush Pass' });
+
+  let sharedEmits = 0;
+  sharedDoc.on('update', () => { sharedEmits++; });
+
+  const hidden = upsertBattlemapToken(sharedDoc, dmOnlyDoc, {
+    id: 'tok_ambush', mapId: map.id, name: 'Assassin', x: 200, y: 300, type: 'npc', hp: 78, maxHp: 78
+  }, { hidden: true });
+  assert.equal(hidden.isHidden, true);
+  moveBattlemapToken(sharedDoc, dmOnlyDoc, 'tok_ambush', 350, 420);
+  assert.equal(sharedEmits, 0, 'Hidden token creation & moves must emit ZERO updates on sharedDoc');
+
+  assert.equal(getTokensForMap(sharedDoc, dmOnlyDoc, map.id, false).length, 0, 'Players must not see hidden tokens');
+  assert.equal(getTokensForMap(sharedDoc, dmOnlyDoc, map.id, true).length, 1, 'DM must see hidden tokens');
+
+  // Reveal pushes to sharedDoc
+  revealBattlemapToken(dmOnlyDoc, sharedDoc, 'tok_ambush');
+  assert.ok(sharedEmits > 0, 'Revealing token must emit to sharedDoc');
+  const playerVisible = getTokensForMap(sharedDoc, dmOnlyDoc, map.id, false);
+  assert.equal(playerVisible.length, 1);
+  assert.equal(playerVisible[0].isHidden, false);
+  assert.equal(playerVisible[0].x, 350);
+
+  // Hide removes from sharedDoc back to dmOnlyDoc
+  hideBattlemapToken(dmOnlyDoc, sharedDoc, 'tok_ambush');
+  assert.equal(getTokensForMap(sharedDoc, dmOnlyDoc, map.id, false).length, 0);
+  assert.equal(getTokensForMap(sharedDoc, dmOnlyDoc, map.id, true).length, 1);
+
+  deleteBattlemapToken(sharedDoc, dmOnlyDoc, 'tok_ambush');
+  assert.equal(getTokensForMap(sharedDoc, dmOnlyDoc, map.id, true).length, 0);
+});
+
+test('3. Two-peer P2P Battlemap sync: maps, token moves, Fog of War, blob transfer, and ephemeral pings', async () => {
+  const net = createMockP2PNetwork();
+  const dmDocs = openCampaignDocs('bm-p2p', { isDM: true, persist: false });
+  const plDocs = openCampaignDocs('bm-p2p', { isDM: false, persist: false });
+
+  const pingsReceived = [];
+  const blobsReceived = [];
+  const dmRoom = connectP2PRoom({
+    roomId: 'camp-bm-p2p', secret: 'bm-p2p', doc: dmDocs.sharedDoc,
+    transportFactory: net.makeTransportFactory('dm')
+  });
+  const plRoom = connectP2PRoom({
+    roomId: 'camp-bm-p2p', secret: 'bm-p2p', doc: plDocs.sharedDoc,
+    transportFactory: net.makeTransportFactory('pl'),
+    onEphemeral: (msg) => pingsReceived.push(msg),
+    onBlob: (info) => blobsReceived.push(info)
+  });
+  net.connectAll();
+  await new Promise((r) => setTimeout(r, 25));
+
+  const mapBytes = new TextEncoder().encode('fake-webp-map-bytes-123456');
+  const mapHash = await putBlob(mapBytes, 'image/webp');
+  const map = upsertBattlemap(dmDocs.sharedDoc, { id: 'm_p2p', name: 'Cragmaw', blobHash: mapHash, mime: 'image/webp', blobSize: mapBytes.byteLength, fogEnabled: true });
+  paintFogCells(dmDocs.sharedDoc, map.id, ['0,0', '1,0', '1,1'], 'reveal');
+  const tok = upsertBattlemapToken(dmDocs.sharedDoc, dmDocs.dmOnlyDoc, { id: 't_pc', mapId: map.id, name: 'Lyra', x: 105, y: 105, type: 'pc' });
+  await new Promise((r) => setTimeout(r, 25));
+
+  assert.equal(getBattlemaps(plDocs.sharedDoc).length, 1);
+  assert.deepEqual(Array.from(getFogRevealedSet(plDocs.sharedDoc, map.id)).sort(), ['0,0', '1,0', '1,1']);
+  assert.equal(getTokensForMap(plDocs.sharedDoc, null, map.id, false)[0].name, 'Lyra');
+
+  // Move token & paint hide fog cell
+  moveBattlemapToken(dmDocs.sharedDoc, dmDocs.dmOnlyDoc, tok.id, 245, 175);
+  paintFogCells(dmDocs.sharedDoc, map.id, ['1,1'], 'hide');
+  await new Promise((r) => setTimeout(r, 25));
+  assert.equal(getTokensForMap(plDocs.sharedDoc, null, map.id, false)[0].x, 245);
+  assert.equal(getFogRevealedSet(plDocs.sharedDoc, map.id).has('1,1'), false);
+
+  // Set all fog reveal/cover
+  setAllFog(dmDocs.sharedDoc, map.id, 3, 2, true);
+  assert.equal(getFogRevealedSet(dmDocs.sharedDoc, map.id).size, 6);
+  setAllFog(dmDocs.sharedDoc, map.id, 3, 2, false);
+  assert.equal(getFogRevealedSet(dmDocs.sharedDoc, map.id).size, 0);
+
+  // Player requests blob by hash & receives verified bytes
+  await plRoom.requestBlob(mapHash);
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(blobsReceived.length, 1);
+  assert.equal(blobsReceived[0].hash, await sha256Bytes(mapBytes));
+  assert.equal(new TextDecoder().decode((await getBlob(mapHash)).data), 'fake-webp-map-bytes-123456');
+
+  // Ephemeral ping
+  await dmRoom.sendEphemeral({ kind: 'vtt-ping', mapId: map.id, x: 300, y: 200, actor: 'DM' });
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(pingsReceived.length, 1);
+  assert.equal(pingsReceived[0].x, 300);
+
+  await dmRoom.destroy();
+  await plRoom.destroy();
+  await dmDocs.destroy();
+  await plDocs.destroy();
+});
+
+test('4. Live vitals sync, storage summary formatting, and snapshot export excludes hidden tokens', async () => {
+  const tok = { id: 't1', charId: 'pc_1', initId: 'init_1', hp: 10, maxHp: 20, avatarDataUrl: '' };
+  const hydrated = syncBattlemapTokenVitals(
+    tok,
+    new Map([['pc_1', { hp: 33, maxHp: 40, ac: 17, avatarDataUrl: 'data:image/webp;base64,ABC', conditions: ['Blessed'] }]]),
+    new Map([['init_1', { hp: 5, maxHp: 20, ac: 12 }]])
+  );
+  assert.equal(hydrated.hp, 33);
+  assert.equal(hydrated.maxHp, 40);
+  assert.equal(hydrated.ac, 17);
+  assert.equal(hydrated.avatarDataUrl, 'data:image/webp;base64,ABC');
+  assert.deepEqual(hydrated.conditions, ['Blessed']);
+
+  assert.equal(formatBytes(512), '512 B');
+  assert.equal(formatBytes(2048), '2.0 KB');
+  assert.equal(formatBytes(1024 * 1024 * 1.5), '1.50 MB');
+  const sum = await getBattlemapStorageSummary([]);
+  assert.equal(typeof sum.vttBytes, 'number');
+  assert.equal(typeof sum.vttCount, 'number');
+
+  // Snapshot export includes shared battlemap data and omits dmOnlyDoc hidden tokens
+  const dm = openCampaignDocs('bm-snap', { isDM: true, persist: false });
+  const m = upsertBattlemap(dm.sharedDoc, { id: 'm_snap', name: 'Keep' });
+  upsertBattlemapToken(dm.sharedDoc, dm.dmOnlyDoc, { id: 'pub_tok', mapId: m.id, name: 'Scout', x: 50, y: 50 });
+  upsertBattlemapToken(dm.sharedDoc, dm.dmOnlyDoc, { id: 'sec_tok', mapId: m.id, name: 'Secret Mimic', x: 90, y: 90 }, { hidden: true });
+  paintFogCells(dm.sharedDoc, m.id, ['0,0'], 'reveal');
+
+  const snap = exportCampaignSnapshotData(dm.sharedDoc);
+  assert.equal(snap.battlemap.maps.length, 1);
+  assert.equal(snap.battlemap.tokens.length, 1);
+  assert.equal(snap.battlemap.tokens[0].name, 'Scout');
+  assert.ok(!JSON.stringify(snap).includes('Secret Mimic'));
+
+  const target = new Y.Doc();
+  importCampaignSnapshotData(target, snap);
+  assert.equal(getBattlemaps(target)[0].name, 'Keep');
+  assert.equal(getTokensForMap(target, null, m.id, false).length, 1);
+  assert.equal(getFogRevealedSet(target, m.id).has('0,0'), true);
+  await dm.destroy();
+});

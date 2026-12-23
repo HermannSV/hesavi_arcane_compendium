@@ -1,0 +1,1320 @@
+import { deleteBlob, getBlob } from '../../sync/blob-cache.js';
+import { getInitiativeState, getPartyRoster, updateInitiativeHp } from '../campaign/campaign-model.js';
+import {
+  pushCampaignBlob,
+  requestCampaignBlob,
+  sendCampaignEphemeral,
+  subscribeBlobs,
+  subscribeEphemeral
+} from '../campaign/campaign-session.js';
+import { compressBattlemapImage, formatBytes, getBattlemapStorageSummary } from './battlemap-assets.js';
+import {
+  computeGridDistanceFeet,
+  deleteBattlemap,
+  deleteBattlemapToken,
+  getActiveBattlemapId,
+  getBattlemapById,
+  getBattlemaps,
+  getFogRevealedSet,
+  getMapGridDimensions,
+  getTokensForMap,
+  hideBattlemapToken,
+  moveBattlemapToken,
+  paintFogCells,
+  revealBattlemapToken,
+  setActiveBattlemapId,
+  setAllFog,
+  snapToGrid,
+  syncBattlemapTokenVitals,
+  upsertBattlemap,
+  upsertBattlemapToken
+} from './battlemap-model.js';
+
+const TOKEN_COLORS = ['#38bdf8', '#f43f5e', '#10b981', '#f59e0b', '#a855f7', '#eab308', '#94a3b8'];
+const PING_DURATION_MS = 1800;
+
+function esc(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function safeImgSrc(url) {
+  const s = String(url || '').trim();
+  return /^(data:image\/(png|jpeg|jpg|webp|gif);base64,|blob:)/i.test(s) ? s : '';
+}
+
+export function mountBattlemapView(container, initialSess, app) {
+  let sess = initialSess;
+  const isDM = Boolean(sess && sess.record && sess.record.role === 'dm');
+  const initialMaps = getBattlemaps(sess.sharedDoc);
+
+  const ui = {
+    tool: 'move', // 'move' | 'ruler' | 'ping' | 'fog-reveal' | 'fog-hide'
+    snap: true,
+    showLocalGrid: true,
+    fullscreen: false,
+    drawer: initialMaps.length === 0 ? 'assets' : null, // 'assets' | 'tokens' | 'grid' | null
+    selectedTokenId: null,
+    spawnHidden: false,
+    spawnType: isDM ? 'npc' : 'pc',
+    spawnSize: 1,
+    spawnColor: isDM ? '#f43f5e' : '#38bdf8',
+    spawnName: '',
+    uploading: false,
+    storageSummary: null
+  };
+
+  const cam = { x: 0, y: 0, zoom: 1, initializedForMapId: '' };
+  const imgCache = new Map(); // hash -> { img, url, loading, failed }
+  const avatarImgCache = new Map(); // dataUrl -> HTMLImageElement
+  const pendingRequests = new Map(); // hash -> ts
+  let lastPeerCount = Number(sess.peerCount || 0);
+  let pings = []; // { x, y, color, actor, startedAt }
+  let pingRaf = null;
+  let drawPending = false;
+  let destroyed = false;
+
+  // Pointer interaction state
+  const activePointers = new Map(); // pointerId -> { x, y }
+  let dragMode = null; // 'token' | 'pan' | 'ruler' | 'fog' | 'pinch'
+  let dragTokenId = null;
+  let dragStartScreen = { x: 0, y: 0 };
+  let dragStartCam = { x: 0, y: 0, zoom: 1 };
+  let dragTokenOffset = { x: 0, y: 0 };
+  let dragTokenPreview = null; // { id, x, y }
+  let lastSyncMoveAt = 0;
+  let ruler = null; // { x1, y1, x2, y2 }
+  let fogBrushSet = new Set();
+  let pinchStartDist = 0;
+  let pinchStartZoom = 1;
+  let pinchWorldCenter = { x: 0, y: 0 };
+
+  // Build static outer shell once so canvas stays mounted across CRDT updates
+  container.innerHTML = `
+    <div id="vtt-shell" class="hesavi-vtt-shell">
+      <div id="vtt-toolbar" class="flex flex-wrap items-center gap-1.5"></div>
+      <div id="vtt-drawer" class="empty:hidden"></div>
+      <div id="vtt-token-bar" class="empty:hidden"></div>
+      <div id="vtt-canvas-wrap" class="hesavi-vtt-canvas-wrap">
+        <canvas id="vtt-canvas" class="hesavi-vtt-canvas"></canvas>
+        <div id="vtt-badge-tl" class="hesavi-vtt-overlay-badge top-2 left-2 hidden"></div>
+        <div id="vtt-badge-br" class="hesavi-vtt-overlay-badge bottom-2 right-2 ui-num">100%</div>
+      </div>
+    </div>
+  `;
+
+  const shellEl = container.querySelector('#vtt-shell');
+  const toolbarEl = container.querySelector('#vtt-toolbar');
+  const drawerEl = container.querySelector('#vtt-drawer');
+  const tokenBarEl = container.querySelector('#vtt-token-bar');
+  const wrapEl = container.querySelector('#vtt-canvas-wrap');
+  const canvasEl = container.querySelector('#vtt-canvas');
+  const badgeTlEl = container.querySelector('#vtt-badge-tl');
+  const badgeBrEl = container.querySelector('#vtt-badge-br');
+  const ctx = canvasEl ? canvasEl.getContext('2d') : null;
+
+  function toast(msg) {
+    if (app && typeof app.showStatusToast === 'function') app.showStatusToast(msg);
+  }
+
+  function getActiveMap() {
+    const id = getActiveBattlemapId(sess.sharedDoc);
+    const found = id ? getBattlemapById(sess.sharedDoc, id) : null;
+    if (found) return found;
+    return getBattlemaps(sess.sharedDoc)[0] || null;
+  }
+
+  function getHydratedTokens(map) {
+    if (!map) return [];
+    const rosterById = new Map(getPartyRoster(sess.sharedDoc).map((c) => [c.id, c]));
+    const initState = getInitiativeState(sess.sharedDoc);
+    const initById = new Map(initState.entries.map((e) => [e.id, e]));
+    const activeTurnEntry = initState.entries[initState.activeIndex] || null;
+    return getTokensForMap(sess.sharedDoc, sess.dmOnlyDoc, map.id, isDM).map((t) => {
+      const h = syncBattlemapTokenVitals(t, rosterById, initById);
+      h.isActiveTurn = Boolean(activeTurnEntry && ((t.initId && t.initId === activeTurnEntry.id) || (t.charId && t.charId === activeTurnEntry.charId)));
+      return h;
+    });
+  }
+
+  function screenToWorld(sx, sy) {
+    return { x: (sx - cam.x) / cam.zoom, y: (sy - cam.y) / cam.zoom };
+  }
+
+  function fitCameraToMap(map) {
+    if (!wrapEl) return;
+    const vw = Math.max(100, wrapEl.clientWidth || 640);
+    const vh = Math.max(100, wrapEl.clientHeight || 420);
+    const mw = map ? map.width : 1400;
+    const mh = map ? map.height : 1050;
+    const zoom = Math.max(0.15, Math.min(2.5, Math.min((vw - 24) / mw, (vh - 24) / mh)));
+    cam.zoom = zoom;
+    cam.x = (vw - mw * zoom) / 2;
+    cam.y = (vh - mh * zoom) / 2;
+    cam.initializedForMapId = map ? map.id : '';
+    scheduleDraw();
+  }
+
+  async function refreshStorage() {
+    ui.storageSummary = await getBattlemapStorageSummary(getBattlemaps(sess.sharedDoc));
+    if (!destroyed) renderChrome();
+  }
+
+  function ensureMapBlob(map, forceRequest = false) {
+    if (!map || !map.blobHash) return;
+    const cached = imgCache.get(map.blobHash);
+    if (cached && cached.img && !forceRequest) return;
+    if (cached && cached.loading && !forceRequest) return;
+
+    const entry = cached || { img: null, url: '', loading: true, failed: false };
+    entry.loading = true;
+    imgCache.set(map.blobHash, entry);
+
+    getBlob(map.blobHash).then((rec) => {
+      if (destroyed) return;
+      if (rec && rec.data) {
+        const blob = new Blob([rec.data], { type: rec.mime || map.mime || 'image/webp' });
+        const url = URL.createObjectURL(blob);
+        const img = new Image();
+        img.onload = () => {
+          if (destroyed) { URL.revokeObjectURL(url); return; }
+          if (entry.url) URL.revokeObjectURL(entry.url);
+          entry.img = img;
+          entry.url = url;
+          entry.loading = false;
+          entry.failed = false;
+          updateTopBadge(getActiveMap());
+          scheduleDraw();
+        };
+        img.onerror = () => {
+          URL.revokeObjectURL(url);
+          entry.loading = false;
+          entry.failed = true;
+          updateTopBadge(getActiveMap());
+        };
+        img.src = url;
+      } else {
+        entry.loading = false;
+        const lastReq = pendingRequests.get(map.blobHash) || 0;
+        if (forceRequest || Date.now() - lastReq > 4000) {
+          pendingRequests.set(map.blobHash, Date.now());
+          requestCampaignBlob(map.blobHash);
+        }
+        updateTopBadge(getActiveMap());
+      }
+    }).catch(() => {
+      entry.loading = false;
+    });
+  }
+
+  function getAvatarImg(url) {
+    const safe = safeImgSrc(url);
+    if (!safe) return null;
+    const existing = avatarImgCache.get(safe);
+    if (existing) return existing.complete && existing.naturalWidth > 0 ? existing : null;
+    const img = new Image();
+    img.onload = () => scheduleDraw();
+    img.src = safe;
+    avatarImgCache.set(safe, img);
+    return null;
+  }
+
+  function updateTopBadge(map) {
+    if (!badgeTlEl) return;
+    if (!map) {
+      badgeTlEl.classList.add('hidden');
+      return;
+    }
+    if (map.blobHash) {
+      const entry = imgCache.get(map.blobHash);
+      if (!entry || !entry.img) {
+        badgeTlEl.textContent = entry && entry.failed ? 'Map decode failed' : 'Receiving map from DM...';
+        badgeTlEl.classList.remove('hidden');
+        return;
+      }
+    }
+    if (map.fogEnabled && isDM && (ui.tool === 'fog-reveal' || ui.tool === 'fog-hide')) {
+      badgeTlEl.textContent = ui.tool === 'fog-reveal' ? 'Fog Brush: Reveal' : 'Fog Brush: Hide';
+      badgeTlEl.classList.remove('hidden');
+      return;
+    }
+    if (ui.tool === 'ruler') {
+      badgeTlEl.textContent = 'Drag to measure distance';
+      badgeTlEl.classList.remove('hidden');
+      return;
+    }
+    if (ui.tool === 'ping') {
+      badgeTlEl.textContent = 'Tap anywhere to ping party';
+      badgeTlEl.classList.remove('hidden');
+      return;
+    }
+    badgeTlEl.classList.add('hidden');
+  }
+
+  function syncCanvasSize() {
+    if (!wrapEl || !canvasEl) return { w: 0, h: 0 };
+    const w = Math.max(1, wrapEl.clientWidth);
+    const h = Math.max(1, wrapEl.clientHeight);
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const targetW = Math.round(w * dpr);
+    const targetH = Math.round(h * dpr);
+    if (canvasEl.width !== targetW || canvasEl.height !== targetH) {
+      canvasEl.width = targetW;
+      canvasEl.height = targetH;
+    }
+    return { w, h, dpr };
+  }
+
+  function scheduleDraw() {
+    if (drawPending || destroyed) return;
+    drawPending = true;
+    requestAnimationFrame(() => {
+      drawPending = false;
+      draw();
+    });
+  }
+
+  function draw() {
+    if (!ctx || destroyed) return;
+    const { w, h, dpr } = syncCanvasSize();
+    if (w <= 0 || h <= 0) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+
+    // Subtle canvas backdrop
+    ctx.fillStyle = '#090b10';
+    ctx.fillRect(0, 0, w, h);
+
+    const map = getActiveMap();
+    if (badgeBrEl) badgeBrEl.textContent = `${Math.round(cam.zoom * 100)}%`;
+
+    if (!map) {
+      ctx.fillStyle = '#64748b';
+      ctx.font = '700 13px Inter, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(isDM ? 'Upload a map or create a Blank Grid in Assets above.' : 'Waiting for the DM to share a battlemap...', w / 2, h / 2);
+      return;
+    }
+
+    if (cam.initializedForMapId !== map.id) {
+      fitCameraToMap(map);
+    }
+
+    ctx.save();
+    ctx.translate(cam.x, cam.y);
+    ctx.scale(cam.zoom, cam.zoom);
+
+    // Map surface / image
+    ctx.fillStyle = '#12151e';
+    ctx.fillRect(0, 0, map.width, map.height);
+    if (map.blobHash) {
+      const entry = imgCache.get(map.blobHash);
+      if (entry && entry.img) {
+        ctx.drawImage(entry.img, 0, 0, map.width, map.height);
+      } else {
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.2)';
+        ctx.lineWidth = 2 / cam.zoom;
+        ctx.strokeRect(0, 0, map.width, map.height);
+      }
+    }
+
+    // Aligned square grid
+    if (map.gridEnabled && ui.showLocalGrid) {
+      const gs = Math.max(16, map.gridSize);
+      const ox = ((map.gridOffsetX % gs) + gs) % gs;
+      const oy = ((map.gridOffsetY % gs) + gs) % gs;
+      ctx.save();
+      ctx.strokeStyle = map.gridColor || '#ffffff';
+      ctx.globalAlpha = Math.max(0.05, Math.min(0.9, map.gridOpacity || 0.28));
+      ctx.lineWidth = Math.max(0.8, 1 / cam.zoom);
+      ctx.beginPath();
+      for (let x = ox; x <= map.width; x += gs) {
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, map.height);
+      }
+      for (let y = oy; y <= map.height; y += gs) {
+        ctx.moveTo(0, y);
+        ctx.lineTo(map.width, y);
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Border around map bounds
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
+    ctx.lineWidth = 1.5 / cam.zoom;
+    ctx.strokeRect(0, 0, map.width, map.height);
+
+    // Tokens
+    const gs = Math.max(16, map.gridSize);
+    const tokens = getHydratedTokens(map);
+    const revealed = map.fogEnabled ? getFogRevealedSet(sess.sharedDoc, map.id) : null;
+    for (const tok of tokens) {
+      const pos = (dragTokenPreview && dragTokenPreview.id === tok.id)
+        ? { x: dragTokenPreview.x, y: dragTokenPreview.y }
+        : { x: tok.x, y: tok.y };
+
+      // Players do not see tokens hidden under unrevealed Fog of War
+      if (!isDM && revealed) {
+        const tc = Math.floor((pos.x - (map.gridOffsetX || 0)) / gs);
+        const tr = Math.floor((pos.y - (map.gridOffsetY || 0)) / gs);
+        if (!revealed.has(`${tc},${tr}`)) continue;
+      }
+
+      const radius = (tok.size * gs) * 0.44;
+      ctx.save();
+      if (tok.isHidden) ctx.globalAlpha = 0.58;
+
+      // Active initiative turn golden halo
+      if (tok.isActiveTurn) {
+        ctx.beginPath();
+        ctx.arc(pos.x, pos.y, radius + 5 / cam.zoom, 0, Math.PI * 2);
+        ctx.strokeStyle = '#eab308';
+        ctx.lineWidth = 3.5 / cam.zoom;
+        ctx.stroke();
+      }
+
+      // Selection ring
+      if (ui.selectedTokenId === tok.id) {
+        ctx.beginPath();
+        ctx.arc(pos.x, pos.y, radius + 3 / cam.zoom, 0, Math.PI * 2);
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 2 / cam.zoom;
+        ctx.stroke();
+      }
+
+      // Token body
+      ctx.beginPath();
+      ctx.arc(pos.x, pos.y, radius, 0, Math.PI * 2);
+      ctx.fillStyle = '#0f1318';
+      ctx.fill();
+
+      const avatar = tok.avatarDataUrl ? getAvatarImg(tok.avatarDataUrl) : null;
+      if (avatar) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(pos.x, pos.y, radius - 1.5, 0, Math.PI * 2);
+        ctx.clip();
+        ctx.drawImage(avatar, pos.x - radius, pos.y - radius, radius * 2, radius * 2);
+        ctx.restore();
+      } else {
+        ctx.fillStyle = tok.color || '#38bdf8';
+        ctx.font = `800 ${Math.max(10, Math.round(radius * 0.72))}px Inter, sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(String(tok.label || '?').slice(0, 3), pos.x, pos.y + 1);
+      }
+
+      // Colored outer ring (dashed if DM-hidden)
+      ctx.beginPath();
+      ctx.arc(pos.x, pos.y, radius, 0, Math.PI * 2);
+      if (tok.isHidden) ctx.setLineDash([5, 4]);
+      ctx.strokeStyle = tok.color || '#38bdf8';
+      ctx.lineWidth = Math.max(2, radius * 0.14);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Mini HP bar above token
+      if (tok.hp !== null && tok.maxHp) {
+        const bw = radius * 1.7;
+        const bh = Math.max(4, radius * 0.18);
+        const bx = pos.x - bw / 2;
+        const by = pos.y - radius - bh - 3;
+        const pct = Math.max(0, Math.min(1, Number(tok.hp) / Math.max(1, Number(tok.maxHp))));
+        ctx.fillStyle = 'rgba(0,0,0,0.78)';
+        ctx.fillRect(bx - 1, by - 1, bw + 2, bh + 2);
+        ctx.fillStyle = pct > 0.5 ? '#10b981' : (pct > 0.25 ? '#f59e0b' : '#f43f5e');
+        ctx.fillRect(bx, by, bw * pct, bh);
+      }
+
+      // Compact name label below token
+      const fontSize = Math.max(10, Math.min(16, 11 / Math.max(0.55, Math.min(1.2, cam.zoom))));
+      ctx.font = `700 ${fontSize}px Inter, sans-serif`;
+      const text = tok.isHidden ? `${tok.name} (Hidden)` : tok.name;
+      const tw = ctx.measureText(text).width + 8;
+      const ty = pos.y + radius + 4;
+      ctx.fillStyle = 'rgba(9, 11, 16, 0.85)';
+      ctx.fillRect(pos.x - tw / 2, ty, tw, fontSize + 4);
+      ctx.fillStyle = tok.isHidden ? '#fcd34d' : '#f4f4f5';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'top';
+      ctx.fillText(text, pos.x, ty + 2);
+
+      ctx.restore();
+    }
+
+    // Fog of War overlay
+    if (map.fogEnabled && revealed) {
+      const { cols, rows } = getMapGridDimensions(map);
+      const ox = Number(map.gridOffsetX) || 0;
+      const oy = Number(map.gridOffsetY) || 0;
+      ctx.fillStyle = isDM ? 'rgba(6, 8, 12, 0.52)' : 'rgba(6, 8, 12, 0.96)';
+      for (let r = 0; r < rows; r++) {
+        const y = Math.max(0, oy + r * gs);
+        const cellH = Math.min(map.height, oy + (r + 1) * gs) - y;
+        if (cellH <= 0) continue;
+        for (let c = 0; c < cols; c++) {
+          const key = `${c},${r}`;
+          const isPreviewRevealed = dragMode === 'fog' && ui.tool === 'fog-reveal' && fogBrushSet.has(key);
+          const isPreviewHidden = dragMode === 'fog' && ui.tool === 'fog-hide' && fogBrushSet.has(key);
+          const isRev = (revealed.has(key) || isPreviewRevealed) && !isPreviewHidden;
+          if (isRev) continue;
+          const x = Math.max(0, ox + c * gs);
+          const cellW = Math.min(map.width, ox + (c + 1) * gs) - x;
+          if (cellW > 0) ctx.fillRect(x, y, cellW + 0.5, cellH + 0.5);
+        }
+      }
+    }
+
+    // Ruler overlay
+    if (ruler) {
+      ctx.save();
+      ctx.strokeStyle = '#eab308';
+      ctx.lineWidth = 2.5 / cam.zoom;
+      ctx.setLineDash([8 / cam.zoom, 5 / cam.zoom]);
+      ctx.beginPath();
+      ctx.moveTo(ruler.x1, ruler.y1);
+      ctx.lineTo(ruler.x2, ruler.y2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      const d = computeGridDistanceFeet(
+        (ruler.x1 - (map.gridOffsetX || 0)) / gs,
+        (ruler.y1 - (map.gridOffsetY || 0)) / gs,
+        (ruler.x2 - (map.gridOffsetX || 0)) / gs,
+        (ruler.y2 - (map.gridOffsetY || 0)) / gs,
+        map.feetPerSquare || 5
+      );
+      const label = `${d.feet} ft (${d.squares} sq)`;
+      const mx = (ruler.x1 + ruler.x2) / 2;
+      const my = (ruler.y1 + ruler.y2) / 2;
+      const fs = Math.max(11, 13 / cam.zoom);
+      ctx.font = `800 ${fs}px Inter, sans-serif`;
+      const tw = ctx.measureText(label).width + 14 / cam.zoom;
+      const th = fs + 8 / cam.zoom;
+      ctx.fillStyle = 'rgba(9, 11, 16, 0.92)';
+      ctx.fillRect(mx - tw / 2, my - th - 4 / cam.zoom, tw, th);
+      ctx.strokeStyle = '#eab308';
+      ctx.lineWidth = 1.2 / cam.zoom;
+      ctx.strokeRect(mx - tw / 2, my - th - 4 / cam.zoom, tw, th);
+      ctx.fillStyle = '#fde047';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, mx, my - th / 2 - 4 / cam.zoom);
+      ctx.restore();
+    }
+
+    // Animated Ping rings
+    const now = Date.now();
+    pings = pings.filter((p) => now - p.startedAt < PING_DURATION_MS);
+    for (const p of pings) {
+      const t = (now - p.startedAt) / PING_DURATION_MS;
+      const alpha = Math.max(0, 1 - t);
+      const baseR = (gs * 0.25) + t * (gs * 1.45);
+      ctx.save();
+      ctx.strokeStyle = p.color || '#eab308';
+      ctx.globalAlpha = alpha;
+      ctx.lineWidth = 3.5 / cam.zoom;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, baseR, 0, Math.PI * 2);
+      ctx.stroke();
+      if (t > 0.18) {
+        const t2 = (t - 0.18) / 0.82;
+        ctx.globalAlpha = (1 - t2) * 0.7;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, (gs * 0.15) + t2 * (gs * 1.05), 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      if (p.actor) {
+        const fs = Math.max(10, 11 / cam.zoom);
+        ctx.font = `800 ${fs}px Inter, sans-serif`;
+        ctx.fillStyle = '#ffffff';
+        ctx.textAlign = 'center';
+        ctx.fillText(p.actor, p.x, p.y - baseR - 6 / cam.zoom);
+      }
+      ctx.restore();
+    }
+
+    ctx.restore();
+  }
+
+  function startPingLoop() {
+    if (pingRaf !== null || destroyed) return;
+    const tick = () => {
+      if (destroyed) { pingRaf = null; return; }
+      const now = Date.now();
+      pings = pings.filter((p) => now - p.startedAt < PING_DURATION_MS);
+      draw();
+      if (pings.length > 0) pingRaf = requestAnimationFrame(tick);
+      else pingRaf = null;
+    };
+    pingRaf = requestAnimationFrame(tick);
+  }
+
+  function triggerPing(worldX, worldY, { broadcast = true, color = null, actor = null } = {}) {
+    const map = getActiveMap();
+    if (!map) return;
+    const pingColor = color || (isDM ? '#eab308' : '#38bdf8');
+    const pingActor = actor || sess.record.playerName || (isDM ? 'DM' : 'Player');
+    pings.push({ x: worldX, y: worldY, color: pingColor, actor: pingActor, startedAt: Date.now() });
+    startPingLoop();
+    if (broadcast) {
+      sendCampaignEphemeral({ kind: 'vtt-ping', mapId: map.id, x: worldX, y: worldY, color: pingColor, actor: pingActor, ts: Date.now() });
+    }
+  }
+
+  function hitTestToken(wx, wy, map) {
+    const tokens = getHydratedTokens(map);
+    const gs = Math.max(16, map.gridSize);
+    for (let i = tokens.length - 1; i >= 0; i--) {
+      const t = tokens[i];
+      const r = (t.size * gs) * 0.48;
+      if (Math.hypot(wx - t.x, wy - t.y) <= r) return t;
+    }
+    return null;
+  }
+
+  function cellKeyAt(wx, wy, map) {
+    const gs = Math.max(16, map.gridSize);
+    const c = Math.floor((wx - (map.gridOffsetX || 0)) / gs);
+    const r = Math.floor((wy - (map.gridOffsetY || 0)) / gs);
+    const { cols, rows } = getMapGridDimensions(map);
+    if (c < 0 || r < 0 || c >= cols || r >= rows) return null;
+    return `${c},${r}`;
+  }
+
+  function getCanvasLocalPoint(e) {
+    const rect = canvasEl.getBoundingClientRect();
+    return { x: e.clientX - rect.left, y: e.clientY - rect.top };
+  }
+
+  function onPointerDown(e) {
+    if (!canvasEl) return;
+    canvasEl.setPointerCapture(e.pointerId);
+    const pt = getCanvasLocalPoint(e);
+    activePointers.set(e.pointerId, pt);
+    const map = getActiveMap();
+    if (!map) return;
+
+    if (activePointers.size === 2) {
+      const [a, b] = Array.from(activePointers.values());
+      dragMode = 'pinch';
+      dragTokenPreview = null;
+      fogBrushSet.clear();
+      pinchStartDist = Math.max(10, Math.hypot(b.x - a.x, b.y - a.y));
+      pinchStartZoom = cam.zoom;
+      pinchWorldCenter = screenToWorld((a.x + b.x) / 2, (a.y + b.y) / 2);
+      return;
+    }
+
+    const world = screenToWorld(pt.x, pt.y);
+    if (ui.tool === 'ping' || (ui.tool === 'move' && e.shiftKey)) {
+      triggerPing(world.x, world.y);
+      return;
+    }
+    if (ui.tool === 'ruler') {
+      dragMode = 'ruler';
+      ruler = { x1: world.x, y1: world.y, x2: world.x, y2: world.y };
+      scheduleDraw();
+      return;
+    }
+    if (isDM && (ui.tool === 'fog-reveal' || ui.tool === 'fog-hide')) {
+      dragMode = 'fog';
+      fogBrushSet.clear();
+      const k = cellKeyAt(world.x, world.y, map);
+      if (k) fogBrushSet.add(k);
+      scheduleDraw();
+      return;
+    }
+
+    const hit = hitTestToken(world.x, world.y, map);
+    if (hit) {
+      ui.selectedTokenId = hit.id;
+      dragMode = 'token';
+      dragTokenId = hit.id;
+      dragTokenOffset = { x: world.x - hit.x, y: world.y - hit.y };
+      dragTokenPreview = { id: hit.id, x: hit.x, y: hit.y };
+      canvasEl.classList.add('is-dragging');
+      renderChrome();
+      scheduleDraw();
+      return;
+    }
+
+    if (ui.selectedTokenId) {
+      ui.selectedTokenId = null;
+      renderChrome();
+    }
+    dragMode = 'pan';
+    dragStartScreen = pt;
+    dragStartCam = { x: cam.x, y: cam.y, zoom: cam.zoom };
+    canvasEl.classList.add('is-dragging');
+  }
+
+  function onPointerMove(e) {
+    if (!activePointers.has(e.pointerId)) return;
+    const pt = getCanvasLocalPoint(e);
+    activePointers.set(e.pointerId, pt);
+    const map = getActiveMap();
+    if (!map) return;
+
+    if (dragMode === 'pinch' && activePointers.size === 2) {
+      const [a, b] = Array.from(activePointers.values());
+      const dist = Math.max(10, Math.hypot(b.x - a.x, b.y - a.y));
+      const midX = (a.x + b.x) / 2;
+      const midY = (a.y + b.y) / 2;
+      cam.zoom = Math.max(0.15, Math.min(4, pinchStartZoom * (dist / pinchStartDist)));
+      cam.x = midX - pinchWorldCenter.x * cam.zoom;
+      cam.y = midY - pinchWorldCenter.y * cam.zoom;
+      scheduleDraw();
+      return;
+    }
+
+    const world = screenToWorld(pt.x, pt.y);
+    if (dragMode === 'pan') {
+      cam.x = dragStartCam.x + (pt.x - dragStartScreen.x);
+      cam.y = dragStartCam.y + (pt.y - dragStartScreen.y);
+      scheduleDraw();
+    } else if (dragMode === 'ruler' && ruler) {
+      ruler.x2 = world.x;
+      ruler.y2 = world.y;
+      scheduleDraw();
+    } else if (dragMode === 'fog' && isDM) {
+      const k = cellKeyAt(world.x, world.y, map);
+      if (k && !fogBrushSet.has(k)) {
+        fogBrushSet.add(k);
+        scheduleDraw();
+      }
+    } else if (dragMode === 'token' && dragTokenId) {
+      const nx = Math.max(0, Math.min(map.width, world.x - dragTokenOffset.x));
+      const ny = Math.max(0, Math.min(map.height, world.y - dragTokenOffset.y));
+      dragTokenPreview = { id: dragTokenId, x: nx, y: ny };
+      const now = Date.now();
+      if (now - lastSyncMoveAt > 80) {
+        lastSyncMoveAt = now;
+        moveBattlemapToken(sess.sharedDoc, sess.dmOnlyDoc, dragTokenId, nx, ny);
+      }
+      scheduleDraw();
+    }
+  }
+
+  function onPointerUp(e) {
+    const map = getActiveMap();
+    if (activePointers.has(e.pointerId)) {
+      activePointers.delete(e.pointerId);
+    }
+    if (canvasEl) {
+      try { canvasEl.releasePointerCapture(e.pointerId); } catch (_) {}
+      canvasEl.classList.remove('is-dragging');
+    }
+
+    if (dragMode === 'token' && dragTokenId && dragTokenPreview && map) {
+      const tok = getTokensForMap(sess.sharedDoc, sess.dmOnlyDoc, map.id, isDM).find((t) => t.id === dragTokenId);
+      const snapped = snapToGrid(dragTokenPreview.x, dragTokenPreview.y, map, tok ? tok.size : 1, ui.snap && map.gridEnabled);
+      moveBattlemapToken(sess.sharedDoc, sess.dmOnlyDoc, dragTokenId, snapped.x, snapped.y);
+    } else if (dragMode === 'fog' && isDM && map && fogBrushSet.size > 0) {
+      paintFogCells(sess.sharedDoc, map.id, Array.from(fogBrushSet), ui.tool === 'fog-hide' ? 'hide' : 'reveal');
+      fogBrushSet.clear();
+    } else if (dragMode === 'ruler') {
+      ruler = null;
+    }
+
+    if (activePointers.size === 0) {
+      dragMode = null;
+      dragTokenId = null;
+      dragTokenPreview = null;
+    } else if (activePointers.size === 1 && dragMode === 'pinch') {
+      const rem = Array.from(activePointers.values())[0];
+      dragMode = 'pan';
+      dragStartScreen = rem;
+      dragStartCam = { x: cam.x, y: cam.y, zoom: cam.zoom };
+    }
+    scheduleDraw();
+  }
+
+  function onWheel(e) {
+    e.preventDefault();
+    const pt = getCanvasLocalPoint(e);
+    const before = screenToWorld(pt.x, pt.y);
+    const factor = e.deltaY < 0 ? 1.12 : 1 / 1.12;
+    cam.zoom = Math.max(0.15, Math.min(4, cam.zoom * factor));
+    cam.x = pt.x - before.x * cam.zoom;
+    cam.y = pt.y - before.y * cam.zoom;
+    scheduleDraw();
+  }
+
+  function onKeyDown(e) {
+    if (e.key === 'Escape' && ui.fullscreen) {
+      const hasOpenOverlay = app && app.state && (app.state.campaignDrawer || app.state.sourcebooksModalOpen || app.state.sheetEditModal);
+      if (hasOpenOverlay) return;
+      ui.fullscreen = false;
+      shellEl.classList.remove('hesavi-vtt-fullscreen');
+      renderChrome();
+      scheduleDraw();
+    }
+  }
+
+  function renderToolbar(maps, activeMap) {
+    const storageLabel = ui.storageSummary ? formatBytes(ui.storageSummary.vttBytes) : '...';
+    const tools = [
+      { id: 'move', label: 'Move' },
+      { id: 'ruler', label: 'Ruler' },
+      { id: 'ping', label: 'Ping' },
+      ...(isDM ? [{ id: 'fog-reveal', label: 'Reveal' }, { id: 'fog-hide', label: 'Hide' }] : [])
+    ];
+
+    toolbarEl.innerHTML = `
+      ${maps.length > 1 ? `
+        <select id="vtt-map-select" class="h-8 px-2 rounded-lg bg-[#0e0e11] border border-[#323949] text-xs font-bold text-white max-w-[140px]">
+          ${maps.map((m) => `<option value="${esc(m.id)}" ${activeMap && activeMap.id === m.id ? 'selected' : ''}>${esc(m.name)}</option>`).join('')}
+        </select>
+      ` : (activeMap ? `<span class="px-2 py-1 rounded-lg bg-[#14171f] border border-[#2a303c] text-[11px] font-bold text-amber-300 truncate max-w-[140px]">${esc(activeMap.name)}</span>` : '')}
+      <button type="button" id="vtt-btn-assets" class="hesavi-vtt-tool-btn ${ui.drawer === 'assets' ? 'is-active' : ''}">Assets &middot; ${esc(storageLabel)}</button>
+      <div class="flex items-center gap-1 flex-wrap">
+        ${tools.map((t) => `<button type="button" data-vtt-tool="${t.id}" class="hesavi-vtt-tool-btn ${ui.tool === t.id ? 'is-active' : ''}">${t.label}</button>`).join('')}
+      </div>
+      <div class="flex items-center gap-1 flex-wrap ml-auto">
+        <button type="button" id="vtt-btn-snap" class="hesavi-vtt-tool-btn ${ui.snap ? 'is-active' : ''}" title="Snap tokens to grid">Snap</button>
+        <button type="button" id="vtt-btn-grid" class="hesavi-vtt-tool-btn ${ui.drawer === 'grid' ? 'is-active' : ''}">Grid</button>
+        <button type="button" id="vtt-btn-tokens" class="hesavi-vtt-tool-btn ${ui.drawer === 'tokens' ? 'is-active' : ''}">+ Token</button>
+        <button type="button" id="vtt-btn-fit" class="hesavi-vtt-tool-btn">Fit</button>
+        <button type="button" id="vtt-btn-fs" class="hesavi-vtt-tool-btn ${ui.fullscreen ? 'is-active' : ''}">${ui.fullscreen ? 'Exit Full' : 'Fullscreen'}</button>
+      </div>
+    `;
+
+    toolbarEl.querySelector('#vtt-map-select')?.addEventListener('change', (e) => {
+      setActiveBattlemapId(sess.sharedDoc, e.target.value);
+      ui.selectedTokenId = null;
+      const next = getActiveMap();
+      if (next) { ensureMapBlob(next); fitCameraToMap(next); }
+      renderChrome();
+    });
+    toolbarEl.querySelector('#vtt-btn-assets')?.addEventListener('click', () => {
+      ui.drawer = ui.drawer === 'assets' ? null : 'assets';
+      if (ui.drawer === 'assets') refreshStorage();
+      renderChrome();
+    });
+    toolbarEl.querySelectorAll('[data-vtt-tool]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        ui.tool = btn.getAttribute('data-vtt-tool') || 'move';
+        if (canvasEl) {
+          canvasEl.classList.toggle('is-crosshair', ui.tool !== 'move');
+        }
+        updateTopBadge(activeMap);
+        renderChrome();
+      });
+    });
+    toolbarEl.querySelector('#vtt-btn-snap')?.addEventListener('click', () => {
+      ui.snap = !ui.snap;
+      renderChrome();
+    });
+    toolbarEl.querySelector('#vtt-btn-grid')?.addEventListener('click', () => {
+      ui.drawer = ui.drawer === 'grid' ? null : 'grid';
+      renderChrome();
+    });
+    toolbarEl.querySelector('#vtt-btn-tokens')?.addEventListener('click', () => {
+      ui.drawer = ui.drawer === 'tokens' ? null : 'tokens';
+      renderChrome();
+    });
+    toolbarEl.querySelector('#vtt-btn-fit')?.addEventListener('click', () => fitCameraToMap(activeMap));
+    toolbarEl.querySelector('#vtt-btn-fs')?.addEventListener('click', () => {
+      ui.fullscreen = !ui.fullscreen;
+      shellEl.classList.toggle('hesavi-vtt-fullscreen', ui.fullscreen);
+      renderChrome();
+      scheduleDraw();
+    });
+  }
+
+  function renderDrawer(maps, activeMap) {
+    if (!ui.drawer) {
+      drawerEl.innerHTML = '';
+      return;
+    }
+
+    if (ui.drawer === 'assets') {
+      const sum = ui.storageSummary;
+      const pct = sum && sum.quotaBytes ? Math.max(1, Math.min(100, Math.round(sum.percent))) : 0;
+      const missingActiveBlob = Boolean(activeMap && activeMap.blobHash && !(imgCache.get(activeMap.blobHash)?.img));
+      drawerEl.innerHTML = `
+        <div class="ddb-card-alt p-3 space-y-3 text-xs">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-2 flex-wrap">
+              <strong class="text-white uppercase tracking-wider text-[11px]">Battlemap Library &amp; Storage</strong>
+              <span class="ui-chip-muted ui-num ${sum && sum.nearQuota ? 'text-rose-300 border-rose-500/50' : 'text-emerald-300'}">${sum ? `${formatBytes(sum.vttBytes)} (${sum.vttCount} file${sum.vttCount === 1 ? '' : 's'})` : 'Measuring...'}</span>
+            </div>
+            <div class="flex items-center gap-1.5">
+              <button type="button" id="vtt-storage-refresh" class="px-2 py-1 rounded bg-[#232833] border border-[#384152] text-[10px] font-bold text-amber-300">Refresh</button>
+              <button type="button" id="vtt-drawer-close" class="px-2 py-1 rounded bg-[#232833] border border-[#384152] text-[10px] font-bold text-slate-300">Close</button>
+            </div>
+          </div>
+
+          <div class="space-y-1">
+            <div class="w-full h-2 rounded-full bg-[#090b10] border border-[#2a303c] overflow-hidden">
+              <div class="h-full ${sum && sum.nearQuota ? 'bg-rose-500' : 'bg-emerald-500'} transition-all" style="width:${pct}%"></div>
+            </div>
+            <div class="flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-400">
+              <span>${sum && sum.quotaMB ? `Browser quota: ${esc(sum.usageMB)} MB / ${esc(sum.quotaMB)} MB (${sum.percent}%)` : 'All map images are compressed locally to WebP in IndexedDB.'}</span>
+              ${sum && sum.vttCount > 0 ? `<button type="button" id="vtt-clear-unused-blobs" class="text-rose-300 hover:text-rose-200 font-bold">Clear Unused Blobs</button>` : ''}
+            </div>
+          </div>
+
+          ${isDM ? `
+            <div class="flex flex-wrap items-center gap-2 pt-2 border-t border-[#2a303c]">
+              <label class="cursor-pointer px-3 py-1.5 rounded-lg ddb-btn-primary text-xs font-extrabold ${ui.uploading ? 'opacity-60 pointer-events-none' : ''}">
+                <span>${ui.uploading ? 'Compressing...' : '+ Upload Map'}</span>
+                <input id="vtt-upload-input" type="file" accept="image/*" class="sr-only" />
+              </label>
+              <button type="button" id="vtt-blank-grid" class="px-3 py-1.5 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-xs font-bold text-amber-300">+ Blank Grid</button>
+              <span class="text-[10px] text-slate-400">Resizes up to 2048px WebP and syncs P2P automatically.</span>
+            </div>
+          ` : (missingActiveBlob ? `
+            <div class="flex items-center justify-between gap-2 p-2 rounded-lg bg-[#0f1318] border border-amber-500/40">
+              <span class="text-amber-300 font-semibold">Active map image not cached locally yet.</span>
+              <button type="button" id="vtt-req-map" class="px-2.5 py-1 rounded bg-amber-500/20 border border-amber-400 text-[11px] font-bold text-amber-200">Request Map</button>
+            </div>
+          ` : '')}
+
+          ${maps.length === 0 ? `<div class="text-[11px] text-slate-400">No battlemaps yet.</div>` : `
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+              ${maps.map((m) => {
+                const isAct = activeMap && activeMap.id === m.id;
+                return `
+                  <div class="ddb-card p-2.5 flex items-center justify-between gap-2 ${isAct ? 'border-amber-400/70' : ''}">
+                    <div class="min-w-0">
+                      <div class="font-bold text-white truncate">${esc(m.name)}</div>
+                      <div class="text-[10px] text-slate-400 ui-num">${m.width}&times;${m.height} &bull; ${m.blobHash ? formatBytes(m.blobSize) : 'Grid only'}</div>
+                    </div>
+                    <div class="flex items-center gap-1 shrink-0">
+                      <button type="button" data-vtt-load-map="${esc(m.id)}" class="px-2 py-1 rounded text-[10px] font-bold ${isAct ? 'bg-amber-500/20 border border-amber-400 text-amber-300' : 'bg-[#232833] border border-[#384152] text-slate-200'}">${isAct ? 'Active' : 'Load'}</button>
+                      ${isDM ? `<button type="button" data-vtt-del-map="${esc(m.id)}" class="px-2 py-1 rounded bg-[#1b1f27] border border-[#323949] text-[10px] font-bold text-rose-300" aria-label="Delete map">&times;</button>` : ''}
+                    </div>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          `}
+        </div>
+      `;
+
+      drawerEl.querySelector('#vtt-drawer-close')?.addEventListener('click', () => { ui.drawer = null; renderChrome(); });
+      drawerEl.querySelector('#vtt-storage-refresh')?.addEventListener('click', refreshStorage);
+      drawerEl.querySelector('#vtt-req-map')?.addEventListener('click', () => {
+        if (activeMap) ensureMapBlob(activeMap, true);
+        toast('Requested map from DM...');
+      });
+      drawerEl.querySelector('#vtt-clear-unused-blobs')?.addEventListener('click', async () => {
+        const keep = new Set(getBattlemaps(sess.sharedDoc).map((m) => m.blobHash).filter(Boolean));
+        const sumNow = await getBattlemapStorageSummary(getBattlemaps(sess.sharedDoc));
+        let freed = 0;
+        for (const it of sumNow.vttItems) {
+          if (!keep.has(it.hash)) {
+            await deleteBlob(it.hash);
+            freed += it.size;
+          }
+        }
+        toast(freed > 0 ? `Freed ${formatBytes(freed)} of unused map blobs.` : 'All cached blobs are used by active maps.');
+        refreshStorage();
+      });
+      drawerEl.querySelector('#vtt-blank-grid')?.addEventListener('click', () => {
+        const m = upsertBattlemap(sess.sharedDoc, { name: `Grid ${getBattlemaps(sess.sharedDoc).length + 1}`, width: 1400, height: 1050, gridSize: 70 });
+        setActiveBattlemapId(sess.sharedDoc, m.id);
+        ui.drawer = null;
+        fitCameraToMap(m);
+        renderChrome();
+      });
+      drawerEl.querySelector('#vtt-upload-input')?.addEventListener('change', async (e) => {
+        const file = e.target.files && e.target.files[0];
+        if (!file) return;
+        ui.uploading = true;
+        renderChrome();
+        try {
+          const res = await compressBattlemapImage(file);
+          const cleanName = String(file.name || 'Map').replace(/\.[^.]+$/, '').slice(0, 60) || 'Battlemap';
+          const m = upsertBattlemap(sess.sharedDoc, {
+            name: cleanName,
+            blobHash: res.hash,
+            mime: res.mime,
+            blobSize: res.size,
+            width: res.width,
+            height: res.height,
+            gridSize: Math.max(40, Math.round(Math.min(res.width, res.height) / 16))
+          });
+          setActiveBattlemapId(sess.sharedDoc, m.id);
+          pushCampaignBlob(res.bytes, { hash: res.hash, mime: res.mime });
+          ensureMapBlob(m);
+          fitCameraToMap(m);
+          ui.drawer = null;
+          toast(`Uploaded ${cleanName} (${formatBytes(res.size)} WebP)`);
+          refreshStorage();
+        } catch (err) {
+          toast(`Map upload failed: ${err.message}`);
+        } finally {
+          ui.uploading = false;
+          e.target.value = '';
+          renderChrome();
+        }
+      });
+      drawerEl.querySelectorAll('[data-vtt-load-map]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          setActiveBattlemapId(sess.sharedDoc, btn.getAttribute('data-vtt-load-map'));
+          const next = getActiveMap();
+          if (next) { ensureMapBlob(next); fitCameraToMap(next); }
+          ui.selectedTokenId = null;
+          renderChrome();
+        });
+      });
+      drawerEl.querySelectorAll('[data-vtt-del-map]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const id = btn.getAttribute('data-vtt-del-map');
+          const { deletedMap, stillReferencedHash } = deleteBattlemap(sess.sharedDoc, sess.dmOnlyDoc, id);
+          if (deletedMap && deletedMap.blobHash && !stillReferencedHash) {
+            await deleteBlob(deletedMap.blobHash);
+            const c = imgCache.get(deletedMap.blobHash);
+            if (c && c.url) URL.revokeObjectURL(c.url);
+            imgCache.delete(deletedMap.blobHash);
+          }
+          ui.selectedTokenId = null;
+          fitCameraToMap(getActiveMap());
+          refreshStorage();
+        });
+      });
+      return;
+    }
+
+    if (ui.drawer === 'tokens') {
+      const roster = getPartyRoster(sess.sharedDoc);
+      const initEntries = getInitiativeState(sess.sharedDoc).entries;
+      drawerEl.innerHTML = `
+        <div class="ddb-card-alt p-3 space-y-2.5 text-xs">
+          <div class="flex items-center justify-between gap-2">
+            <strong class="text-white uppercase tracking-wider text-[11px]">Add Tokens</strong>
+            <div class="flex items-center gap-2">
+              ${isDM ? `<label class="inline-flex items-center gap-1 text-[11px] font-bold text-amber-300 cursor-pointer"><input id="vtt-spawn-hidden" type="checkbox" ${ui.spawnHidden ? 'checked' : ''} class="accent-[#c53131]" /> Spawn Hidden</label>` : ''}
+              <button type="button" id="vtt-drawer-close" class="px-2 py-1 rounded bg-[#232833] border border-[#384152] text-[10px] font-bold text-slate-300">Close</button>
+            </div>
+          </div>
+          ${!activeMap ? `<div class="text-[11px] text-amber-300">Create or upload a map first in Assets.</div>` : `
+            ${roster.length > 0 ? `
+              <div class="flex flex-wrap items-center gap-1.5">
+                <span class="text-[10px] font-bold uppercase text-slate-400">Party:</span>
+                ${roster.map((c) => `<button type="button" data-spawn-roster="${esc(c.id)}" class="px-2 py-1 rounded-lg bg-[#14171f] hover:bg-[#232833] border border-sky-500/40 text-[11px] font-bold text-sky-200">+ ${esc(c.name)}</button>`).join('')}
+              </div>
+            ` : ''}
+            ${initEntries.length > 0 ? `
+              <div class="flex flex-wrap items-center gap-1.5">
+                <span class="text-[10px] font-bold uppercase text-slate-400">Initiative:</span>
+                ${initEntries.map((en) => `<button type="button" data-spawn-init="${esc(en.id)}" class="px-2 py-1 rounded-lg bg-[#14171f] hover:bg-[#232833] border ${en.type === 'npc' ? 'border-rose-500/40 text-rose-200' : 'border-sky-500/40 text-sky-200'} text-[11px] font-bold">+ ${esc(en.name)}</button>`).join('')}
+              </div>
+            ` : ''}
+            <form id="vtt-custom-token-form" class="flex flex-wrap items-center gap-1.5 pt-2 border-t border-[#2a303c]">
+              <input id="vtt-tok-name" type="text" value="${esc(ui.spawnName)}" placeholder="Token name (e.g. Bandit)" class="flex-1 min-w-[130px] h-8 px-2.5 rounded-lg bg-[#0e0e11] border border-[#323949] text-xs text-white" required />
+              <select id="vtt-tok-type" class="h-8 px-2 rounded-lg bg-[#0e0e11] border border-[#323949] text-xs text-white">
+                <option value="npc" ${ui.spawnType === 'npc' ? 'selected' : ''}>NPC</option>
+                <option value="pc" ${ui.spawnType === 'pc' ? 'selected' : ''}>PC</option>
+                <option value="prop" ${ui.spawnType === 'prop' ? 'selected' : ''}>Prop</option>
+              </select>
+              <select id="vtt-tok-size" class="h-8 px-2 rounded-lg bg-[#0e0e11] border border-[#323949] text-xs text-white">
+                ${[1, 2, 3, 4].map((s) => `<option value="${s}" ${ui.spawnSize === s ? 'selected' : ''}>${s}&times;${s}</option>`).join('')}
+              </select>
+              <div class="flex items-center gap-1">
+                ${TOKEN_COLORS.map((col) => `<button type="button" data-spawn-color="${col}" class="w-5 h-5 rounded-full border ${ui.spawnColor === col ? 'border-white scale-110' : 'border-black/40'}" style="background:${col}" aria-label="Color ${col}"></button>`).join('')}
+              </div>
+              <button type="submit" class="h-8 px-3 rounded-lg ddb-btn-primary text-xs font-extrabold">+ Place</button>
+            </form>
+          `}
+        </div>
+      `;
+
+      const centerPos = (size = 1) => {
+        const vw = wrapEl ? wrapEl.clientWidth : 640;
+        const vh = wrapEl ? wrapEl.clientHeight : 420;
+        const w = screenToWorld(vw / 2, vh / 2);
+        return snapToGrid(w.x, w.y, activeMap, size, ui.snap && activeMap.gridEnabled);
+      };
+
+      drawerEl.querySelector('#vtt-drawer-close')?.addEventListener('click', () => { ui.drawer = null; renderChrome(); });
+      drawerEl.querySelector('#vtt-spawn-hidden')?.addEventListener('change', (e) => { ui.spawnHidden = e.target.checked; });
+      drawerEl.querySelectorAll('[data-spawn-roster]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const card = roster.find((c) => c.id === btn.getAttribute('data-spawn-roster'));
+          if (!card || !activeMap) return;
+          const p = centerPos(1);
+          const tok = upsertBattlemapToken(sess.sharedDoc, sess.dmOnlyDoc, {
+            mapId: activeMap.id, name: card.name, x: p.x, y: p.y, size: 1,
+            color: '#38bdf8', type: 'pc', charId: card.id, avatarDataUrl: card.avatarDataUrl, hp: card.hp, maxHp: card.maxHp
+          }, { hidden: isDM && ui.spawnHidden });
+          ui.selectedTokenId = tok.id;
+          renderChrome();
+          scheduleDraw();
+        });
+      });
+      drawerEl.querySelectorAll('[data-spawn-init]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const en = initEntries.find((x) => x.id === btn.getAttribute('data-spawn-init'));
+          if (!en || !activeMap) return;
+          const p = centerPos(1);
+          const tok = upsertBattlemapToken(sess.sharedDoc, sess.dmOnlyDoc, {
+            mapId: activeMap.id, name: en.name, x: p.x, y: p.y, size: 1,
+            color: en.type === 'npc' ? '#f43f5e' : '#38bdf8', type: en.type,
+            charId: en.charId || '', initId: en.id, monsterName: en.monsterName || '',
+            hp: en.hp, maxHp: en.maxHp
+          }, { hidden: isDM && ui.spawnHidden });
+          ui.selectedTokenId = tok.id;
+          renderChrome();
+          scheduleDraw();
+        });
+      });
+      drawerEl.querySelector('#vtt-tok-name')?.addEventListener('input', (e) => { ui.spawnName = e.target.value; });
+      drawerEl.querySelector('#vtt-tok-type')?.addEventListener('change', (e) => { ui.spawnType = e.target.value; });
+      drawerEl.querySelector('#vtt-tok-size')?.addEventListener('change', (e) => { ui.spawnSize = Number(e.target.value) || 1; });
+      drawerEl.querySelectorAll('[data-spawn-color]').forEach((btn) => {
+        btn.addEventListener('click', () => { ui.spawnColor = btn.getAttribute('data-spawn-color'); renderChrome(); });
+      });
+      drawerEl.querySelector('#vtt-custom-token-form')?.addEventListener('submit', (e) => {
+        e.preventDefault();
+        if (!activeMap || !ui.spawnName.trim()) return;
+        const p = centerPos(ui.spawnSize);
+        const tok = upsertBattlemapToken(sess.sharedDoc, sess.dmOnlyDoc, {
+          mapId: activeMap.id, name: ui.spawnName.trim(), x: p.x, y: p.y,
+          size: ui.spawnSize, color: ui.spawnColor, type: ui.spawnType
+        }, { hidden: isDM && ui.spawnHidden });
+        ui.spawnName = '';
+        ui.selectedTokenId = tok.id;
+        renderChrome();
+        scheduleDraw();
+      });
+      return;
+    }
+
+    if (ui.drawer === 'grid') {
+      if (!activeMap) {
+        drawerEl.innerHTML = `<div class="ddb-card-alt p-3 text-xs text-slate-400">Load or create a map first.</div>`;
+        return;
+      }
+      drawerEl.innerHTML = `
+        <div class="ddb-card-alt p-3 space-y-2.5 text-xs">
+          <div class="flex items-center justify-between gap-2">
+            <strong class="text-white uppercase tracking-wider text-[11px]">Grid &amp; Fog Settings</strong>
+            <button type="button" id="vtt-drawer-close" class="px-2 py-1 rounded bg-[#232833] border border-[#384152] text-[10px] font-bold text-slate-300">Close</button>
+          </div>
+          <div class="flex flex-wrap items-center gap-3">
+            <label class="inline-flex items-center gap-1.5 font-bold text-slate-200 cursor-pointer"><input id="vtt-local-grid" type="checkbox" ${ui.showLocalGrid ? 'checked' : ''} class="accent-[#c53131]" /> Show Grid</label>
+            ${isDM ? `
+              <label class="inline-flex items-center gap-1.5 font-bold text-amber-300 cursor-pointer"><input id="vtt-fog-toggle" type="checkbox" ${activeMap.fogEnabled ? 'checked' : ''} class="accent-[#c53131]" /> Fog of War</label>
+              ${activeMap.fogEnabled ? `
+                <button type="button" id="vtt-fog-reveal-all" class="px-2.5 py-1 rounded bg-emerald-950 border border-emerald-500/40 text-[11px] font-bold text-emerald-200">Reveal All</button>
+                <button type="button" id="vtt-fog-cover-all" class="px-2.5 py-1 rounded bg-rose-950 border border-rose-500/40 text-[11px] font-bold text-rose-200">Cover All</button>
+              ` : ''}
+            ` : ''}
+          </div>
+          ${isDM ? `
+            <div class="grid grid-cols-2 sm:grid-cols-5 gap-2 pt-2 border-t border-[#2a303c]">
+              <label class="space-y-0.5"><span class="text-[10px] text-slate-400">Cell px (${activeMap.gridSize})</span><input id="vtt-g-size" type="range" min="24" max="200" value="${activeMap.gridSize}" class="w-full accent-[#c53131]" /></label>
+              <label class="space-y-0.5"><span class="text-[10px] text-slate-400">Offset X (${activeMap.gridOffsetX})</span><input id="vtt-g-ox" type="range" min="-200" max="200" value="${activeMap.gridOffsetX}" class="w-full accent-[#c53131]" /></label>
+              <label class="space-y-0.5"><span class="text-[10px] text-slate-400">Offset Y (${activeMap.gridOffsetY})</span><input id="vtt-g-oy" type="range" min="-200" max="200" value="${activeMap.gridOffsetY}" class="w-full accent-[#c53131]" /></label>
+              <label class="space-y-0.5"><span class="text-[10px] text-slate-400">Opacity (${Math.round((activeMap.gridOpacity || 0.28) * 100)}%)</span><input id="vtt-g-op" type="range" min="5" max="85" value="${Math.round((activeMap.gridOpacity || 0.28) * 100)}" class="w-full accent-[#c53131]" /></label>
+              <label class="space-y-0.5"><span class="text-[10px] text-slate-400">Feet / Sq</span><select id="vtt-g-fps" class="w-full h-7 px-2 rounded bg-[#0e0e11] border border-[#323949] text-xs text-white"><option value="5" ${activeMap.feetPerSquare === 5 ? 'selected' : ''}>5 ft</option><option value="10" ${activeMap.feetPerSquare === 10 ? 'selected' : ''}>10 ft</option></select></label>
+            </div>
+          ` : ''}
+        </div>
+      `;
+
+      drawerEl.querySelector('#vtt-drawer-close')?.addEventListener('click', () => { ui.drawer = null; renderChrome(); });
+      drawerEl.querySelector('#vtt-local-grid')?.addEventListener('change', (e) => { ui.showLocalGrid = e.target.checked; scheduleDraw(); });
+      if (isDM) {
+        const patchMap = (patch) => { upsertBattlemap(sess.sharedDoc, Object.assign({ id: activeMap.id }, patch)); scheduleDraw(); };
+        drawerEl.querySelector('#vtt-fog-toggle')?.addEventListener('change', (e) => { patchMap({ fogEnabled: e.target.checked }); renderChrome(); });
+        drawerEl.querySelector('#vtt-fog-reveal-all')?.addEventListener('click', () => {
+          const { cols, rows } = getMapGridDimensions(activeMap);
+          setAllFog(sess.sharedDoc, activeMap.id, cols, rows, true);
+          scheduleDraw();
+        });
+        drawerEl.querySelector('#vtt-fog-cover-all')?.addEventListener('click', () => {
+          const { cols, rows } = getMapGridDimensions(activeMap);
+          setAllFog(sess.sharedDoc, activeMap.id, cols, rows, false);
+          scheduleDraw();
+        });
+        drawerEl.querySelector('#vtt-g-size')?.addEventListener('input', (e) => patchMap({ gridSize: Number(e.target.value) }));
+        drawerEl.querySelector('#vtt-g-ox')?.addEventListener('input', (e) => patchMap({ gridOffsetX: Number(e.target.value) }));
+        drawerEl.querySelector('#vtt-g-oy')?.addEventListener('input', (e) => patchMap({ gridOffsetY: Number(e.target.value) }));
+        drawerEl.querySelector('#vtt-g-op')?.addEventListener('input', (e) => patchMap({ gridOpacity: Number(e.target.value) / 100 }));
+        drawerEl.querySelector('#vtt-g-fps')?.addEventListener('change', (e) => patchMap({ feetPerSquare: Number(e.target.value) }));
+      }
+    }
+  }
+
+  function renderTokenActionBar(activeMap) {
+    if (!activeMap || !ui.selectedTokenId) {
+      tokenBarEl.innerHTML = '';
+      return;
+    }
+    const tok = getHydratedTokens(activeMap).find((t) => t.id === ui.selectedTokenId);
+    if (!tok) {
+      ui.selectedTokenId = null;
+      tokenBarEl.innerHTML = '';
+      return;
+    }
+    const localCharIds = new Set(((app && app.state && app.state.characters) || []).map((c) => c && c.id).filter(Boolean));
+    const canOpenSheet = Boolean(tok.charId && localCharIds.has(tok.charId));
+    const canOpenMonster = Boolean(tok.monsterName);
+
+    tokenBarEl.innerHTML = `
+      <div class="ddb-card-alt px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div class="flex items-center gap-2 min-w-0 flex-wrap">
+          <span class="w-3 h-3 rounded-full shrink-0" style="background:${esc(tok.color)}"></span>
+          <strong class="text-white truncate">${esc(tok.name)}</strong>
+          ${tok.isHidden ? `<span class="px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-500/40 text-[9px] font-bold text-amber-300 uppercase">Hidden</span>` : ''}
+          ${tok.hp !== null ? `<span class="ui-num text-[11px] font-bold text-emerald-300">HP ${tok.hp}${tok.maxHp ? `/${tok.maxHp}` : ''}</span>` : ''}
+          ${tok.ac !== null ? `<span class="ui-num text-[11px] font-bold text-amber-300">AC ${tok.ac}</span>` : ''}
+        </div>
+        <div class="flex flex-wrap items-center gap-1.5">
+          ${canOpenSheet ? `<button type="button" id="vtt-tok-open-sheet" class="px-2 py-1 rounded bg-[#232833] border border-[#384152] text-[10px] font-bold text-amber-300">Open Sheet</button>` : ''}
+          ${canOpenMonster ? `<button type="button" id="vtt-tok-open-mon" class="px-2 py-1 rounded bg-[#232833] border border-[#384152] text-[10px] font-bold text-sky-300">Statblock</button>` : ''}
+          <button type="button" id="vtt-tok-size" class="px-2 py-1 rounded bg-[#232833] border border-[#384152] text-[10px] font-bold text-slate-200">${tok.size}&times;${tok.size}</button>
+          ${isDM ? `
+            ${tok.hp !== null ? `
+              <button type="button" data-vtt-tok-hp="-5" class="px-1.5 py-1 rounded bg-rose-950 border border-rose-500/40 text-[10px] font-bold text-rose-200">-5</button>
+              <button type="button" data-vtt-tok-hp="-1" class="px-1.5 py-1 rounded bg-rose-950 border border-rose-500/40 text-[10px] font-bold text-rose-200">-1</button>
+              <button type="button" data-vtt-tok-hp="1" class="px-1.5 py-1 rounded bg-emerald-950 border border-emerald-500/40 text-[10px] font-bold text-emerald-200">+1</button>
+              <button type="button" data-vtt-tok-hp="5" class="px-1.5 py-1 rounded bg-emerald-950 border border-emerald-500/40 text-[10px] font-bold text-emerald-200">+5</button>
+            ` : ''}
+            <button type="button" id="vtt-tok-vis" class="px-2 py-1 rounded bg-[#232833] border border-[#384152] text-[10px] font-bold text-amber-300">${tok.isHidden ? 'Reveal' : 'Hide'}</button>
+            <button type="button" id="vtt-tok-del" class="px-2 py-1 rounded bg-rose-950/70 border border-rose-500/40 text-[10px] font-bold text-rose-200">Delete</button>
+          ` : ''}
+        </div>
+      </div>
+    `;
+
+    tokenBarEl.querySelector('#vtt-tok-open-sheet')?.addEventListener('click', () => {
+      if (app && typeof app.openCampaignCharacterDrawer === 'function') app.openCampaignCharacterDrawer(tok.charId);
+    });
+    tokenBarEl.querySelector('#vtt-tok-open-mon')?.addEventListener('click', () => {
+      if (app && typeof app.openCampaignMonsterDrawer === 'function') app.openCampaignMonsterDrawer(tok.monsterName);
+    });
+    tokenBarEl.querySelector('#vtt-tok-size')?.addEventListener('click', () => {
+      const nextSize = (tok.size % 4) + 1;
+      upsertBattlemapToken(sess.sharedDoc, sess.dmOnlyDoc, { id: tok.id, size: nextSize }, { hidden: Boolean(tok.isHidden) });
+      scheduleDraw();
+      renderChrome();
+    });
+    if (isDM) {
+      tokenBarEl.querySelectorAll('[data-vtt-tok-hp]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const delta = Number(btn.getAttribute('data-vtt-tok-hp')) || 0;
+          if (tok.initId) {
+            updateInitiativeHp(sess.sharedDoc, tok.initId, delta, true);
+          } else {
+            const max = tok.maxHp || 9999;
+            const nextHp = Math.max(0, Math.min(max, Number(tok.hp || 0) + delta));
+            upsertBattlemapToken(sess.sharedDoc, sess.dmOnlyDoc, { id: tok.id, hp: nextHp }, { hidden: Boolean(tok.isHidden) });
+          }
+          renderChrome();
+          scheduleDraw();
+        });
+      });
+      tokenBarEl.querySelector('#vtt-tok-vis')?.addEventListener('click', () => {
+        if (tok.isHidden) revealBattlemapToken(sess.dmOnlyDoc, sess.sharedDoc, tok.id);
+        else hideBattlemapToken(sess.dmOnlyDoc, sess.sharedDoc, tok.id);
+        renderChrome();
+        scheduleDraw();
+      });
+      tokenBarEl.querySelector('#vtt-tok-del')?.addEventListener('click', () => {
+        deleteBattlemapToken(sess.sharedDoc, sess.dmOnlyDoc, tok.id);
+        ui.selectedTokenId = null;
+        renderChrome();
+        scheduleDraw();
+      });
+    }
+  }
+
+  function renderChrome() {
+    if (destroyed) return;
+    const maps = getBattlemaps(sess.sharedDoc);
+    const activeMap = getActiveMap();
+    if (activeMap) ensureMapBlob(activeMap);
+    renderToolbar(maps, activeMap);
+    renderDrawer(maps, activeMap);
+    renderTokenActionBar(activeMap);
+    updateTopBadge(activeMap);
+  }
+
+  // Event wiring
+  canvasEl?.addEventListener('pointerdown', onPointerDown);
+  canvasEl?.addEventListener('pointermove', onPointerMove);
+  canvasEl?.addEventListener('pointerup', onPointerUp);
+  canvasEl?.addEventListener('pointercancel', onPointerUp);
+  canvasEl?.addEventListener('wheel', onWheel, { passive: false });
+  document.addEventListener('keydown', onKeyDown);
+
+  let resizeObserver = null;
+  if (typeof ResizeObserver === 'function' && wrapEl) {
+    resizeObserver = new ResizeObserver(() => scheduleDraw());
+    resizeObserver.observe(wrapEl);
+  }
+
+  const unsubEphemeral = subscribeEphemeral((msg) => {
+    if (!msg || msg.kind !== 'vtt-ping') return;
+    const activeMap = getActiveMap();
+    if (!activeMap || msg.mapId !== activeMap.id) return;
+    triggerPing(Number(msg.x) || 0, Number(msg.y) || 0, { broadcast: false, color: msg.color, actor: msg.actor });
+  });
+
+  const unsubBlobs = subscribeBlobs((info) => {
+    if (!info || !info.hash) return;
+    const activeMap = getActiveMap();
+    if (activeMap && activeMap.blobHash === info.hash) {
+      ensureMapBlob(activeMap, true);
+    }
+    refreshStorage();
+  });
+
+  // Initial mount
+  renderChrome();
+  const initialActive = getActiveMap();
+  if (initialActive) {
+    ensureMapBlob(initialActive);
+    fitCameraToMap(initialActive);
+  }
+  refreshStorage();
+
+  return {
+    onSessionUpdate(nextSess) {
+      if (destroyed) return;
+      sess = nextSess;
+      const curPeers = Number(sess.peerCount || 0);
+      if (curPeers > lastPeerCount) {
+        const m = getActiveMap();
+        if (m && m.blobHash && !(imgCache.get(m.blobHash)?.img)) {
+          ensureMapBlob(m, true);
+        }
+      }
+      lastPeerCount = curPeers;
+      // Avoid overwriting focused inputs inside open drawers
+      const activeId = document.activeElement && document.activeElement.id;
+      const focusedInsideDrawer = activeId && drawerEl && drawerEl.contains(document.activeElement);
+      if (!focusedInsideDrawer) renderChrome();
+      scheduleDraw();
+    },
+    destroy() {
+      destroyed = true;
+      unsubEphemeral();
+      unsubBlobs();
+      document.removeEventListener('keydown', onKeyDown);
+      if (resizeObserver) resizeObserver.disconnect();
+      if (pingRaf !== null) cancelAnimationFrame(pingRaf);
+      canvasEl?.removeEventListener('pointerdown', onPointerDown);
+      canvasEl?.removeEventListener('pointermove', onPointerMove);
+      canvasEl?.removeEventListener('pointerup', onPointerUp);
+      canvasEl?.removeEventListener('pointercancel', onPointerUp);
+      canvasEl?.removeEventListener('wheel', onWheel);
+      for (const entry of imgCache.values()) {
+        if (entry && entry.url) URL.revokeObjectURL(entry.url);
+      }
+      imgCache.clear();
+      avatarImgCache.clear();
+    }
+  };
+}

@@ -190,6 +190,7 @@ test('5. Production dist/ build outputs, SW precache manifest, and lazy chunk is
   assert.ok(!entryJsRaw.includes('trystero'), 'trystero must be lazy-loaded, not in entry JS');
   assert.ok(!entryJsRaw.includes('jsQR'), 'jsQR must be lazy-loaded, not in entry JS');
   assert.ok(!entryJsRaw.includes('DM Screen') && !entryJsRaw.includes('campaign-model'), 'Campaign Hub must be lazy-loaded, not in entry JS');
+  assert.ok(!entryJsRaw.includes('battlemap-model') && !entryJsRaw.includes('Battlemap Library') && !entryJsRaw.includes('Fog Brush'), 'Battlemap VTT must be lazy-loaded, not in entry JS');
   assert.ok(!entryJsRaw.includes('Mindless Rage') && !entryJsRaw.includes('starting when you choose this path at 3rd level') && !entryJsRaw.includes('you can cause each creature in a 10-foot cube originating from you'), 'SRD supplements JSON must not be embedded in entry JS');
 
   // Verify initial transfer dropped well below the old 401 KB gzipped monolith
@@ -199,6 +200,7 @@ test('5. Production dist/ build outputs, SW precache manifest, and lazy chunk is
   const assets = fs.readdirSync(path.join(distDir, 'assets'));
   assert.ok(assets.some((f) => f.startsWith('p2p-sync-panel-')), 'p2p-sync-panel must be split into a lazy chunk');
   assert.ok(assets.some((f) => f.startsWith('campaign-view-')), 'campaign-view must be split into a lazy chunk');
+  assert.ok(assets.some((f) => f.startsWith('battlemap-view-')), 'battlemap-view must be split into a lazy chunk');
   assert.ok(assets.some((f) => f.startsWith('compendium.worker-')), 'compendium worker must be emitted');
   assert.ok(assets.some((f) => f.startsWith('jsQR-')), 'jsQR fallback scanner must be split into its own lazy chunk');
 });
