@@ -11,7 +11,8 @@ import {
   removeSharedListItem,
   setCampaignSummary,
   toggleQuestDone,
-  updateLootQty
+  updateLootQty,
+  updateLootValue
 } from './campaign-model.js';
 import {
   acceptOfflineCampaignAnswer,
@@ -364,6 +365,7 @@ function renderOverviewSubTab(sess, isDM, app) {
             <form id="camp-loot-form" class="hesavi-camp-inline-form">
               <input id="camp-loot-name" type="text" autocomplete="off" aria-label="Loot item or gold" aria-autocomplete="list" aria-controls="camp-loot-suggestions" aria-expanded="false" placeholder="Item or Gold..." class="flex-1 min-w-0 px-2.5 rounded-lg bg-[#0f1218] border border-[#323949] text-xs text-white" required />
               <input id="camp-loot-qty" type="number" aria-label="Loot quantity" min="1" value="1" class="hesavi-camp-qty-input px-1.5 rounded-lg bg-[#0f1218] border border-[#323949] text-xs text-center text-amber-300" />
+              <input id="camp-loot-value" type="text" maxlength="40" aria-label="Loot value" placeholder="Value" class="hesavi-camp-value-input px-1.5 rounded-lg bg-[#0f1218] border border-[#323949] text-xs text-slate-200" />
               <button type="submit" class="h-8 px-2.5 rounded-lg ddb-btn-primary text-xs font-extrabold shrink-0" aria-label="Add loot">+</button>
             </form>
             <div id="camp-loot-suggestions" class="hesavi-camp-loot-suggest hidden" role="listbox" aria-label="Compendium item matches"></div>
@@ -380,6 +382,7 @@ function renderOverviewSubTab(sess, isDM, app) {
                   <button type="button" data-loot-qty="${esc(it.id)}" data-delta="-1" class="hesavi-init-btn rounded bg-[#1b1f27] border border-[#323949] text-xs font-bold text-slate-300" aria-label="Decrease quantity">-</button>
                   <span class="px-1.5 text-xs font-extrabold text-amber-300 ui-num">${esc(it.qty)}</span>
                   <button type="button" data-loot-qty="${esc(it.id)}" data-delta="1" class="hesavi-init-btn rounded bg-[#1b1f27] border border-[#323949] text-xs font-bold text-slate-300" aria-label="Increase quantity">+</button>
+                  <input type="text" maxlength="40" data-loot-value="${esc(it.id)}" value="${esc(it.value || '')}" placeholder="Value" aria-label="Value of ${esc(it.name)}" class="hesavi-camp-value-input h-7 px-1.5 rounded bg-[#0f1218] border border-[#323949] text-[11px] text-slate-200" />
                   <button type="button" data-list-del="partyLoot" data-item-id="${esc(it.id)}" class="hesavi-init-btn text-xs text-slate-500 hover:text-rose-300" aria-label="Delete loot">&times;</button>
                 </div>
               </div>`;
@@ -852,6 +855,7 @@ function bindActiveEvents(root, sess, app) {
   });
   const lootNameInput = root.querySelector('#camp-loot-name');
   const lootQtyInput = root.querySelector('#camp-loot-qty');
+  const lootValueInput = root.querySelector('#camp-loot-value');
   const lootSuggest = root.querySelector('#camp-loot-suggestions');
   let selectedCompendiumName = '';
   const hideLootSuggestions = () => {
@@ -869,7 +873,7 @@ function bindActiveEvents(root, sess, app) {
     }
     lootSuggest.innerHTML = matches.map((it) => {
       const meta = [it.subType || it.category, it.rarity && it.rarity !== 'Mundane' ? it.rarity : ''].filter(Boolean).join(' · ');
-      return `<button type="button" role="option" data-loot-pick="${esc(it.name)}" class="hesavi-camp-loot-option">
+      return `<button type="button" role="option" data-loot-pick="${esc(it.name)}" data-loot-cost="${esc(it.cost || '')}" class="hesavi-camp-loot-option">
         <span class="font-bold truncate">${esc(it.name)}</span>
         ${meta ? `<span class="text-[10px] text-slate-400 shrink-0">${esc(meta)}</span>` : ''}
       </button>`;
@@ -881,6 +885,8 @@ function bindActiveEvents(root, sess, app) {
         const picked = opt.getAttribute('data-loot-pick') || '';
         lootNameInput.value = picked;
         selectedCompendiumName = picked;
+        const pickedCost = opt.getAttribute('data-loot-cost') || '';
+        if (lootValueInput && pickedCost && (!lootValueInput.value.trim() || lootValueInput.dataset.prefilled === '1')) { lootValueInput.value = pickedCost.slice(0, 40); lootValueInput.dataset.prefilled = '1'; }
         hideLootSuggestions();
         lootQtyInput?.focus();
       });
@@ -908,6 +914,7 @@ function bindActiveEvents(root, sess, app) {
     addSharedListItem(sess.sharedDoc, 'partyLoot', {
       name,
       qty: Number(lootQtyInput?.value || 1),
+      value: lootValueInput?.value || '',
       compendiumName
     });
     renderCampaignRoot(root, app);
@@ -920,6 +927,10 @@ function bindActiveEvents(root, sess, app) {
   });
   root.querySelectorAll('[data-loot-qty]').forEach((btn) => {
     btn.addEventListener('click', () => { updateLootQty(sess.sharedDoc, btn.getAttribute('data-loot-qty'), Number(btn.getAttribute('data-delta'))); renderCampaignRoot(root, app); });
+  });
+  lootValueInput?.addEventListener('input', () => { delete lootValueInput.dataset.prefilled; });
+  root.querySelectorAll('[data-loot-value]').forEach((inp) => {
+    inp.addEventListener('change', () => { updateLootValue(sess.sharedDoc, inp.getAttribute('data-loot-value'), inp.value); renderCampaignRoot(root, app); });
   });
   root.querySelector('#camp-note-form')?.addEventListener('submit', (e) => {
     e.preventDefault();

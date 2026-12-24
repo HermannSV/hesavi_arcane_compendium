@@ -44,6 +44,7 @@ import {
   updateHiddenMonsterFields,
   updateHiddenMonsterHp,
   updateLootQty,
+  updateLootValue,
   upsertHiddenMonster,
   upsertInitiativeEntry
 } from '../src/features/campaign/campaign-model.js';
@@ -394,7 +395,12 @@ test('5. Shared Quests, Party Loot, Notes CRUD and .hesavi-campaign snapshot rou
   toggleQuestDone(srcDocs.sharedDoc, q.id);
   assert.equal(getSharedList(srcDocs.sharedDoc, 'quests')[0].done, true);
 
-  const loot = addSharedListItem(srcDocs.sharedDoc, 'partyLoot', { name: 'Healing Potion', qty: 2, compendiumName: 'Potion of Healing' });
+  const loot = addSharedListItem(srcDocs.sharedDoc, 'partyLoot', { name: 'Healing Potion', qty: 2, value: '50 gp', compendiumName: 'Potion of Healing' });
+  updateLootValue(srcDocs.sharedDoc, loot.id, '45 gp');
+  assert.equal(getSharedList(srcDocs.sharedDoc, 'partyLoot')[0].value, '45 gp');
+  updateLootValue(srcDocs.sharedDoc, loot.id, 'x'.repeat(60));
+  assert.equal(getSharedList(srcDocs.sharedDoc, 'partyLoot')[0].value.length, 40);
+  updateLootValue(srcDocs.sharedDoc, loot.id, '45 gp');
   updateLootQty(srcDocs.sharedDoc, loot.id, 3);
   assert.equal(getSharedList(srcDocs.sharedDoc, 'partyLoot')[0].qty, 5);
   assert.equal(getSharedList(srcDocs.sharedDoc, 'partyLoot')[0].compendiumName, 'Potion of Healing');
@@ -423,6 +429,7 @@ test('5. Shared Quests, Party Loot, Notes CRUD and .hesavi-campaign snapshot rou
   assert.equal(getSharedList(destDocs.sharedDoc, 'partyLoot').length, 2);
   assert.equal(getSharedList(destDocs.sharedDoc, 'partyLoot').find((i) => i.name === 'Healing Potion').qty, 5);
   assert.equal(getSharedList(destDocs.sharedDoc, 'partyLoot').find((i) => i.name === 'Healing Potion').compendiumName, 'Potion of Healing');
+  assert.equal(getSharedList(destDocs.sharedDoc, 'partyLoot').find((i) => i.name === 'Healing Potion').value, '45 gp');
   assert.equal(getSharedList(destDocs.sharedDoc, 'partyLoot').find((i) => i.name === 'Ancient Signet').compendiumName, '');
   assert.equal(getSharedList(destDocs.sharedDoc, 'notes')[0].title, 'Tavern Rumor');
 

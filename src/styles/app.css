@@ -2229,6 +2229,10 @@
       width: 3.4rem;
       flex-shrink: 0;
     }
+    .hesavi-camp-value-input {
+      width: 4.5rem;
+      flex-shrink: 0;
+    }
     .hesavi-camp-loot-wrap {
       position: relative;
     }

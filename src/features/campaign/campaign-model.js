@@ -602,6 +602,7 @@ export function addSharedListItem(sharedDoc, listName, item) {
   } else if (listName === 'partyLoot') {
     entry.name = String(item.name || '').trim().slice(0, 120);
     entry.qty = Math.max(1, Number(item.qty) || 1);
+    entry.value = String(item.value || '').trim().slice(0, 40);
     entry.notes = String(item.notes || '').trim().slice(0, 300);
     entry.compendiumName = String(item.compendiumName || '').trim().slice(0, 120);
   } else if (listName === 'notes') {
@@ -633,6 +634,18 @@ export function updateLootQty(sharedDoc, itemId, delta) {
   sharedDoc.transact(() => {
     arr.delete(idx, 1);
     if (nextQty > 0) arr.insert(idx, [Object.assign({}, items[idx], { qty: nextQty })]);
+  });
+}
+
+export function updateLootValue(sharedDoc, itemId, value) {
+  const arr = sharedDoc.getArray('partyLoot');
+  const items = arr.toArray();
+  const idx = items.findIndex((it) => it && it.id === itemId);
+  if (idx === -1) return;
+  const next = Object.assign({}, items[idx], { value: String(value || '').trim().slice(0, 40) });
+  sharedDoc.transact(() => {
+    arr.delete(idx, 1);
+    arr.insert(idx, [next]);
   });
 }
 
