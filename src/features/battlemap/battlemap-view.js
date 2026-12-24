@@ -52,6 +52,8 @@ import {
   getDrawingsForMap,
   getFogRevealedSet,
   getMapGridDimensions,
+  getMonsterImage,
+  getTokenImageHashes,
   getTokensForMap,
   hideBattlemapToken,
   moveBattlemapToken,
@@ -60,6 +62,7 @@ import {
   resolveTokenInitId,
   revealBattlemapToken,
   setActiveBattlemapId,
+  setMonsterImage,
   setAllFog,
   snapToGrid,
   syncBattlemapTokenVitals,
@@ -315,6 +318,7 @@ export function mountBattlemapView(container, initialSess, app) {
       ? screenToWorld(wrapEl.clientWidth / 2, wrapEl.clientHeight / 2)
       : { x: map.width / 2, y: map.height / 2 };
     const p = snapToGrid(w.x, w.y, map, raw.size || 1, ui.snap && map.gridEnabled);
+    if (!raw.imageHash && raw.monsterName && isDM) raw = Object.assign({}, raw, { imageHash: getMonsterImage(sess.dmOnlyDoc, raw.monsterName) });
     const tok = upsertBattlemapToken(
       sess.sharedDoc,
       sess.dmOnlyDoc,
@@ -347,19 +351,24 @@ export function mountBattlemapView(container, initialSess, app) {
   }
 
   function ensureMapBlob(map, forceRequest = false) {
-    if (!map || !map.blobHash) return;
-    const cached = imgCache.get(map.blobHash);
+    if (map && map.blobHash) ensureBlobImg(map.blobHash, map.mime, forceRequest);
+  }
+
+  // Shared by map backgrounds and token images (both are content-addressed blobs).
+  function ensureBlobImg(hash, mime, forceRequest = false) {
+    if (!hash) return;
+    const cached = imgCache.get(hash);
     if (cached && cached.img && !forceRequest) return;
     if (cached && cached.loading && !forceRequest) return;
 
     const entry = cached || { img: null, url: '', loading: true, failed: false };
     entry.loading = true;
-    imgCache.set(map.blobHash, entry);
+    imgCache.set(hash, entry);
 
-    getBlob(map.blobHash).then((rec) => {
+    getBlob(hash).then((rec) => {
       if (destroyed) return;
       if (rec && rec.data) {
-        const blob = new Blob([rec.data], { type: rec.mime || map.mime || 'image/webp' });
+        const blob = new Blob([rec.data], { type: rec.mime || mime || 'image/webp' });
         const url = URL.createObjectURL(blob);
         const img = new Image();
         img.onload = () => {
@@ -381,10 +390,10 @@ export function mountBattlemapView(container, initialSess, app) {
         img.src = url;
       } else {
         entry.loading = false;
-        const lastReq = pendingRequests.get(map.blobHash) || 0;
+        const lastReq = pendingRequests.get(hash) || 0;
         if (forceRequest || Date.now() - lastReq > 4000) {
-          pendingRequests.set(map.blobHash, Date.now());
-          requestCampaignBlob(map.blobHash);
+          pendingRequests.set(hash, Date.now());
+          requestCampaignBlob(hash);
         }
         updateTopBadge(getActiveMap());
       }
@@ -641,7 +650,13 @@ export function mountBattlemapView(container, initialSess, app) {
       ctx.fillStyle = '#0f1318';
       ctx.fill();
 
-      const avatar = tok.avatarDataUrl ? getAvatarImg(tok.avatarDataUrl) : null;
+      let blobImg = null;
+      if (tok.imageHash) {
+        const ent = imgCache.get(tok.imageHash);
+        if (ent && ent.img) blobImg = ent.img;
+        else if (!ent || (!ent.loading && !ent.failed && Date.now() - (pendingRequests.get(tok.imageHash) || 0) > 4000)) ensureBlobImg(tok.imageHash, 'image/webp');
+      }
+      const avatar = blobImg || (tok.avatarDataUrl ? getAvatarImg(tok.avatarDataUrl) : null);
       if (avatar) {
         ctx.save();
         ctx.beginPath();
@@ -1733,6 +1748,7 @@ export function mountBattlemapView(container, initialSess, app) {
       drawerEl.querySelector('#vtt-req-map')?.addEventListener('click', () => { if (activeMap) ensureMapBlob(activeMap, true); toast('Requested map from DM...'); });
       drawerEl.querySelector('#vtt-clear-unused-blobs')?.addEventListener('click', async () => {
         const keep = new Set(getBattlemaps(sess.sharedDoc).map((m) => m.blobHash).filter(Boolean));
+        getTokenImageHashes(sess.sharedDoc, sess.dmOnlyDoc).forEach((h) => keep.add(h));
         const sumNow = await getBattlemapStorageSummary(getBattlemaps(sess.sharedDoc));
         let freed = 0;
         for (const it of sumNow.vttItems) {
@@ -1975,6 +1991,9 @@ export function mountBattlemapView(container, initialSess, app) {
                 ${roster.map((c) => `<option value="${esc(c.id)}" ${tok.controllerCharId === c.id ? 'selected' : ''}>Control: ${esc(c.name)}</option>`).join('')}
               </select>
             ` : ''}
+            ${tok.type !== 'pc' ? (tok.imageHash
+              ? `<button type="button" id="vtt-tok-img-del" class="h-7 px-2 rounded bg-[#232833] border border-[#384152] text-[11px] font-bold text-slate-200" title="Remove image${tok.monsterName ? ' (also stops auto-applying it to new ' + esc(tok.monsterName) + ' tokens)' : ''}">Remove image</button>`
+              : `<label class="h-7 px-2 inline-flex items-center rounded bg-[#232833] border border-[#384152] text-[11px] font-bold text-slate-200 cursor-pointer">Image<input type="file" id="vtt-tok-img" accept="image/*" class="hidden" /></label>`) : ''}
             <button type="button" id="vtt-tok-vis" class="h-7 px-2 rounded bg-[#232833] border border-[#384152] text-[11px] font-bold text-amber-300">${tok.isHidden ? 'Reveal' : 'Hide'}</button>
             <button type="button" id="vtt-tok-del" class="h-7 px-2 rounded bg-rose-950/70 border border-rose-500/40 text-[11px] font-bold text-rose-200 ml-auto">Delete</button>
           ` : ''}
@@ -2114,6 +2133,26 @@ export function mountBattlemapView(container, initialSess, app) {
         if (resolvedInitId) setInitiativeController(sess.sharedDoc, resolvedInitId, controllerCharId);
         renderChrome(); scheduleDraw();
       });
+      tokenBarEl.querySelector('#vtt-tok-img')?.addEventListener('change', async (ev) => {
+        const file = ev.target.files && ev.target.files[0];
+        if (!file) return;
+        try {
+          const res = await compressBattlemapImage(file, { maxDim: 256, quality: 0.8 });
+          upsertBattlemapToken(sess.sharedDoc, sess.dmOnlyDoc, { id: tok.id, imageHash: res.hash }, { hidden: Boolean(tok.isHidden) });
+          if (tok.monsterName) setMonsterImage(sess.dmOnlyDoc, tok.monsterName, res.hash);
+          if (!tok.isHidden) pushCampaignBlob(res.bytes, { hash: res.hash, mime: res.mime });
+          ensureBlobImg(res.hash, res.mime);
+          toast(tok.monsterName ? `Image saved for all future ${tok.monsterName} tokens.` : 'Token image set.');
+          renderChrome(); scheduleDraw();
+        } catch (err) {
+          toast(`Could not add image: ${err && err.message ? err.message : 'unknown error'}`);
+        }
+      });
+      tokenBarEl.querySelector('#vtt-tok-img-del')?.addEventListener('click', () => {
+        upsertBattlemapToken(sess.sharedDoc, sess.dmOnlyDoc, { id: tok.id, imageHash: '' }, { hidden: Boolean(tok.isHidden) });
+        if (tok.monsterName) setMonsterImage(sess.dmOnlyDoc, tok.monsterName, '');
+        renderChrome(); scheduleDraw();
+      });
       tokenBarEl.querySelector('#vtt-tok-vis')?.addEventListener('click', () => {
         if (tok.isHidden) revealBattlemapToken(sess.dmOnlyDoc, sess.sharedDoc, tok.id);
         else hideBattlemapToken(sess.dmOnlyDoc, sess.sharedDoc, tok.id);
@@ -2226,6 +2265,7 @@ export function mountBattlemapView(container, initialSess, app) {
     if (!info || !info.hash) return;
     const activeMap = getActiveMap();
     if (activeMap && activeMap.blobHash === info.hash) ensureMapBlob(activeMap, true);
+    else if (activeMap && getHydratedTokens(activeMap).some((t) => t.imageHash === info.hash)) { ensureBlobImg(info.hash, '', true); }
     refreshStorage();
   });
 

@@ -19,6 +19,9 @@ import {
   getDrawingsForMap,
   getFogRevealedSet,
   getMapGridDimensions,
+  getMonsterImage,
+  getTokenImageHashes,
+  setMonsterImage,
   getTokensForMap,
   hideBattlemapToken,
   moveBattlemapToken,
@@ -417,3 +420,26 @@ test('7. Token initId relink/resolve, 5ft-snapped multi-shape Ruler geometry, an
 });
 
 
+
+test('Token images: imageHash validated, monster art library is case-insensitive, removable, and kept by blob cleanup', () => {
+  const shared = new Y.Doc();
+  const dmOnly = new Y.Doc();
+  const h1 = 'a'.repeat(64);
+  const h2 = 'b'.repeat(64);
+
+  const bad = upsertBattlemapToken(shared, dmOnly, { name: 'Bad', imageHash: 'javascript:alert(1)' });
+  assert.equal(bad.imageHash, '');
+  const good = upsertBattlemapToken(shared, dmOnly, { name: 'Goblin', monsterName: 'Goblin', imageHash: h1 });
+  assert.equal(good.imageHash, h1);
+  const hid = upsertBattlemapToken(shared, dmOnly, { name: 'Ogre', imageHash: h2 }, { hidden: true });
+  assert.equal(hid.imageHash, h2);
+
+  setMonsterImage(dmOnly, ' Goblin ', h1);
+  assert.equal(getMonsterImage(dmOnly, 'goblin'), h1);
+  assert.equal(getMonsterImage(dmOnly, 'Orc'), '');
+  assert.deepEqual([...getTokenImageHashes(shared, dmOnly)].sort(), [h1, h2]);
+
+  setMonsterImage(dmOnly, 'GOBLIN', '');
+  assert.equal(getMonsterImage(dmOnly, 'Goblin'), '');
+  assert.equal(upsertBattlemapToken(shared, dmOnly, { id: good.id, imageHash: '' }).imageHash, '');
+});

@@ -72,6 +72,7 @@ function normalizeToken(raw = {}) {
     controllerCharId: raw.controllerCharId ? String(raw.controllerCharId) : '',
     monsterName: raw.monsterName ? String(raw.monsterName).trim().slice(0, 80) : '',
     avatarDataUrl,
+    imageHash: /^[a-f0-9]{64}$/.test(String(raw.imageHash || '')) ? String(raw.imageHash) : '',
     hp: raw.hp !== undefined && raw.hp !== null && raw.hp !== '' ? Math.max(0, Number(raw.hp) || 0) : null,
     maxHp: raw.maxHp !== undefined && raw.maxHp !== null && raw.maxHp !== '' ? Math.max(1, Number(raw.maxHp) || 1) : null,
     conditions: Array.isArray(raw.conditions)
@@ -235,6 +236,34 @@ export function deleteBattlemapToken(sharedDoc, dmOnlyDoc, tokenId) {
   const id = String(tokenId || '');
   sharedDoc.getMap('battlemapTokens').delete(id);
   if (dmOnlyDoc) dmOnlyDoc.getMap('dmHiddenTokens').delete(id);
+}
+
+// Monster art library: DM-only (keys are monster names, which may be secret). Token carries the hash to players.
+const monsterImageKey = (name) => String(name || '').trim().toLowerCase();
+
+export function getMonsterImage(dmOnlyDoc, name) {
+  const key = monsterImageKey(name);
+  return key && dmOnlyDoc ? String(dmOnlyDoc.getMap('dmMonsterImages').get(key) || '') : '';
+}
+
+// Empty hash removes the entry so the DM can upload a replacement.
+export function setMonsterImage(dmOnlyDoc, name, hash) {
+  const key = monsterImageKey(name);
+  if (!key || !dmOnlyDoc) return;
+  const m = dmOnlyDoc.getMap('dmMonsterImages');
+  if (hash) m.set(key, String(hash)); else m.delete(key);
+}
+
+// Every image hash still in use, so "clear unused blobs" never deletes token art.
+export function getTokenImageHashes(sharedDoc, dmOnlyDoc) {
+  const out = new Set();
+  const add = (t) => { if (t && t.imageHash) out.add(t.imageHash); };
+  sharedDoc.getMap('battlemapTokens').forEach(add);
+  if (dmOnlyDoc) {
+    dmOnlyDoc.getMap('dmHiddenTokens').forEach(add);
+    dmOnlyDoc.getMap('dmMonsterImages').forEach((h) => { if (h) out.add(h); });
+  }
+  return out;
 }
 
 export function getTokensForMap(sharedDoc, dmOnlyDoc, mapId, isDM = false) {
