@@ -43,9 +43,11 @@ import {
   buildEncounterEntriesFromMapTokens,
   clearBattlemapDrawings,
   computeRulerGeometry,
+  computeTokenAuraGeometry,
   deleteBattlemap,
   deleteBattlemapDrawing,
   deleteBattlemapToken,
+  deleteBattlemapTokensByInitId,
   filterTokensForView,
   getActiveBattlemapId,
   getBattlemapById,
@@ -154,6 +156,10 @@ export function mountBattlemapView(container, initialSess, app) {
     initStageHidden: false,
     confirmClearInit: false,
     selectedTokenId: null,
+    auraMenuOpen: false,
+    auraRadius: 10,
+    auraShape: 'circle',
+    auraColor: '#eab308',
     spawnHidden: false,
     spawnType: isDM ? 'npc' : 'pc',
     spawnSize: 1,
@@ -328,6 +334,31 @@ export function mountBattlemapView(container, initialSess, app) {
     scheduleDraw();
   }
 
+  function syncManualTokenToEncounter(tok) {
+    if (!isDM || !tok || tok.type === 'prop' || tok.initId) return;
+    const existingEntries = getInitiativeState(sess.sharedDoc).entries;
+    if (tok.type === 'pc' && tok.charId) {
+      const existingPc = existingEntries.find((e) => e && e.charId === tok.charId);
+      if (existingPc) {
+        upsertBattlemapToken(sess.sharedDoc, sess.dmOnlyDoc, { id: tok.id, initId: existingPc.id }, { hidden: Boolean(tok.isHidden) });
+        return;
+      }
+    }
+    const dbMons = (app && app.DB && Array.isArray(app.DB.monsters)) ? app.DB.monsters : [];
+    const built = buildEncounterEntriesFromMapTokens([tok], {
+      existingEntries,
+      existingHidden: getHiddenMonsters(sess.dmOnlyDoc),
+      roster: getPartyRoster(sess.sharedDoc),
+      bestiary: dbMons,
+      stageHidden: Boolean(tok.isHidden)
+    });
+    built.publicEntries.forEach((entry) => upsertInitiativeEntry(sess.sharedDoc, entry));
+    built.hiddenEntries.forEach((entry) => upsertHiddenMonster(sess.dmOnlyDoc, entry));
+    built.tokenLinks.forEach((lnk) => {
+      upsertBattlemapToken(sess.sharedDoc, sess.dmOnlyDoc, { id: lnk.tokenId, initId: lnk.initId }, { hidden: lnk.isHidden });
+    });
+  }
+
   function spawnTokenAtCenter(raw, hidden = false) {
     const map = getActiveMap();
     if (!map) { toast('Load or create a map first in Assets.'); return null; }
@@ -343,7 +374,9 @@ export function mountBattlemapView(container, initialSess, app) {
       Object.assign({ mapId: map.id, x: p.x, y: p.y, size: 1 }, raw),
       { hidden: Boolean(hidden && isDM) }
     );
+    if (!raw.initId) syncManualTokenToEncounter(tok);
     ui.selectedTokenId = tok.id;
+    ui.auraMenuOpen = false;
     toast(`Added ${tok.name} to map${hidden ? ' (hidden)' : ''}.`);
     renderChrome();
     scheduleDraw();
@@ -639,6 +672,35 @@ export function mountBattlemapView(container, initialSess, app) {
 
     const tokens = getHydratedTokens(map);
     const revealed = map.fogEnabled ? getFogRevealedSet(sess.sharedDoc, map.id) : null;
+    // Token-aligned auras (under all tokens and Fog of War; follow live drag preview)
+    for (const tok of tokens) {
+      if (!Array.isArray(tok.auras) || tok.auras.length === 0) continue;
+      const pos = (dragTokenPreview && dragTokenPreview.id === tok.id)
+        ? { x: dragTokenPreview.x, y: dragTokenPreview.y }
+        : { x: tok.x, y: tok.y };
+      for (const aura of tok.auras) {
+        const geo = computeTokenAuraGeometry(tok, aura, map, pos);
+        if (!geo) continue;
+        const fillAlpha = (tok.isHidden ? 0.58 : 1) * (Number(aura.opacity) || 0.2);
+        const strokeAlpha = tok.isHidden ? 0.58 : 0.9;
+        ctx.save();
+        ctx.fillStyle = aura.color || '#eab308';
+        ctx.strokeStyle = aura.color || '#eab308';
+        ctx.lineWidth = 2 / cam.zoom;
+        ctx.beginPath();
+        if (geo.shape === 'square') {
+          ctx.rect(geo.boxX, geo.boxY, geo.boxSize, geo.boxSize);
+        } else {
+          ctx.arc(geo.cx, geo.cy, geo.radiusPx, 0, Math.PI * 2);
+        }
+        ctx.globalAlpha = fillAlpha;
+        ctx.fill();
+        ctx.globalAlpha = strokeAlpha;
+        if (tok.isHidden) ctx.setLineDash([6 / cam.zoom, 4 / cam.zoom]);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
     for (const tok of tokens) {
       const pos = (dragTokenPreview && dragTokenPreview.id === tok.id)
         ? { x: dragTokenPreview.x, y: dragTokenPreview.y }
@@ -930,6 +992,7 @@ export function mountBattlemapView(container, initialSess, app) {
       wasSelectedTokenId = ui.selectedTokenId;
       if (ui.selectedTokenId) {
         ui.selectedTokenId = null;
+        ui.auraMenuOpen = false;
         renderTokenActionBar(map);
       }
       pendingTokenClickId = hit.id;
@@ -953,6 +1016,7 @@ export function mountBattlemapView(container, initialSess, app) {
     wasSelectedTokenId = null;
     if (ui.selectedTokenId) {
       ui.selectedTokenId = null;
+      ui.auraMenuOpen = false;
       renderChrome();
     }
     dragMode = 'pan';
@@ -1725,7 +1789,14 @@ export function mountBattlemapView(container, initialSess, app) {
       if (hidden) relinkBattlemapTokensInitId(sess.sharedDoc, sess.dmOnlyDoc, oldId, hidden.id);
       renderChrome();
     }));
-    drawerEl.querySelectorAll('[data-init-del]').forEach((btn) => btn.addEventListener('click', () => { removeInitiativeEntry(sess.sharedDoc, btn.getAttribute('data-init-del')); renderChrome(); scheduleDraw(); }));
+    drawerEl.querySelectorAll('[data-init-del]').forEach((btn) => btn.addEventListener('click', () => {
+      const initId = btn.getAttribute('data-init-del');
+      const entry = initState.entries.find((e) => e && e.id === initId);
+      removeInitiativeEntry(sess.sharedDoc, initId);
+      const removed = deleteBattlemapTokensByInitId(sess.sharedDoc, sess.dmOnlyDoc, initId, { charId: (entry && entry.charId) || '' });
+      if (ui.selectedTokenId && removed.includes(ui.selectedTokenId)) { ui.selectedTokenId = null; ui.auraMenuOpen = false; }
+      renderChrome(); scheduleDraw();
+    }));
     drawerEl.querySelectorAll('[data-init-spawn]').forEach((btn) => btn.addEventListener('click', () => {
       const en = initState.entries.find((x) => x.id === btn.getAttribute('data-init-spawn'));
       if (!en) return;
@@ -1752,7 +1823,13 @@ export function mountBattlemapView(container, initialSess, app) {
       if (!hm) return;
       spawnTokenAtCenter({ name: hm.name, type: 'npc', color: '#f43f5e', initId: hm.id, monsterName: hm.monsterName || hm.name, hp: hm.hp, maxHp: hm.maxHp }, true);
     }));
-    drawerEl.querySelectorAll('[data-hid-del]').forEach((btn) => btn.addEventListener('click', () => { removeHiddenMonster(sess.dmOnlyDoc, btn.getAttribute('data-hid-del')); renderChrome(); }));
+    drawerEl.querySelectorAll('[data-hid-del]').forEach((btn) => btn.addEventListener('click', () => {
+      const hidId = btn.getAttribute('data-hid-del');
+      removeHiddenMonster(sess.dmOnlyDoc, hidId);
+      const removed = deleteBattlemapTokensByInitId(sess.sharedDoc, sess.dmOnlyDoc, hidId);
+      if (ui.selectedTokenId && removed.includes(ui.selectedTokenId)) { ui.selectedTokenId = null; ui.auraMenuOpen = false; }
+      renderChrome(); scheduleDraw();
+    }));
   }
 
   function renderDrawer(maps, activeMap) {
@@ -2126,18 +2203,43 @@ export function mountBattlemapView(container, initialSess, app) {
             <button type="button" id="vtt-tok-del" class="hesavi-vtt-tok-icon-btn bg-rose-950/70 border-rose-500/40 text-rose-200 ml-auto" aria-label="Delete token" title="Delete token">${iconTrash}</button>
           ` : ''}
         </div>
-        ${(canEdit || (Array.isArray(tok.conditions) && tok.conditions.length > 0)) ? `
+        ${(canEdit || (Array.isArray(tok.conditions) && tok.conditions.length > 0) || (Array.isArray(tok.auras) && tok.auras.length > 0)) ? `
           <div class="pt-1 border-t border-[#2a303c] flex flex-wrap items-center gap-1">
             ${(Array.isArray(tok.conditions) ? tok.conditions : []).map((c) => (
               canEdit
                 ? `<button type="button" data-vtt-tok-cond-del="${esc(c)}" class="hesavi-vtt-cond-chip" title="Remove ${esc(c)}">${esc(c)} &times;</button>`
                 : `<span class="hesavi-vtt-cond-chip">${esc(c)}</span>`
             )).join('')}
+            ${(Array.isArray(tok.auras) ? tok.auras : []).map((a) => {
+              const glyph = a.shape === 'square' ? '&#x25A0;' : '&#x25CF;';
+              const inner = `<span style="color:${esc(a.color)}" aria-hidden="true">${glyph}</span><span>${esc(a.radiusFeet)} ft</span>`;
+              return canEdit
+                ? `<button type="button" data-vtt-tok-aura-del="${esc(a.id)}" class="hesavi-vtt-aura-chip" title="Remove ${esc(a.radiusFeet)} ft ${esc(a.shape)} aura">${inner} &times;</button>`
+                : `<span class="hesavi-vtt-aura-chip">${inner}</span>`;
+            }).join('')}
             ${canEdit ? `
               <select id="vtt-tok-cond-add" aria-label="Add condition" class="h-5 px-1 rounded bg-[#0f1218] border border-[#323949] text-[10px] font-bold text-slate-300">
                 <option value="">+ Cond</option>
                 ${VTT_CONDITIONS.filter((c) => !(tok.conditions || []).includes(c)).map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join('')}
               </select>
+              <button type="button" id="vtt-tok-aura-toggle" class="h-5 px-1.5 rounded bg-[#0f1218] border ${ui.auraMenuOpen ? 'border-amber-400 text-amber-300' : 'border-[#323949] text-slate-300'} text-[10px] font-bold hover:border-amber-400" aria-expanded="${Boolean(ui.auraMenuOpen)}" aria-controls="vtt-tok-aura-panel">+ Aura &#x25BE;</button>
+            ` : ''}
+            ${canEdit && ui.auraMenuOpen ? `
+              <div id="vtt-tok-aura-panel" class="hesavi-vtt-aura-panel">
+                <div class="flex items-center gap-1">
+                  <select id="vtt-tok-aura-radius" aria-label="Aura radius" class="h-6 px-1 rounded bg-[#14171f] border border-[#323949] text-[10px] font-bold text-slate-200 flex-1 min-w-0">
+                    ${[5, 10, 15, 20, 30, 60].map((ft) => `<option value="${ft}" ${ui.auraRadius === ft ? 'selected' : ''}>${ft} ft</option>`).join('')}
+                  </select>
+                  <button type="button" data-vtt-aura-shape="circle" class="h-6 px-1.5 rounded border text-[10px] font-bold ${ui.auraShape === 'circle' ? 'bg-amber-500/20 border-amber-400 text-amber-300' : 'bg-[#14171f] border-[#323949] text-slate-300'}">Circle</button>
+                  <button type="button" data-vtt-aura-shape="square" class="h-6 px-1.5 rounded border text-[10px] font-bold ${ui.auraShape === 'square' ? 'bg-amber-500/20 border-amber-400 text-amber-300' : 'bg-[#14171f] border-[#323949] text-slate-300'}">Square</button>
+                </div>
+                <div class="flex items-center justify-between gap-1">
+                  <div class="flex items-center gap-1">
+                    ${DRAW_COLORS.map((col) => `<button type="button" data-vtt-aura-color="${col}" class="w-4 h-4 rounded-full border ${ui.auraColor === col ? 'border-white scale-110' : 'border-black/40'}" style="background:${col}" aria-label="Aura color ${col}"></button>`).join('')}
+                  </div>
+                  <button type="button" id="vtt-tok-aura-confirm" class="h-6 px-2 rounded ddb-btn-primary text-[10px] font-extrabold shrink-0">+ Add</button>
+                </div>
+              </div>
             ` : ''}
           </div>
         ` : ''}
@@ -2162,6 +2264,7 @@ export function mountBattlemapView(container, initialSess, app) {
 
     tokenBarEl.querySelector('#vtt-tok-close')?.addEventListener('click', () => {
       ui.selectedTokenId = null;
+      ui.auraMenuOpen = false;
       renderTokenActionBar(activeMap);
       scheduleDraw();
     });
@@ -2180,6 +2283,48 @@ export function mountBattlemapView(container, initialSess, app) {
         btn.addEventListener('click', () => {
           const target = btn.getAttribute('data-vtt-tok-cond-del');
           applyConditions((Array.isArray(tok.conditions) ? tok.conditions : []).filter((x) => x !== target));
+        });
+      });
+      tokenBarEl.querySelector('#vtt-tok-aura-toggle')?.addEventListener('click', () => {
+        ui.auraMenuOpen = !ui.auraMenuOpen;
+        renderTokenActionBar(activeMap);
+      });
+      tokenBarEl.querySelector('#vtt-tok-aura-radius')?.addEventListener('change', (ev) => {
+        ui.auraRadius = Number(ev.target.value) || 10;
+      });
+      tokenBarEl.querySelectorAll('[data-vtt-aura-shape]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          ui.auraShape = btn.getAttribute('data-vtt-aura-shape') === 'square' ? 'square' : 'circle';
+          renderTokenActionBar(activeMap);
+        });
+      });
+      tokenBarEl.querySelectorAll('[data-vtt-aura-color]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          ui.auraColor = btn.getAttribute('data-vtt-aura-color') || '#eab308';
+          renderTokenActionBar(activeMap);
+        });
+      });
+      tokenBarEl.querySelector('#vtt-tok-aura-confirm')?.addEventListener('click', () => {
+        const nextAuras = (Array.isArray(tok.auras) ? tok.auras : []).concat({
+          id: `aura_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          radiusFeet: ui.auraRadius,
+          shape: ui.auraShape,
+          color: ui.auraColor,
+          opacity: 0.2
+        });
+        if (nextAuras.length > 6) { toast('Max 6 auras per token.'); return; }
+        upsertBattlemapToken(sess.sharedDoc, sess.dmOnlyDoc, { id: tok.id, auras: nextAuras }, { hidden: Boolean(tok.isHidden) });
+        ui.auraMenuOpen = false;
+        renderChrome();
+        scheduleDraw();
+      });
+      tokenBarEl.querySelectorAll('[data-vtt-tok-aura-del]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const targetId = btn.getAttribute('data-vtt-tok-aura-del');
+          const nextAuras = (Array.isArray(tok.auras) ? tok.auras : []).filter((a) => a && a.id !== targetId);
+          upsertBattlemapToken(sess.sharedDoc, sess.dmOnlyDoc, { id: tok.id, auras: nextAuras }, { hidden: Boolean(tok.isHidden) });
+          renderChrome();
+          scheduleDraw();
         });
       });
     }

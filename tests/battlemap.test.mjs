@@ -11,9 +11,11 @@ import {
   clearBattlemapDrawings,
   computeGridDistanceFeet,
   computeRulerGeometry,
+  computeTokenAuraGeometry,
   deleteBattlemap,
   deleteBattlemapDrawing,
   deleteBattlemapToken,
+  deleteBattlemapTokensByInitId,
   inferMonsterGridSize,
   filterTokensForView,
   getActiveBattlemapId,
@@ -507,4 +509,64 @@ test('8. Encounter from map tokens, monster grid sizing, DM toolbar order, Fog d
   const wingRightIdx = viewSrc.indexOf('id="vtt-wing-right"');
   assert.ok(drawerIdx > tokBarIdx && drawerIdx < wingRightIdx, '#vtt-drawer must be overlaid inside #vtt-canvas-wrap after #vtt-token-bar');
   assert.ok(viewSrc.includes('class="hesavi-vtt-drawer-overlay empty:hidden"') && cssSrc.includes('.hesavi-vtt-drawer-overlay'), 'DM drawer overlay class and CSS rule must exist');
+});
+
+test('9. Token-aligned auras (normalization, geometry) and deleteBattlemapTokensByInitId + view wiring', () => {
+  const shared = new Y.Doc();
+  const dmOnly = new Y.Doc();
+  const m = upsertBattlemap(shared, { id: 'm_aura', name: 'Sanctum', width: 1400, height: 1050, gridSize: 70, feetPerSquare: 5 });
+
+  // Aura normalization: clamps radius/opacity, defaults invalid shape/color, caps at 6
+  const manyAuras = Array.from({ length: 8 }, (_, i) => ({
+    id: `a${i}`,
+    radiusFeet: i === 0 ? 10 : (i === 1 ? 500 : 15),
+    shape: i === 0 ? 'square' : 'hexagon',
+    color: i === 0 ? '#10b981' : 'not-a-color',
+    opacity: i === 0 ? 0.25 : 5
+  }));
+  const pal = upsertBattlemapToken(shared, dmOnly, { id: 't_pal', mapId: m.id, name: 'Paladin', type: 'pc', charId: 'c_pal', initId: 'pc_c_pal', size: 1, x: 210, y: 210, auras: manyAuras });
+  assert.equal(pal.auras.length, 6, 'Auras must be capped at 6 per token');
+  assert.deepEqual(pal.auras[0], { id: 'a0', radiusFeet: 10, shape: 'square', color: '#10b981', opacity: 0.25 });
+  assert.equal(pal.auras[1].radiusFeet, 120, 'Radius must clamp to 120 ft');
+  assert.equal(pal.auras[1].shape, 'circle', 'Invalid shape must fall back to circle');
+  assert.equal(pal.auras[1].color, '#eab308', 'Invalid color must fall back to gold');
+  assert.equal(pal.auras[1].opacity, 0.65, 'Opacity must clamp to 0.65');
+
+  // 5e emanation geometry from token edge: Medium (1x1) & Large (2x2)
+  const medCircle = computeTokenAuraGeometry(pal, { radiusFeet: 10, shape: 'circle' }, m);
+  assert.equal(medCircle.auraSquares, 2);
+  assert.equal(medCircle.radiusPx, 35 + 140, 'Medium 10ft aura = halfSpan(35) + 2*70');
+  const medSquare = computeTokenAuraGeometry(pal, { radiusFeet: 10, shape: 'square' }, m, { x: 300, y: 400 });
+  assert.equal(medSquare.cx, 300);
+  assert.equal(medSquare.cy, 400);
+  assert.equal(medSquare.boxSize, 5 * 70, 'Medium 10ft square aura = (1 + 2*2)*70');
+  assert.equal(medSquare.boxX, 300 - 175);
+  assert.equal(medSquare.boxY, 400 - 175);
+
+  const largeTok = { size: 2, x: 280, y: 280 };
+  const largeCircle = computeTokenAuraGeometry(largeTok, { radiusFeet: 10, shape: 'circle' }, m);
+  assert.equal(largeCircle.radiusPx, 70 + 140, 'Large 10ft aura = halfSpan(70) + 2*70');
+  const largeSquare = computeTokenAuraGeometry(largeTok, { radiusFeet: 15, shape: 'square' }, m);
+  assert.equal(largeSquare.boxSize, (2 + 2 * 3) * 70, 'Large 15ft square aura = (2 + 2*3)*70');
+
+  // deleteBattlemapTokensByInitId: public alias, hidden monster, PC charId, preserves unrelated
+  upsertBattlemapToken(shared, dmOnly, { id: 't_gob', mapId: m.id, name: 'Goblin', type: 'npc', initId: 'gob_1' });
+  upsertBattlemapToken(shared, dmOnly, { id: 't_hid', mapId: m.id, name: 'Assassin', type: 'npc', initId: 'hid_9' }, { hidden: true });
+  upsertBattlemapToken(shared, dmOnly, { id: 't_prop', mapId: m.id, name: 'Torch', type: 'prop' });
+  upsertBattlemapToken(shared, dmOnly, { id: 't_pc_unlinked', mapId: m.id, name: 'Paladin 2', type: 'pc', charId: 'c_pal' });
+
+  const rmNpc = deleteBattlemapTokensByInitId(shared, dmOnly, 'npc_gob_1');
+  assert.deepEqual(rmNpc, ['t_gob'], 'npc_ alias must match raw gob_1 initId');
+  const rmHid = deleteBattlemapTokensByInitId(shared, dmOnly, 'hid_9');
+  assert.deepEqual(rmHid, ['t_hid'], 'Hidden token must be removed from dmOnlyDoc');
+  const rmPc = deleteBattlemapTokensByInitId(shared, dmOnly, 'pc_c_pal', { charId: 'c_pal' });
+  assert.deepEqual(rmPc.sort(), ['t_pal', 't_pc_unlinked'], 'PC removal must match initId or charId');
+  assert.deepEqual(getTokensForMap(shared, dmOnly, m.id, true).map((t) => t.id), ['t_prop'], 'Unrelated prop token must remain');
+
+  // Static view + CSS wiring checks
+  const viewSrc = fs.readFileSync(path.join(process.cwd(), 'src/features/battlemap/battlemap-view.js'), 'utf8');
+  const cssSrc = fs.readFileSync(path.join(process.cwd(), 'src/styles/app.css'), 'utf8');
+  assert.ok(viewSrc.includes('id="vtt-tok-aura-toggle"') && viewSrc.includes('id="vtt-tok-aura-radius"') && viewSrc.includes('id="vtt-tok-aura-confirm"'), 'Token popover must include Aura dropdown controls');
+  assert.ok(viewSrc.includes('function syncManualTokenToEncounter(') && viewSrc.includes('deleteBattlemapTokensByInitId('), 'battlemap-view.js must wire encounter add/remove sync');
+  assert.ok(cssSrc.includes('.hesavi-vtt-aura-chip') && cssSrc.includes('.hesavi-vtt-aura-panel'), 'Aura chip and panel CSS must exist');
 });

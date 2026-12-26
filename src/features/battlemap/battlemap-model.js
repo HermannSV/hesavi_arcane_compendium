@@ -50,6 +50,20 @@ function normalizeMap(raw = {}) {
   };
 }
 
+function normalizeAura(raw = {}) {
+  const shape = raw && raw.shape === 'square' ? 'square' : 'circle';
+  const color = /^#[0-9a-fA-F]{3,8}$/.test(String((raw && raw.color) || '')) ? String(raw.color) : '#eab308';
+  const opacityNum = Number(raw && raw.opacity);
+  const opacity = Number.isFinite(opacityNum) ? Math.max(0.08, Math.min(0.65, Number(opacityNum.toFixed(2)))) : 0.2;
+  return {
+    id: String((raw && raw.id) || makeId('aura')),
+    radiusFeet: Math.round(clamp(raw && raw.radiusFeet, 5, 120, 10)),
+    shape,
+    color,
+    opacity
+  };
+}
+
 function normalizeToken(raw = {}) {
   const rawAvatar = typeof raw.avatarDataUrl === 'string' ? raw.avatarDataUrl.trim() : '';
   const avatarDataUrl = rawAvatar && estimateStringBytes(rawAvatar) <= MAX_TOKEN_AVATAR_BYTES ? rawAvatar : '';
@@ -77,6 +91,9 @@ function normalizeToken(raw = {}) {
     maxHp: raw.maxHp !== undefined && raw.maxHp !== null && raw.maxHp !== '' ? Math.max(1, Number(raw.maxHp) || 1) : null,
     conditions: Array.isArray(raw.conditions)
       ? Array.from(new Set(raw.conditions.filter((x) => typeof x === 'string' && x.trim()).map((x) => x.trim().slice(0, 40)))).slice(0, 12)
+      : [],
+    auras: Array.isArray(raw.auras)
+      ? raw.auras.filter((a) => a && typeof a === 'object').map((a) => normalizeAura(a)).slice(0, 6)
       : [],
     updatedAt: Number(raw.updatedAt || Date.now())
   };
@@ -236,6 +253,47 @@ export function deleteBattlemapToken(sharedDoc, dmOnlyDoc, tokenId) {
   const id = String(tokenId || '');
   sharedDoc.getMap('battlemapTokens').delete(id);
   if (dmOnlyDoc) dmOnlyDoc.getMap('dmHiddenTokens').delete(id);
+}
+
+export function deleteBattlemapTokensByInitId(sharedDoc, dmOnlyDoc, initId, { charId = '' } = {}) {
+  const rawInit = initId ? String(initId) : '';
+  const stripped = rawInit.replace(/^npc_/, '');
+  const matchIds = new Set();
+  if (rawInit) {
+    matchIds.add(rawInit);
+    matchIds.add(stripped);
+    matchIds.add(`npc_${stripped}`);
+  }
+  const targetCharId = charId ? String(charId) : '';
+  if (matchIds.size === 0 && !targetCharId) return [];
+
+  const matches = (tok) => Boolean(
+    tok && (
+      (tok.initId && matchIds.has(String(tok.initId)))
+      || (targetCharId && tok.charId && String(tok.charId) === targetCharId)
+    )
+  );
+
+  const removed = [];
+  const purge = (doc, key) => {
+    if (!doc) return;
+    const map = doc.getMap(key);
+    const ids = [];
+    map.forEach((tok, id) => {
+      if (matches(tok)) ids.push(id);
+    });
+    if (ids.length > 0) {
+      doc.transact(() => {
+        ids.forEach((id) => {
+          map.delete(id);
+          removed.push(id);
+        });
+      });
+    }
+  };
+  purge(sharedDoc, 'battlemapTokens');
+  purge(dmOnlyDoc, 'dmHiddenTokens');
+  return removed;
 }
 
 // Monster art library: DM-only (keys are monster names, which may be secret). Token carries the hash to players.
@@ -641,6 +699,37 @@ export function computeRulerGeometry(ruler, map) {
     boxSize: sideSquares * gs,
     label: `${sideFeet}\u00d7${sideFeet} ft cube`,
     cells
+  };
+}
+
+export function computeTokenAuraGeometry(token, aura, map, posOverride = null) {
+  if (!token || !aura || !map) return null;
+  const gs = Math.max(16, Number(map.gridSize) || 70);
+  const fps = Math.max(1, Number(map.feetPerSquare) || 5);
+  const size = [1, 2, 3, 4].includes(Number(token.size)) ? Number(token.size) : 1;
+  const cx = Number(posOverride && posOverride.x !== undefined ? posOverride.x : (token.x || 0));
+  const cy = Number(posOverride && posOverride.y !== undefined ? posOverride.y : (token.y || 0));
+  const halfSpan = (size * gs) / 2;
+  const auraSquares = Math.max(1, Math.round(clamp(aura.radiusFeet, 5, 120, 10) / fps));
+  const shape = aura.shape === 'square' ? 'square' : 'circle';
+  if (shape === 'square') {
+    const boxSize = (size + 2 * auraSquares) * gs;
+    return {
+      shape: 'square',
+      cx,
+      cy,
+      auraSquares,
+      boxX: cx - boxSize / 2,
+      boxY: cy - boxSize / 2,
+      boxSize
+    };
+  }
+  return {
+    shape: 'circle',
+    cx,
+    cy,
+    auraSquares,
+    radiusPx: halfSpan + auraSquares * gs
   };
 }
 
