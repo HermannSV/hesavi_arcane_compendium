@@ -481,7 +481,7 @@ test('8. Encounter from map tokens, monster grid sizing, DM toolbar order, Fog d
   const dmRailStart = viewSrc.indexOf('aria-label="DM tools"');
   const dmRailEnd = viewSrc.indexOf('aria-label="Player tools"');
   const dmRail = viewSrc.slice(dmRailStart, dmRailEnd);
-  const orderIds = ['vtt-btn-assets', 'vtt-btn-fog-mode', 'vtt-btn-fit', 'vtt-btn-encounter', 'vtt-btn-tokens', 'vtt-btn-draw', 'vtt-btn-pov'];
+  const orderIds = ['vtt-btn-assets', 'vtt-btn-fog-mode', 'vtt-btn-fit', 'vtt-btn-encounter', 'vtt-btn-tokens', 'vtt-btn-init-menu', 'vtt-btn-draw', 'vtt-btn-pov'];
   const indices = orderIds.map((id) => dmRail.indexOf(`id="${id}"`));
   indices.forEach((idx, i) => assert.ok(idx > 0, `DM rail must contain #${orderIds[i]}`));
   for (let i = 1; i < indices.length; i++) {
@@ -574,7 +574,8 @@ test('9. Token-aligned auras (normalization, geometry) and deleteBattlemapTokens
   const delStart = viewSrc.indexOf("querySelector('#vtt-tok-del')");
   const delBlock = viewSrc.slice(delStart, viewSrc.indexOf('function renderChrome', delStart));
   assert.ok(delBlock.includes('removeInitiativeEntry(') && delBlock.includes('removeHiddenMonster('), '#vtt-tok-del must remove unreferenced public/hidden encounter entries');
-  assert.ok(viewSrc.includes('id="vtt-banner-start"') && viewSrc.includes('id="vtt-banner-end"') && viewSrc.includes('id="vtt-banner-sort"'), 'Initiative banner must include Start, End, and Sort icon buttons');
+  assert.ok(viewSrc.includes('id="vtt-btn-init-menu"') && viewSrc.includes('id="vtt-init-dropdown"') && viewSrc.includes('id="vtt-init-menu-start"') && viewSrc.includes('id="vtt-init-menu-end"') && viewSrc.includes('id="vtt-init-menu-sort"'), 'DM header Init dropdown must include Start, End, and Sort controls');
+  assert.ok(!viewSrc.includes('id="vtt-banner-start"') && !viewSrc.includes('id="vtt-banner-end"') && !viewSrc.includes('id="vtt-banner-sort"'), 'Start, End, and Sort controls must be removed from initiative banner');
   assert.ok(cssSrc.includes('.hesavi-vtt-init-cap-stack') && cssSrc.includes('.hesavi-init-score:not(.hesavi-init-score-roll)'), 'Banner cap stack and mobile initiative score hide rule must exist');
   assert.ok(cssSrc.includes('.hesavi-vtt-aura-chip') && cssSrc.includes('.hesavi-vtt-aura-panel'), 'Aura chip and panel CSS must exist');
 });

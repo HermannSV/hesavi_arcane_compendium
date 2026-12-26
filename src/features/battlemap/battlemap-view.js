@@ -145,6 +145,7 @@ export function mountBattlemapView(container, initialSess, app) {
     drawOpacity: 0.35,
     drawMenuOpen: false,
     fogMenuOpen: false,
+    initMenuOpen: false,
     snap: true,
     showLocalGrid: true,
     fullscreen: false,
@@ -939,10 +940,11 @@ export function mountBattlemapView(container, initialSess, app) {
     activePointers.set(e.pointerId, pt);
     const map = getActiveMap();
     if (!map) return;
-    if (ui.rulerMenuOpen || ui.drawMenuOpen || ui.fogMenuOpen) {
+    if (ui.rulerMenuOpen || ui.drawMenuOpen || ui.fogMenuOpen || ui.initMenuOpen) {
       ui.rulerMenuOpen = false;
       ui.drawMenuOpen = false;
       ui.fogMenuOpen = false;
+      ui.initMenuOpen = false;
       renderToolbar(getBattlemaps(sess.sharedDoc), map);
     }
 
@@ -1142,11 +1144,12 @@ export function mountBattlemapView(container, initialSess, app) {
     if (e.key !== 'Escape') return;
     const hasOpenOverlay = app && app.state && (app.state.campaignDrawer || app.state.vttLeftWing || app.state.sourcebooksModalOpen || app.state.sheetEditModal || app.state.inlinePanel);
     if (hasOpenOverlay) return;
-    if (ui.rulerMenuOpen || ui.drawMenuOpen || ui.fogMenuOpen) {
+    if (ui.rulerMenuOpen || ui.drawMenuOpen || ui.fogMenuOpen || ui.initMenuOpen) {
       e.preventDefault();
       ui.rulerMenuOpen = false;
       ui.drawMenuOpen = false;
       ui.fogMenuOpen = false;
+      ui.initMenuOpen = false;
       renderChrome();
       return;
     }
@@ -1207,25 +1210,15 @@ export function mountBattlemapView(container, initialSess, app) {
     initBannerEl.classList.remove('hidden');
     const localCharIds = new Set(((app && app.state && app.state.characters) || []).map((c) => c && c.id).filter(Boolean));
     const rollDieSvg = '<svg class="w-3 h-3" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.2" fill="currentColor" stroke="none"/><circle cx="15.5" cy="8.5" r="1.2" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="8.5" cy="15.5" r="1.2" fill="currentColor" stroke="none"/><circle cx="15.5" cy="15.5" r="1.2" fill="currentColor" stroke="none"/></svg>';
-    const playSvg = '<svg class="w-3 h-3" aria-hidden="true" fill="currentColor" viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4"/></svg>';
-    const stopSvg = '<svg class="w-2.5 h-2.5" aria-hidden="true" fill="currentColor" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2"/></svg>';
-    const sortSvg = '<svg class="w-3 h-3" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" viewBox="0 0 24 24"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="15" y2="12"/><line x1="4" y1="18" x2="10" y2="18"/></svg>';
     const hasEntries = initState.entries.length > 0;
-    const canSort = effDM && initState.entries.length > 1;
     initBannerEl.innerHTML = `
       <div class="hesavi-vtt-init-banner-cap">
         <div class="hesavi-vtt-init-cap-stack">
           <span class="px-1.5 py-0.5 rounded bg-[#232833] border border-[#384152] text-[10px] font-extrabold text-amber-300 ui-num text-center leading-none">${initState.combatStarted ? `R${initState.round}` : 'Init'}</span>
-          ${effDM && hasEntries ? (initState.combatStarted
+          ${effDM && initState.combatStarted && hasEntries
             ? `<button type="button" id="vtt-banner-prev" class="hesavi-vtt-init-cap-btn" aria-label="Previous turn" title="Previous Turn">&lsaquo;</button>`
-            : `<button type="button" id="vtt-banner-start" class="hesavi-vtt-init-cap-btn is-start" aria-label="Start combat" title="Start Combat">${playSvg}</button>`) : ''}
+            : ''}
         </div>
-        ${effDM && hasEntries && (initState.combatStarted || canSort) ? `
-          <div class="hesavi-vtt-init-cap-stack">
-            ${initState.combatStarted ? `<button type="button" id="vtt-banner-end" class="hesavi-vtt-init-cap-btn is-end" aria-label="End combat" title="End Combat">${stopSvg}</button>` : ''}
-            ${canSort ? `<button type="button" id="vtt-banner-sort" class="hesavi-vtt-init-cap-btn" aria-label="Sort by initiative" title="Sort by Initiative">${sortSvg}</button>` : ''}
-          </div>
-        ` : ''}
       </div>
       <div class="hesavi-vtt-init-strip">
         ${initState.entries.length === 0 ? `<div class="text-[11px] text-slate-400 px-2 py-1 self-center">Waiting for initiative rolls or Encounter prep...</div>` : initState.entries.map((e, idx) => {
@@ -1271,9 +1264,6 @@ export function mountBattlemapView(container, initialSess, app) {
       </div>
     `;
 
-    initBannerEl.querySelector('#vtt-banner-start')?.addEventListener('click', () => { startCombat(sess.sharedDoc); renderChrome(); scheduleDraw(); });
-    initBannerEl.querySelector('#vtt-banner-end')?.addEventListener('click', () => { endCombat(sess.sharedDoc); renderChrome(); scheduleDraw(); });
-    initBannerEl.querySelector('#vtt-banner-sort')?.addEventListener('click', () => { sortInitiativeByRoll(sess.sharedDoc); renderChrome(); });
     initBannerEl.querySelector('#vtt-banner-prev')?.addEventListener('click', () => { advanceInitiativeTurn(sess.sharedDoc, -1); renderInitBanner(); scheduleDraw(); });
     initBannerEl.querySelector('#vtt-banner-next')?.addEventListener('click', () => { advanceInitiativeTurn(sess.sharedDoc, 1); renderInitBanner(); scheduleDraw(); });
     initBannerEl.querySelector('#vtt-banner-collapse')?.addEventListener('click', () => { ui.initBannerCollapsed = true; renderInitBanner(); });
@@ -1323,6 +1313,11 @@ export function mountBattlemapView(container, initialSess, app) {
     const activeRulerShape = RULER_SHAPES.find((s) => s.id === ui.rulerShape) || RULER_SHAPES[0];
     const activeDrawShape = RULER_SHAPES.find((s) => s.id === ui.drawShape) || RULER_SHAPES[1];
     const drawingCount = activeMap ? getDrawingsForMap(sess.sharedDoc, activeMap.id).length : 0;
+    const hasInitEntries = initState.entries.length > 0;
+    const canSortInit = initState.entries.length > 1;
+    const playSvg = '<svg class="w-3 h-3 shrink-0" aria-hidden="true" fill="currentColor" viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4"/></svg>';
+    const stopSvg = '<svg class="w-2.5 h-2.5 shrink-0" aria-hidden="true" fill="currentColor" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2"/></svg>';
+    const sortSvg = '<svg class="w-3 h-3 shrink-0" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" viewBox="0 0 24 24"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="15" y2="12"/><line x1="4" y1="18" x2="10" y2="18"/></svg>';
 
     toolbarEl.innerHTML = `
       <div class="hesavi-vtt-toolbar w-full">
@@ -1357,6 +1352,21 @@ export function mountBattlemapView(container, initialSess, app) {
             <button type="button" id="vtt-btn-fit" class="hesavi-vtt-tool-btn" title="Fit map to screen">Fit</button>
             <button type="button" id="vtt-btn-encounter" class="hesavi-vtt-tool-btn ${ui.drawer === 'encounter' ? 'is-open' : ''}">Encounter${totalInit > 0 ? ` (${totalInit})` : ''}</button>
             <button type="button" id="vtt-btn-tokens" class="hesavi-vtt-tool-btn ${ui.drawer === 'tokens' ? 'is-open' : ''}">+ Token</button>
+            <div class="hesavi-vtt-tool-menu">
+              <button type="button" id="vtt-btn-init-menu" class="hesavi-vtt-tool-btn inline-flex items-center gap-1 ${ui.initMenuOpen ? 'is-open' : ''}" aria-haspopup="menu" aria-expanded="${Boolean(ui.initMenuOpen)}" title="Initiative &amp; combat controls">
+                <span>Init</span>
+                <span class="text-[10px] opacity-80" aria-hidden="true">&#x25BE;</span>
+              </button>
+              ${ui.initMenuOpen ? `
+                <div id="vtt-init-dropdown" class="hesavi-vtt-fog-dropdown" role="menu" aria-label="Initiative controls">
+                  <div class="text-[10px] font-extrabold uppercase tracking-wider text-amber-300">Combat &amp; Order</div>
+                  ${initState.combatStarted
+                    ? `<button type="button" id="vtt-init-menu-end" role="menuitem" class="hesavi-vtt-tool-btn inline-flex items-center justify-center gap-1.5 bg-rose-950/70 border-rose-500/40 text-rose-200 hover:bg-rose-900/70">${stopSvg}<span>End Combat</span></button>`
+                    : `<button type="button" id="vtt-init-menu-start" role="menuitem" ${hasInitEntries ? '' : 'disabled'} class="hesavi-vtt-tool-btn inline-flex items-center justify-center gap-1.5 ${hasInitEntries ? 'bg-emerald-950/70 border-emerald-500/40 text-emerald-200 hover:bg-emerald-900/70' : 'opacity-50 cursor-not-allowed'}">${playSvg}<span>Start Combat</span></button>`}
+                  <button type="button" id="vtt-init-menu-sort" role="menuitem" ${canSortInit ? '' : 'disabled'} class="hesavi-vtt-tool-btn inline-flex items-center justify-center gap-1.5 ${canSortInit ? '' : 'opacity-50 cursor-not-allowed'}">${sortSvg}<span>Sort by Initiative</span></button>
+                </div>
+              ` : ''}
+            </div>
             <div class="hesavi-vtt-tool-menu">
               <button type="button" id="vtt-btn-draw" class="hesavi-vtt-tool-btn inline-flex items-center gap-1 ${ui.tool === 'draw' ? 'is-active' : ''}" aria-haspopup="menu" aria-expanded="${Boolean(ui.drawMenuOpen)}">
                 <span class="rounded-full shrink-0" style="width:0.55rem;height:0.55rem;background:${esc(ui.drawColor)}"></span>
@@ -1441,6 +1451,7 @@ export function mountBattlemapView(container, initialSess, app) {
       ui.rulerMenuOpen = false;
       ui.drawMenuOpen = false;
       ui.fogMenuOpen = false;
+      ui.initMenuOpen = false;
       if (canvasEl) canvasEl.classList.toggle('is-crosshair', ui.tool !== 'move');
       updateTopBadge(activeMap);
       renderChrome();
@@ -1449,6 +1460,7 @@ export function mountBattlemapView(container, initialSess, app) {
       ui.rulerMenuOpen = false;
       ui.drawMenuOpen = false;
       ui.fogMenuOpen = false;
+      ui.initMenuOpen = false;
       ui.drawer = ui.drawer === 'encounter' ? null : 'encounter';
       renderChrome();
     };
@@ -1456,6 +1468,7 @@ export function mountBattlemapView(container, initialSess, app) {
       ui.rulerMenuOpen = false;
       ui.drawMenuOpen = false;
       ui.fogMenuOpen = false;
+      ui.initMenuOpen = false;
       ui.drawer = ui.drawer === 'assets' ? null : 'assets';
       if (ui.drawer === 'assets') refreshStorage();
       renderChrome();
@@ -1464,6 +1477,7 @@ export function mountBattlemapView(container, initialSess, app) {
       ui.rulerMenuOpen = false;
       ui.drawMenuOpen = false;
       ui.fogMenuOpen = false;
+      ui.initMenuOpen = false;
       ui.drawer = ui.drawer === 'tokens' ? null : 'tokens';
       renderChrome();
     };
@@ -1472,6 +1486,7 @@ export function mountBattlemapView(container, initialSess, app) {
       ui.rulerMenuOpen = false;
       ui.drawMenuOpen = false;
       ui.fogMenuOpen = false;
+      ui.initMenuOpen = false;
       if (ui.playerViewPreview) {
         if (ui.tool === 'fog-reveal' || ui.tool === 'fog-hide' || ui.tool === 'draw') ui.tool = 'move';
         ui.drawer = null;
@@ -1485,6 +1500,7 @@ export function mountBattlemapView(container, initialSess, app) {
       ui.rulerMenuOpen = false;
       ui.drawMenuOpen = false;
       ui.fogMenuOpen = false;
+      ui.initMenuOpen = false;
       shellEl.classList.toggle('hesavi-vtt-fullscreen', ui.fullscreen);
       renderChrome();
       scheduleDraw();
@@ -1493,10 +1509,37 @@ export function mountBattlemapView(container, initialSess, app) {
     toolbarEl.querySelector('#vtt-btn-encounter')?.addEventListener('click', toggleEncounter);
     toolbarEl.querySelector('#vtt-btn-assets')?.addEventListener('click', toggleAssets);
     toolbarEl.querySelector('#vtt-btn-tokens')?.addEventListener('click', toggleTokens);
+    toolbarEl.querySelector('#vtt-btn-init-menu')?.addEventListener('click', () => {
+      ui.initMenuOpen = !ui.initMenuOpen;
+      ui.rulerMenuOpen = false;
+      ui.drawMenuOpen = false;
+      ui.fogMenuOpen = false;
+      renderChrome();
+    });
+    toolbarEl.querySelector('#vtt-init-menu-start')?.addEventListener('click', () => {
+      if (!hasInitEntries) return;
+      ui.initMenuOpen = false;
+      startCombat(sess.sharedDoc);
+      renderChrome();
+      scheduleDraw();
+    });
+    toolbarEl.querySelector('#vtt-init-menu-end')?.addEventListener('click', () => {
+      ui.initMenuOpen = false;
+      endCombat(sess.sharedDoc);
+      renderChrome();
+      scheduleDraw();
+    });
+    toolbarEl.querySelector('#vtt-init-menu-sort')?.addEventListener('click', () => {
+      if (!canSortInit) return;
+      ui.initMenuOpen = false;
+      sortInitiativeByRoll(sess.sharedDoc);
+      renderChrome();
+    });
     toolbarEl.querySelector('#vtt-btn-fog-mode')?.addEventListener('click', () => {
       ui.fogMenuOpen = !ui.fogMenuOpen;
       ui.rulerMenuOpen = false;
       ui.drawMenuOpen = false;
+      ui.initMenuOpen = false;
       renderChrome();
     });
     toolbarEl.querySelector('#vtt-fog-off')?.addEventListener('click', () => setTool('move'));
@@ -1515,6 +1558,7 @@ export function mountBattlemapView(container, initialSess, app) {
       }
       ui.rulerMenuOpen = false;
       ui.fogMenuOpen = false;
+      ui.initMenuOpen = false;
       if (canvasEl) canvasEl.classList.add('is-crosshair');
       updateTopBadge(activeMap);
       renderChrome();
@@ -1555,6 +1599,7 @@ export function mountBattlemapView(container, initialSess, app) {
       }
       ui.drawMenuOpen = false;
       ui.fogMenuOpen = false;
+      ui.initMenuOpen = false;
       if (canvasEl) canvasEl.classList.add('is-crosshair');
       updateTopBadge(activeMap);
       renderChrome();
