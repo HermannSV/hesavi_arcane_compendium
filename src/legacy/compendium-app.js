@@ -10968,7 +10968,7 @@ function openCompendiumWingEntry(kind, key, ev, opts) {
     openNestedWingItem(wingEl.id === 'wing-left-root' ? 'left' : 'right', descriptor);
     return;
   }
-  const side = (opts && opts.side) ? opts.side : resolveWingSideFromClick(e);
+  const side = (opts && opts.side) ? opts.side : 'right';
   openWingDrawer(side, descriptor, opts);
 }
 
@@ -15422,12 +15422,13 @@ function renderGlobalSearchResults() {
       <span class="ui-num">Showing ${visibleSlice.length} of ${results.length}</span>
       <button type="button" ${hasAnyOpen ? '' : 'disabled aria-disabled="true"'} onclick="closeAllWingDrawers();" class="text-[11px] font-bold ${hasAnyOpen ? 'text-amber-400 hover:underline cursor-pointer' : 'text-slate-500 opacity-50 cursor-not-allowed'}">Close Details</button>
     </div>
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
     ${visibleSlice.map(r => {
       if (r.spellObj) {
         const sp = r.spellObj;
         const isOpen = isWingEntryOpen('spell', sp.key);
         return `
-          <div role="button" tabindex="0" data-wing-trigger="1" aria-expanded="${isOpen}" onclick="toggleSpellExpand('${escJsAttr(sp.key)}', 'search', null, event)" class="ddb-card p-3 hover:border-[#c53131] cursor-pointer transition-colors ${isOpen ? 'is-wing-active' : ''}">
+          <div role="button" tabindex="0" data-wing-trigger="1" aria-expanded="${isOpen}" onclick="toggleSpellExpand('${escJsAttr(sp.key)}', 'search', null, event)" class="ddb-card min-w-0 p-3 hover:border-[#c53131] cursor-pointer transition-colors ${isOpen ? 'is-wing-active' : ''}">
             <div class="flex items-center justify-between gap-3">
               <div class="min-w-0 flex-1">
                 <div class="flex items-center gap-2 flex-wrap">
@@ -15446,7 +15447,7 @@ function renderGlobalSearchResults() {
       const safeKey = String(r.key || r.title).replace(/'/g, "\\x27");
       const isOpen = isWingEntryOpen('compendium', r.key || r.title);
       return `
-        <div role="button" tabindex="0" data-wing-trigger="1" aria-expanded="${isOpen}" onclick="toggleCompendiumExpand('${r.kind}', '${safeKey}', event)" class="ddb-card p-3 hover:border-[#c53131] cursor-pointer transition-colors ${isOpen ? 'is-wing-active' : ''} ${r.isHomebrew ? 'border-amber-500/40' : ''}">
+        <div role="button" tabindex="0" data-wing-trigger="1" aria-expanded="${isOpen}" onclick="toggleCompendiumExpand('${r.kind}', '${safeKey}', event)" class="ddb-card min-w-0 p-3 hover:border-[#c53131] cursor-pointer transition-colors ${isOpen ? 'is-wing-active' : ''} ${r.isHomebrew ? 'border-amber-500/40' : ''}">
           <div class="flex items-center justify-between gap-3">
             <div class="min-w-0 flex-1">
               <div class="flex items-center gap-2 flex-wrap">
@@ -15461,6 +15462,7 @@ function renderGlobalSearchResults() {
         </div>
       `;
     }).join('')}
+    </div>
   `;
 }
 
@@ -15609,7 +15611,8 @@ function toggleSpellExpand(spellKey, ctx, charId, ev) {
     openNestedWingItem(wingEl.id === 'wing-left-root' ? 'left' : 'right', descriptor);
     return;
   }
-  openWingDrawer(resolveWingSideFromClick(e), descriptor);
+  const side = descriptor.ctx === 'search' ? 'right' : resolveWingSideFromClick(e);
+  openWingDrawer(side, descriptor);
 }
 
 function removeSpellFromSheet(charId, spellKey) {

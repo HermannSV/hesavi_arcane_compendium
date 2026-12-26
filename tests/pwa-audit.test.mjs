@@ -1660,5 +1660,17 @@ test('Unified Left/Right Side-Wing Drawers: x-position routing, Compendium evict
   sb.toggleSpellExpand(cwVar.variantKey, 'sheet', null, { clientX: 1200, clientY: 120 });
   assert.equal(sb.state.wings.right.title, 'Cure Wounds Lvl 2');
   assert.ok(!sb.document.getElementById('wing-right-root')?.innerHTML?.includes('Spell not found'));
+
+  // 7. Standalone Compendium entries & search spells default to right wing even on left-half click
+  sb.closeAllWingDrawers({ rerender: false });
+  sb.toggleSpellExpand('cure-wounds', 'search', null, { clientX: 120, clientY: 120 });
+  assert.equal(sb.state.wings.right?.key, 'cure-wounds', 'Compendium search spell should default to right wing');
+  assert.equal(sb.state.wings.left, null, 'Left wing should stay closed on standalone Compendium click');
+  sb.DB.monsters = [{ key: 'goblin', name: 'Goblin', cr: '1/4', type: 'Humanoid', size: 'Small', ac: 15, hp: '7 (2d6)', speed: '30 ft.', source: 'MM' }];
+  sb.openCompendiumWingEntry('monster', 'goblin', { clientX: 120, clientY: 120 });
+  assert.equal(sb.state.wings.right?.key, 'goblin', 'Compendium entry should default to right wing');
+  assert.equal(sb.state.wings.left, null);
+  const gridHtml = sb.renderGlobalSearchResults();
+  assert.ok(gridHtml.includes('grid grid-cols-1 sm:grid-cols-2 gap-2'), 'Compendium list should use 2-column desktop grid');
 });
 
