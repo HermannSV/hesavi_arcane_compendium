@@ -712,4 +712,20 @@ test('11. Batch encounter spawn, multiselect group move, Init banner toggle, gri
   assert.ok(viewSrc.includes('dragTokenPreviews') && viewSrc.includes('moveBattlemapTokensBatch('), 'Group drag must use dragTokenPreviews and moveBattlemapTokensBatch');
   assert.ok(viewSrc.includes("ui.tool === 'ping' || (ui.tool === 'move' && e.shiftKey)"), 'Shift+click Ping shortcut must stay preserved');
   assert.ok(viewSrc.includes('function logEncounterRoll('), 'Encounter Designer rolls must gate on bannerActive');
+
+  // Fog color & opacity normalization + defaults
+  const fogMap = upsertBattlemap(shared, { id: 'm_fog_cfg', name: 'Mist', width: 1000, height: 1000, fogEnabled: true, fogColor: 'not-hex', fogOpacity: 0.05 });
+  assert.equal(fogMap.fogColor, '#06080c', 'Invalid fogColor must fall back to default dark fog');
+  assert.equal(fogMap.fogOpacity, 0.25, 'fogOpacity must clamp to minimum 0.25');
+  const fogCustom = upsertBattlemap(shared, { id: 'm_fog_cfg2', name: 'Crimson Mist', width: 1000, height: 1000, fogEnabled: true, fogColor: '#1e293b', fogOpacity: 0.72 });
+  assert.equal(fogCustom.fogColor, '#1e293b');
+  assert.equal(fogCustom.fogOpacity, 0.72);
+  assert.equal(m.fogColor, '#06080c');
+  assert.equal(m.fogOpacity, 0.96);
+
+  assert.ok(!viewSrc.includes('id="vtt-init-sort"') && !viewSrc.includes('id="vtt-init-roll-npcs"'), 'Sort and Roll NPCs buttons must be removed from Encounter Designer');
+  assert.ok(viewSrc.includes('Add Tokens to Map ('), '#vtt-init-to-map must read Add Tokens to Map');
+  assert.ok(!viewSrc.includes('id="vtt-custom-token-form"') && !viewSrc.includes('TOKEN_COLORS'), 'Custom token form and TOKEN_COLORS must be removed from + Token drawer');
+  assert.ok(viewSrc.includes('id="vtt-fog-color"') && viewSrc.includes('id="vtt-fog-op"') && viewSrc.includes('map.fogColor') && viewSrc.includes('map.fogOpacity'), 'Fog color and opacity controls and canvas rendering must exist');
+  assert.ok(viewSrc.includes("initState.combatStarted ? 'is-combat-active' : ''") && cssSrc.includes('.hesavi-vtt-tool-btn.is-combat-active'), 'Init button must highlight green when combat is active');
 });

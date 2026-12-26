@@ -84,7 +84,6 @@ import {
   upsertBattlemapToken
 } from './battlemap-model.js';
 
-const TOKEN_COLORS = ['#38bdf8', '#f43f5e', '#10b981', '#f59e0b', '#a855f7', '#eab308', '#94a3b8'];
 const DRAW_COLORS = ['#ef4444', '#f59e0b', '#eab308', '#10b981', '#38bdf8', '#a855f7', '#f472b6'];
 const VTT_CONDITIONS = [
   'Blinded', 'Charmed', 'Deafened', 'Frightened', 'Grappled',
@@ -171,10 +170,6 @@ export function mountBattlemapView(container, initialSess, app) {
     auraShape: 'circle',
     auraColor: '#eab308',
     spawnHidden: false,
-    spawnType: isDM ? 'npc' : 'pc',
-    spawnSize: 1,
-    spawnColor: isDM ? '#f43f5e' : '#38bdf8',
-    spawnName: '',
     uploading: false,
     storageSummary: null
   };
@@ -934,7 +929,10 @@ export function mountBattlemapView(container, initialSess, app) {
       const { cols, rows } = getMapGridDimensions(map);
       const ox = Number(map.gridOffsetX) || 0;
       const oy = Number(map.gridOffsetY) || 0;
-      ctx.fillStyle = effDM ? 'rgba(6, 8, 12, 0.52)' : 'rgba(6, 8, 12, 0.96)';
+      const playerFogOp = Math.max(0.25, Math.min(1, Number(map.fogOpacity ?? 0.96)));
+      ctx.save();
+      ctx.fillStyle = map.fogColor || '#06080c';
+      ctx.globalAlpha = effDM ? Math.min(playerFogOp, Number((playerFogOp * 0.55).toFixed(2))) : playerFogOp;
       for (let r = 0; r < rows; r++) {
         const y = Math.max(0, oy + r * gs);
         const cellH = Math.min(map.height, oy + (r + 1) * gs) - y;
@@ -950,6 +948,7 @@ export function mountBattlemapView(container, initialSess, app) {
           if (cellW > 0) ctx.fillRect(x, y, cellW + 0.5, cellH + 0.5);
         }
       }
+      ctx.restore();
     }
 
     if (drawPreview) {
@@ -1636,7 +1635,7 @@ export function mountBattlemapView(container, initialSess, app) {
             <button type="button" id="vtt-btn-encounter" class="hesavi-vtt-tool-btn ${ui.drawer === 'encounter' ? 'is-open' : ''}">Encounter${totalInit > 0 ? ` (${totalInit})` : ''}</button>
             <button type="button" id="vtt-btn-tokens" class="hesavi-vtt-tool-btn ${ui.drawer === 'tokens' ? 'is-open' : ''}">+ Token</button>
             <div class="hesavi-vtt-tool-menu">
-              <button type="button" id="vtt-btn-init-menu" class="hesavi-vtt-tool-btn inline-flex items-center gap-1 ${ui.initMenuOpen ? 'is-open' : ''}" aria-haspopup="menu" aria-expanded="${Boolean(ui.initMenuOpen)}" title="Initiative &amp; combat controls">
+              <button type="button" id="vtt-btn-init-menu" class="hesavi-vtt-tool-btn inline-flex items-center gap-1 ${ui.initMenuOpen ? 'is-open' : ''} ${initState.combatStarted ? 'is-combat-active' : ''}" aria-haspopup="menu" aria-expanded="${Boolean(ui.initMenuOpen)}" title="${initState.combatStarted ? 'Initiative &amp; combat controls (Combat Active)' : 'Initiative &amp; combat controls'}">
                 <span>Init</span>
                 <span class="text-[10px] opacity-80" aria-hidden="true">&#x25BE;</span>
               </button>
@@ -1991,9 +1990,7 @@ export function mountBattlemapView(container, initialSess, app) {
         <div class="flex flex-wrap items-center gap-1.5">
           <button type="button" id="vtt-init-add-party" class="h-7 px-2 rounded bg-[#232833] hover:bg-[#2e3543] border border-sky-500/40 text-[11px] font-bold text-sky-300">+ Party (${roster.length})</button>
           ${activeMap ? `<button type="button" id="vtt-init-from-map" class="h-7 px-2 rounded bg-[#232833] hover:bg-[#2e3543] border border-emerald-500/40 text-[11px] font-bold text-emerald-300 ${mapImportCount === 0 ? 'opacity-50 cursor-not-allowed' : ''}" ${mapImportCount === 0 ? 'disabled title="All combatant tokens on this map are already in the encounter"' : ''}>+ From Map (${mapImportCount})</button>` : ''}
-          ${activeMap ? `<button type="button" id="vtt-init-to-map" class="h-7 px-2 rounded bg-[#232833] hover:bg-[#2e3543] border border-sky-500/40 text-[11px] font-bold text-sky-300 ${unplacedCount === 0 ? 'opacity-50 cursor-not-allowed' : ''}" ${unplacedCount === 0 ? 'disabled title="All encounter combatants are already on this map"' : ''}>+ All to Map (${unplacedCount})</button>` : ''}
-          <button type="button" id="vtt-init-sort" class="h-7 px-2 rounded bg-[#232833] border border-[#384152] text-[11px] font-bold text-sky-300">Sort</button>
-          <button type="button" id="vtt-init-roll-npcs" class="h-7 px-2 rounded bg-[#232833] border border-[#384152] text-[11px] font-bold text-amber-300">Roll NPCs</button>
+          ${activeMap ? `<button type="button" id="vtt-init-to-map" class="h-7 px-2 rounded bg-[#232833] hover:bg-[#2e3543] border border-sky-500/40 text-[11px] font-bold text-sky-300 ${unplacedCount === 0 ? 'opacity-50 cursor-not-allowed' : ''}" ${unplacedCount === 0 ? 'disabled title="All encounter combatants are already on this map"' : ''}>Add Tokens to Map (${unplacedCount})</button>` : ''}
           <label class="inline-flex items-center gap-1 text-[11px] font-bold text-amber-300 cursor-pointer ml-1">
             <input id="vtt-init-stage-hidden" type="checkbox" ${ui.initStageHidden ? 'checked' : ''} class="accent-[#c53131]" />
             <span>Stage Hidden</span>
@@ -2084,14 +2081,6 @@ export function mountBattlemapView(container, initialSess, app) {
     drawerEl.querySelector('#vtt-drawer-close')?.addEventListener('click', () => { ui.drawer = null; renderChrome(); });
     drawerEl.querySelector('#vtt-init-start')?.addEventListener('click', () => { startCombat(sess.sharedDoc); ui.initBannerCollapsed = false; renderChrome(); scheduleDraw(); });
     drawerEl.querySelector('#vtt-init-end')?.addEventListener('click', () => { endCombat(sess.sharedDoc); renderChrome(); scheduleDraw(); });
-    drawerEl.querySelector('#vtt-init-sort')?.addEventListener('click', () => { sortInitiativeByRoll(sess.sharedDoc); renderChrome(); });
-    drawerEl.querySelector('#vtt-init-roll-npcs')?.addEventListener('click', () => {
-      const pubRolled = rollInitiativeEntries(sess.sharedDoc, { onlyUnrolled: true, onlyNpcs: true });
-      pubRolled.forEach((r) => logEncounterRoll(r.entry.name, `${r.entry.name} Initiative`, 'Monster Initiative', `1d20 (${r.roll})${r.mod ? ` ${r.mod >= 0 ? '+' : '-'} ${Math.abs(r.mod)}` : ''}`, r.total));
-      const hidRolled = rollHiddenMonstersInitiative(sess.dmOnlyDoc, { onlyUnrolled: true });
-      toast(`Rolled initiative for ${pubRolled.length + hidRolled.length} NPC(s).`);
-      renderChrome();
-    });
     drawerEl.querySelector('#vtt-init-clear')?.addEventListener('click', () => {
       ui.confirmClearInit = true;
       clearTimeout(clearInitTimer);
@@ -2365,6 +2354,14 @@ export function mountBattlemapView(container, initialSess, app) {
                   ${activeMap.fogEnabled ? `
                     <button type="button" id="vtt-fog-reveal-all" class="px-2.5 py-1 rounded bg-emerald-950 border border-emerald-500/40 text-[11px] font-bold text-emerald-200">Reveal All</button>
                     <button type="button" id="vtt-fog-cover-all" class="px-2.5 py-1 rounded bg-rose-950 border border-rose-500/40 text-[11px] font-bold text-rose-200">Cover All</button>
+                    <label class="inline-flex items-center gap-1.5 text-[10px] font-bold text-slate-300">
+                      <span>Fog Color</span>
+                      <input id="vtt-fog-color" type="color" value="${esc(activeMap.fogColor || '#06080c')}" class="w-6 h-6 p-0 rounded border border-[#384152] bg-transparent cursor-pointer" aria-label="Fog of War color" />
+                    </label>
+                    <label class="inline-flex items-center gap-1.5 text-[10px] font-bold text-slate-300">
+                      <span>Fog Opacity (<span id="vtt-fog-op-val" class="ui-num">${Math.round((activeMap.fogOpacity ?? 0.96) * 100)}</span>%)</span>
+                      <input id="vtt-fog-op" type="range" min="25" max="100" value="${Math.round((activeMap.fogOpacity ?? 0.96) * 100)}" class="w-24 accent-[#c53131]" aria-label="Fog of War opacity" />
+                    </label>
                   ` : ''}
                 ` : ''}
               </div>
@@ -2476,6 +2473,13 @@ export function mountBattlemapView(container, initialSess, app) {
           drawerEl.querySelector('#vtt-fog-toggle')?.addEventListener('change', (e) => { patchMap({ fogEnabled: e.target.checked }); renderChrome(); });
           drawerEl.querySelector('#vtt-fog-reveal-all')?.addEventListener('click', () => { const { cols, rows } = getMapGridDimensions(activeMap); setAllFog(sess.sharedDoc, activeMap.id, cols, rows, true); scheduleDraw(); });
           drawerEl.querySelector('#vtt-fog-cover-all')?.addEventListener('click', () => { const { cols, rows } = getMapGridDimensions(activeMap); setAllFog(sess.sharedDoc, activeMap.id, cols, rows, false); scheduleDraw(); });
+          drawerEl.querySelector('#vtt-fog-color')?.addEventListener('input', (e) => patchMap({ fogColor: e.target.value }));
+          drawerEl.querySelector('#vtt-fog-op')?.addEventListener('input', (e) => {
+            const pct = Math.max(25, Math.min(100, Number(e.target.value) || 96));
+            const lbl = drawerEl.querySelector('#vtt-fog-op-val');
+            if (lbl) lbl.textContent = String(pct);
+            patchMap({ fogOpacity: pct / 100 });
+          });
           drawerEl.querySelector('#vtt-g-size')?.addEventListener('input', (e) => patchMap({ gridSize: Number(e.target.value) }));
           drawerEl.querySelector('#vtt-g-ox')?.addEventListener('input', (e) => patchMap({ gridOffsetX: Number(e.target.value) }));
           drawerEl.querySelector('#vtt-g-oy')?.addEventListener('input', (e) => patchMap({ gridOffsetY: Number(e.target.value) }));
@@ -2522,19 +2526,6 @@ export function mountBattlemapView(container, initialSess, app) {
                 </div>
               ` : (monQ ? `<div class="text-[11px] text-slate-400">No Bestiary matches for &ldquo;${esc(ui.tokenMonsterQuery)}&rdquo;.</div>` : '')}
             </div>
-            <form id="vtt-custom-token-form" class="flex flex-wrap items-center gap-1.5 pt-2 border-t border-[#2a303c]">
-              <input id="vtt-tok-name" type="text" value="${esc(ui.spawnName)}" placeholder="Custom token (e.g. Bandit)" class="flex-1 min-w-[130px] h-8 px-2.5 rounded-lg bg-[#0f1218] border border-[#323949] text-xs text-white" required />
-              <select id="vtt-tok-type" class="h-8 px-2 rounded-lg bg-[#0f1218] border border-[#323949] text-xs text-white">
-                <option value="npc" ${ui.spawnType === 'npc' ? 'selected' : ''}>NPC</option>
-                <option value="pc" ${ui.spawnType === 'pc' ? 'selected' : ''}>PC</option>
-                <option value="prop" ${ui.spawnType === 'prop' ? 'selected' : ''}>Prop</option>
-              </select>
-              <select id="vtt-tok-size" class="h-8 px-2 rounded-lg bg-[#0f1218] border border-[#323949] text-xs text-white">
-                ${[1, 2, 3, 4].map((s) => `<option value="${s}" ${ui.spawnSize === s ? 'selected' : ''}>${s}&times;${s}</option>`).join('')}
-              </select>
-              <div class="flex items-center gap-1">${TOKEN_COLORS.map((col) => `<button type="button" data-spawn-color="${col}" class="w-5 h-5 rounded-full border ${ui.spawnColor === col ? 'border-white scale-110' : 'border-black/40'}" style="background:${col}" aria-label="Color ${col}"></button>`).join('')}</div>
-              <button type="submit" class="h-8 px-3 rounded-lg ddb-btn-primary text-xs font-extrabold">+ Place</button>
-            </form>
           `}
         </div>
       `;
@@ -2574,17 +2565,6 @@ export function mountBattlemapView(container, initialSess, app) {
         const en = initEntries.find((x) => x.id === btn.getAttribute('data-spawn-init'));
         if (en) spawnTokenAtCenter({ name: en.name, size: 1, color: en.type === 'npc' ? '#f43f5e' : '#38bdf8', type: en.type, charId: en.charId || '', initId: en.id, monsterName: en.monsterName || '', hp: en.hp, maxHp: en.maxHp }, ui.spawnHidden);
       }));
-      drawerEl.querySelector('#vtt-tok-name')?.addEventListener('input', (e) => { ui.spawnName = e.target.value; });
-      drawerEl.querySelector('#vtt-tok-type')?.addEventListener('change', (e) => { ui.spawnType = e.target.value; });
-      drawerEl.querySelector('#vtt-tok-size')?.addEventListener('change', (e) => { ui.spawnSize = Number(e.target.value) || 1; });
-      drawerEl.querySelectorAll('[data-spawn-color]').forEach((btn) => btn.addEventListener('click', () => { ui.spawnColor = btn.getAttribute('data-spawn-color'); renderChrome(); }));
-      drawerEl.querySelector('#vtt-custom-token-form')?.addEventListener('submit', (e) => {
-        e.preventDefault();
-        if (!ui.spawnName.trim()) return;
-        const name = ui.spawnName.trim();
-        ui.spawnName = '';
-        spawnTokenAtCenter({ name, size: ui.spawnSize, color: ui.spawnColor, type: ui.spawnType }, ui.spawnHidden);
-      });
       return;
     }
   }

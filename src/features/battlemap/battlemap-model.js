@@ -45,6 +45,8 @@ function normalizeMap(raw = {}) {
     gridOpacity: Number(clamp(raw.gridOpacity, 0.05, 0.9, 0.28).toFixed(2)),
     feetPerSquare: clamp(raw.feetPerSquare, 1, 100, 5),
     fogEnabled: Boolean(raw.fogEnabled),
+    fogColor: /^#[0-9a-fA-F]{3,8}$/.test(String(raw.fogColor || '')) ? String(raw.fogColor) : '#06080c',
+    fogOpacity: Number(clamp(raw.fogOpacity, 0.25, 1, 0.96).toFixed(2)),
     createdAt: Number(raw.createdAt || Date.now()),
     updatedAt: Number(raw.updatedAt || Date.now())
   };
