@@ -844,6 +844,66 @@
       -webkit-overflow-scrolling: touch;
       padding: 0.75rem 1rem calc(2rem + env(safe-area-inset-bottom, 0px));
     }
+    .ui-floating-modal {
+      position: fixed;
+      top: calc(4.25rem + env(safe-area-inset-top, 0px));
+      right: 0.75rem;
+      bottom: 4.5rem;
+      z-index: 45;
+      width: min(400px, calc(100vw - 1.5rem));
+      background-color: var(--ddb-bg);
+      border: 1px solid var(--ddb-border);
+      border-radius: 0.9rem;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.65);
+      animation: ui-slide-in 180ms cubic-bezier(0.16, 1, 0.3, 1);
+    }
+    @media (max-width: 639px) {
+      .ui-floating-modal {
+        top: calc(3.75rem + env(safe-area-inset-top, 0px));
+        left: 0.5rem;
+        right: 0.5rem;
+        bottom: 4.5rem;
+        width: auto;
+      }
+    }
+    .ui-floating-modal .ui-side-panel-header {
+      padding: 0.55rem 0.75rem;
+    }
+    .ui-floating-modal .ui-side-panel-body {
+      padding: 0.65rem 0.75rem calc(1.5rem + env(safe-area-inset-bottom, 0px));
+    }
+    /* Keep character sheets and compendium in a clean mobile viewport inside the ~400px floating modal */
+    .ui-floating-modal .ddb-card {
+      padding: 0.65rem !important;
+    }
+    .ui-floating-modal .ddb-card-alt {
+      padding: 0.55rem !important;
+    }
+    .ui-floating-modal .sm\:grid-cols-6 {
+      grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+    }
+    .ui-floating-modal .sm\:grid-cols-3,
+    .ui-floating-modal .sm\:grid-cols-4,
+    .ui-floating-modal .md\:grid-cols-2,
+    .ui-floating-modal .lg\:grid-cols-3 {
+      grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    }
+    .ui-floating-modal .sm\:grid-cols-2 {
+      grid-template-columns: repeat(1, minmax(0, 1fr)) !important;
+    }
+    .ui-floating-modal .sm\:hidden {
+      display: inline !important;
+    }
+    .ui-floating-modal .hidden.sm\:inline {
+      display: none !important;
+    }
+    .ui-floating-modal .stat-hex {
+      min-height: 5rem !important;
+      padding: 0.4rem !important;
+    }
 
     /* ========================================================================
        Subtle Sheet Section Edit Triggers & Options-Only Pop-Up Modal
@@ -1664,6 +1724,40 @@
       flex-direction: column;
       gap: 0.45rem;
     }
+    .hesavi-vtt-fog-dropdown {
+      position: absolute;
+      left: 0;
+      top: calc(100% + 0.35rem);
+      z-index: 38;
+      min-width: 12.25rem;
+      padding: 0.45rem;
+      border-radius: 0.75rem;
+      background: var(--ddb-header-bg);
+      border: 1px solid var(--ddb-border);
+      box-shadow: 0 16px 36px rgba(0, 0, 0, 0.65);
+      display: flex;
+      flex-direction: column;
+      gap: 0.35rem;
+    }
+    .hesavi-vtt-tok-icon-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 1.5rem;
+      height: 1.5rem;
+      padding: 0 0.25rem;
+      border-radius: 0.375rem;
+      border: 1px solid var(--ddb-border);
+      background: #232833;
+      font-size: 0.625rem;
+      font-weight: 700;
+      flex-shrink: 0;
+      transition: border-color 120ms ease, background-color 120ms ease;
+    }
+    .hesavi-vtt-tok-icon-btn:hover {
+      border-color: var(--ddb-gold);
+      background: #2e3543;
+    }
     .hesavi-vtt-cond-chip {
       display: inline-flex;
       align-items: center;
@@ -1919,9 +2013,9 @@
     .hesavi-vtt-token-popover {
       position: absolute;
       z-index: 18;
-      width: min(21rem, calc(100% - 1rem));
-      padding: 0.5rem 0.6rem;
-      border-radius: 0.75rem;
+      width: min(16.75rem, calc(100% - 1rem));
+      padding: 0.4rem 0.45rem;
+      border-radius: 0.65rem;
       background: color-mix(in srgb, var(--ddb-header-bg) 96%, transparent);
       border: 1px solid var(--ddb-border);
       box-shadow: 0 12px 30px rgba(0, 0, 0, 0.58);

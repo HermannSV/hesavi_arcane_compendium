@@ -681,6 +681,9 @@ test('8. Live HP sync (including 0 HP & DM/Spectator), adjustCombatantHp, setCom
     assert.equal(globalThis.__hesaviCampaignDiceBridge.getCampaignName(), 'Vitals Test');
     globalThis.__hesaviOnLocalRoll({ id: 'r_pub', charName: 'Emen', title: 'Smite', label: 'Damage', formula: '2d8', total: 11 });
     assert.equal(globalThis.__hesaviCampaignDiceBridge.getFeed().length, 1);
+    assert.equal(globalThis.__hesaviCampaignDiceBridge.getRoomCode(), 'sync-vitals');
+    assert.equal(globalThis.__hesaviCampaignDiceBridge.isLocalRollId('r_pub'), true);
+    assert.equal(globalThis.__hesaviCampaignDiceBridge.isLocalRollId('r_remote_other'), false);
     globalThis.__hesaviCampaignDiceBridge.setDmPrivateRolls(true);
     assert.equal(globalThis.__hesaviCampaignDiceBridge.getDmPrivateRolls(), true);
     globalThis.__hesaviOnLocalRoll({ id: 'r_priv', charName: 'DM', title: 'Secret', label: 'Check', formula: '1d20', total: 19 });

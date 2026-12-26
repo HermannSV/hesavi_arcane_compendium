@@ -27,6 +27,7 @@ let _unsubLocalChars = null;
 const _listeners = new Set();
 const _ephemeralListeners = new Set();
 const _blobListeners = new Set();
+const _localPushedRollIds = new Set();
 
 function emitEphemeral(msg, peerId) {
   for (const fn of _ephemeralListeners) {
@@ -400,6 +401,7 @@ function handleLocalRollHook(rollItem, app) {
     ? rollItem.charName
     : (linkedCh ? linkedCh.name : (_session.record.playerName || (_session.record.role === 'dm' ? 'DM' : 'Adventurer')));
 
+  if (rollItem.id) _localPushedRollIds.add(rollItem.id);
   pushSharedDiceRoll(_session.sharedDoc, {
     id: rollItem.id,
     ts: Date.now(),
@@ -456,6 +458,7 @@ export async function closeCampaignSession({ clearActiveKey = true } = {}) {
   globalThis.__hesaviOnRemoteCharactersMerged = null;
   globalThis.__hesaviCampaignDiceBridge = null;
   globalThis.__hesaviOnPersonalBlob = null;
+  _localPushedRollIds.clear();
   if (typeof _unsubLocalChars === 'function') {
     try { _unsubLocalChars(); } catch (_) {}
     _unsubLocalChars = null;
@@ -536,6 +539,8 @@ export async function openCampaignSession(record, app, { autoConnect = true, per
   globalThis.__hesaviOnPersonalBlob = (info) => emitBlob(info);
   globalThis.__hesaviCampaignDiceBridge = {
     getCampaignName: () => getCampaignMeta(session.sharedDoc).name || session.record.name,
+    getRoomCode: () => session.record.roomCode,
+    isLocalRollId: (id) => Boolean(id && _localPushedRollIds.has(id)),
     isDM: () => session.record.role === 'dm',
     getDmPrivateRolls: () => Boolean(session.record.dmPrivateRolls),
     setDmPrivateRolls: (enabled) => {

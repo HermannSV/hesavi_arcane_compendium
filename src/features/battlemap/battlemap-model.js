@@ -412,6 +412,108 @@ export function resolveTokenInitId(token, initEntries = []) {
   return '';
 }
 
+export function inferMonsterGridSize(monsterSizeStr) {
+  const s = String(monsterSizeStr || '').trim().toLowerCase();
+  if (s.includes('gargantuan')) return 4;
+  if (s.includes('huge')) return 3;
+  if (s.includes('large')) return 2;
+  return 1;
+}
+
+function parseFirstPositiveInt(raw, fallback = null) {
+  const m = String(raw ?? '').match(/\d+/);
+  return m ? Math.max(1, parseInt(m[0], 10) || fallback) : fallback;
+}
+
+export function buildEncounterEntriesFromMapTokens(tokens = [], {
+  existingEntries = [],
+  existingHidden = [],
+  roster = [],
+  bestiary = [],
+  stageHidden = false
+} = {}) {
+  const publicIds = new Set(existingEntries.map((e) => e && e.id).filter(Boolean));
+  const publicCharIds = new Set(existingEntries.map((e) => e && e.charId).filter(Boolean));
+  const hiddenIds = new Set(existingHidden.map((e) => e && e.id).filter(Boolean));
+  const rosterById = new Map((Array.isArray(roster) ? roster : []).map((c) => [c.id, c]));
+  const monByName = new Map();
+  (Array.isArray(bestiary) ? bestiary : []).forEach((m) => {
+    if (m && m.name) monByName.set(String(m.name).trim().toLowerCase(), m);
+  });
+
+  const publicEntries = [];
+  const hiddenEntries = [];
+  const tokenLinks = [];
+
+  for (const tok of (Array.isArray(tokens) ? tokens : [])) {
+    if (!tok || !tok.id || tok.type === 'prop') continue;
+    const isLinkedPublic = Boolean(
+      (tok.initId && (publicIds.has(tok.initId) || publicIds.has(tok.initId.replace(/^npc_/, '')) || publicIds.has(`npc_${tok.initId}`)))
+      || (tok.charId && publicCharIds.has(tok.charId))
+    );
+    const isLinkedHidden = Boolean(
+      tok.initId && (hiddenIds.has(tok.initId) || hiddenIds.has(tok.initId.replace(/^npc_/, '')))
+    );
+    if (isLinkedPublic || isLinkedHidden) continue;
+
+    if (tok.type === 'pc') {
+      const card = tok.charId ? rosterById.get(tok.charId) : null;
+      const id = tok.charId ? `pc_${tok.charId}` : `pc_tok_${tok.id}`;
+      if (publicIds.has(id)) continue;
+      publicIds.add(id);
+      if (tok.charId) publicCharIds.add(tok.charId);
+      publicEntries.push({
+        id,
+        charId: tok.charId || '',
+        name: tok.name || (card && card.name) || 'Hero',
+        hp: tok.hp ?? (card ? card.hp : null),
+        maxHp: tok.maxHp ?? (card ? card.maxHp : null),
+        ac: tok.ac ?? (card ? card.ac : null),
+        type: 'pc',
+        conditions: Array.isArray(tok.conditions) ? tok.conditions.slice() : []
+      });
+      tokenLinks.push({ tokenId: tok.id, initId: id, isHidden: Boolean(tok.isHidden) });
+      continue;
+    }
+
+    const monKey = String(tok.monsterName || tok.name || '').trim().toLowerCase();
+    const mon = monKey ? (monByName.get(monKey) || null) : null;
+    const dexMod = mon ? Math.floor(((Number(mon.dex) || 10) - 10) / 2) : 0;
+    const hp = tok.hp ?? (mon ? parseFirstPositiveInt(mon.hp, 10) : null);
+    const maxHp = tok.maxHp ?? hp;
+    const ac = tok.ac ?? (mon ? parseFirstPositiveInt(mon.ac, null) : null);
+    const toHidden = Boolean(tok.isHidden || stageHidden);
+    const id = toHidden ? `hid_tok_${tok.id}` : `npc_tok_${tok.id}`;
+    const entry = {
+      id,
+      name: tok.name || (mon && mon.name) || 'NPC',
+      monsterName: tok.monsterName || (mon ? mon.name : ''),
+      monsterKey: (mon && mon.key) || '',
+      cr: (mon && mon.cr) || '',
+      init: null,
+      initMod: dexMod,
+      hp,
+      maxHp,
+      ac,
+      type: 'npc',
+      controllerCharId: tok.controllerCharId || '',
+      conditions: Array.isArray(tok.conditions) ? tok.conditions.slice() : []
+    };
+    if (toHidden) {
+      if (hiddenIds.has(id)) continue;
+      hiddenIds.add(id);
+      hiddenEntries.push(entry);
+    } else {
+      if (publicIds.has(id)) continue;
+      publicIds.add(id);
+      publicEntries.push(entry);
+    }
+    tokenLinks.push({ tokenId: tok.id, initId: id, isHidden: Boolean(tok.isHidden) });
+  }
+
+  return { publicEntries, hiddenEntries, tokenLinks };
+}
+
 export function relinkBattlemapTokensInitId(sharedDoc, dmOnlyDoc, oldInitId, newInitId) {
   if (!oldInitId || !newInitId || oldInitId === newInitId) return 0;
   const oldStr = String(oldInitId);

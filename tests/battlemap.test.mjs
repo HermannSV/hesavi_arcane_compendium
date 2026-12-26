@@ -7,12 +7,14 @@ import { openCampaignDocs } from '../src/sync/crdt-store.js';
 import { connectP2PRoom } from '../src/sync/p2p-transport.js';
 import { putBlob, getBlob, sha256Bytes } from '../src/sync/blob-cache.js';
 import {
+  buildEncounterEntriesFromMapTokens,
   clearBattlemapDrawings,
   computeGridDistanceFeet,
   computeRulerGeometry,
   deleteBattlemap,
   deleteBattlemapDrawing,
   deleteBattlemapToken,
+  inferMonsterGridSize,
   filterTokensForView,
   getActiveBattlemapId,
   getBattlemaps,
@@ -442,4 +444,50 @@ test('Token images: imageHash validated, monster art library is case-insensitive
   setMonsterImage(dmOnly, 'GOBLIN', '');
   assert.equal(getMonsterImage(dmOnly, 'Goblin'), '');
   assert.equal(upsertBattlemapToken(shared, dmOnly, { id: good.id, imageHash: '' }).imageHash, '');
+});
+
+test('8. Encounter from map tokens, monster grid sizing, DM toolbar order, Fog dropdown, and compact popover', () => {
+  assert.equal(inferMonsterGridSize('Medium'), 1);
+  assert.equal(inferMonsterGridSize('Large'), 2);
+  assert.equal(inferMonsterGridSize('Huge'), 3);
+  assert.equal(inferMonsterGridSize('Gargantuan'), 4);
+
+  const tokens = [
+    { id: 't_pc', type: 'pc', charId: 'c1', name: 'Lyra', hp: 30, maxHp: 35, isHidden: false },
+    { id: 't_pc_dup', type: 'pc', charId: 'c_dup', name: 'AlreadyIn', hp: 10, maxHp: 10, isHidden: false },
+    { id: 't_gob', type: 'npc', name: 'Goblin 1', monsterName: 'Goblin', isHidden: false },
+    { id: 't_hid', type: 'npc', name: 'Assassin', monsterName: 'Assassin', hp: 78, maxHp: 78, isHidden: true },
+    { id: 't_prop', type: 'prop', name: 'Campfire', isHidden: false }
+  ];
+  const res = buildEncounterEntriesFromMapTokens(tokens, {
+    existingEntries: [{ id: 'pc_c_dup', charId: 'c_dup', name: 'AlreadyIn' }],
+    existingHidden: [],
+    roster: [{ id: 'c1', name: 'Lyra', ac: 16, hp: 30, maxHp: 35 }],
+    bestiary: [{ name: 'Goblin', key: 'goblin', cr: '1/4', ac: '15', hp: '7', dex: 14 }],
+    stageHidden: false
+  });
+  assert.equal(res.publicEntries.length, 2, 'PC and visible NPC should import publicly');
+  assert.equal(res.publicEntries[0].id, 'pc_c1');
+  assert.equal(res.publicEntries[1].monsterName, 'Goblin');
+  assert.equal(res.publicEntries[1].hp, 7);
+  assert.equal(res.publicEntries[1].initMod, 2);
+  assert.equal(res.hiddenEntries.length, 1, 'Hidden NPC token must stay in hiddenEntries');
+  assert.equal(res.hiddenEntries[0].name, 'Assassin');
+  assert.equal(res.tokenLinks.length, 3, 'All imported tokens must return initId link mappings');
+
+  const viewSrc = fs.readFileSync(path.join(process.cwd(), 'src/features/battlemap/battlemap-view.js'), 'utf8');
+  const dmRailStart = viewSrc.indexOf('aria-label="DM tools"');
+  const dmRailEnd = viewSrc.indexOf('aria-label="Player tools"');
+  const dmRail = viewSrc.slice(dmRailStart, dmRailEnd);
+  const orderIds = ['vtt-btn-assets', 'vtt-btn-fog-mode', 'vtt-btn-fit', 'vtt-btn-encounter', 'vtt-btn-tokens', 'vtt-btn-draw', 'vtt-btn-pov'];
+  const indices = orderIds.map((id) => dmRail.indexOf(`id="${id}"`));
+  indices.forEach((idx, i) => assert.ok(idx > 0, `DM rail must contain #${orderIds[i]}`));
+  for (let i = 1; i < indices.length; i++) {
+    assert.ok(indices[i] > indices[i - 1], `#${orderIds[i]} must appear after #${orderIds[i - 1]} in DM rail`);
+  }
+  assert.ok(!viewSrc.includes('id="vtt-btn-grid"'), 'Standalone Grid button must be removed (moved into Assets)');
+  assert.ok(viewSrc.includes('id="vtt-fog-dropdown"'), 'Fog sub-options must use dropdown');
+  assert.ok(viewSrc.includes('id="vtt-init-from-map"'), 'Encounter Designer must offer + From Map import');
+  assert.ok(viewSrc.includes('id="vtt-tok-mon-search"'), 'Token drawer must offer Bestiary monster search');
+  assert.ok(viewSrc.includes('hesavi-vtt-tok-icon-btn'), 'Token popover must use compact icon buttons');
 });

@@ -1313,8 +1313,11 @@ test('Wave 2 UI declutter, toast tones, sync status, statblocks, presets, VTT to
   assert.ok(appSrc.includes("label: 'Gear & Notes'") && !appSrc.includes("label: 'Resting'"));
   assert.ok(appSrc.includes('id="sheet-left-pane-select"') && appSrc.includes('id="sheet-right-pane-select"'));
 
-  // F15: VTT toolbar uses .is-open for drawers/toggles, contextual Fog, and unified Ruler dropdown
-  assert.ok(vttJs.includes('id="vtt-btn-fog-mode"') && vttJs.includes('id="vtt-btn-ruler"') && vttJs.includes('id="vtt-view-bar"'));
+  // F15: VTT toolbar uses .is-open for drawers/toggles, contextual Fog dropdown, and unified Ruler dropdown
+  assert.ok(vttJs.includes('id="vtt-btn-fog-mode"') && vttJs.includes('id="vtt-fog-dropdown"') && vttJs.includes('id="vtt-btn-ruler"') && vttJs.includes('id="vtt-view-bar"'));
+  assert.ok(appCss.includes('.ui-floating-modal') && appSrc.includes('class="ui-floating-modal" role="dialog" aria-modal="false"'));
+  assert.ok(!appSrc.includes('class="ui-side-backdrop"'), 'Campaign and Compendium overlays must use non-blocking floating modals');
+  assert.ok(appSrc.includes('function showPartyRollToast(') && appSrc.includes('_seenCampaignRollIds'));
 
   // F16: Homebrew Workshop & Spell Picker use centered .ui-sheet-modal-card without duplicate select
   assert.ok(!appSrc.includes('Homebrew Category</label>'));

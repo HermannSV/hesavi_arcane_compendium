@@ -40,6 +40,7 @@ import {
 } from '../campaign/campaign-session.js';
 import { compressBattlemapImage, formatBytes, getBattlemapStorageSummary } from './battlemap-assets.js';
 import {
+  buildEncounterEntriesFromMapTokens,
   clearBattlemapDrawings,
   computeRulerGeometry,
   deleteBattlemap,
@@ -56,6 +57,7 @@ import {
   getTokenImageHashes,
   getTokensForMap,
   hideBattlemapToken,
+  inferMonsterGridSize,
   moveBattlemapToken,
   paintFogCells,
   relinkBattlemapTokensInitId,
@@ -140,13 +142,15 @@ export function mountBattlemapView(container, initialSess, app) {
     drawColor: '#ef4444',
     drawOpacity: 0.35,
     drawMenuOpen: false,
+    fogMenuOpen: false,
     snap: true,
     showLocalGrid: true,
     fullscreen: false,
-    drawer: (isDM && initialMaps.length === 0) ? 'assets' : null, // 'encounter' | 'assets' | 'tokens' | 'grid' | null
+    drawer: (isDM && initialMaps.length === 0) ? 'assets' : null, // 'encounter' | 'assets' | 'tokens' | null
     initBannerCollapsed: false,
     playerViewPreview: false,
     initMonsterQuery: '',
+    tokenMonsterQuery: '',
     initStageHidden: false,
     confirmClearInit: false,
     selectedTokenId: null,
@@ -282,8 +286,8 @@ export function mountBattlemapView(container, initialSess, app) {
     const gs = Math.max(16, Number(map.gridSize) || 70);
     const radiusPx = ((Number(tok.size) || 1) * gs * 0.44) * cam.zoom;
     const pt = worldToScreen(tok.x, tok.y);
-    const popW = tokenBarEl.offsetWidth || 320;
-    const popH = tokenBarEl.offsetHeight || 88;
+    const popW = tokenBarEl.offsetWidth || 268;
+    const popH = tokenBarEl.offsetHeight || 76;
     const margin = 8;
     const topSafe = (initBannerEl && !initBannerEl.classList.contains('hidden'))
       ? (initBannerEl.offsetTop + initBannerEl.offsetHeight + 8)
@@ -859,9 +863,10 @@ export function mountBattlemapView(container, initialSess, app) {
     activePointers.set(e.pointerId, pt);
     const map = getActiveMap();
     if (!map) return;
-    if (ui.rulerMenuOpen || ui.drawMenuOpen) {
+    if (ui.rulerMenuOpen || ui.drawMenuOpen || ui.fogMenuOpen) {
       ui.rulerMenuOpen = false;
       ui.drawMenuOpen = false;
+      ui.fogMenuOpen = false;
       renderToolbar(getBattlemaps(sess.sharedDoc), map);
     }
 
@@ -1059,10 +1064,11 @@ export function mountBattlemapView(container, initialSess, app) {
     if (e.key !== 'Escape') return;
     const hasOpenOverlay = app && app.state && (app.state.campaignDrawer || app.state.sourcebooksModalOpen || app.state.sheetEditModal || app.state.inlinePanel);
     if (hasOpenOverlay) return;
-    if (ui.rulerMenuOpen || ui.drawMenuOpen) {
+    if (ui.rulerMenuOpen || ui.drawMenuOpen || ui.fogMenuOpen) {
       e.preventDefault();
       ui.rulerMenuOpen = false;
       ui.drawMenuOpen = false;
+      ui.fogMenuOpen = false;
       renderChrome();
       return;
     }
@@ -1202,8 +1208,33 @@ export function mountBattlemapView(container, initialSess, app) {
         ${effDM ? `
           <div class="hesavi-vtt-dm-rail" role="group" aria-label="DM tools">
             <span class="hesavi-vtt-dm-tag">DM</span>
+            <button type="button" id="vtt-btn-assets" class="hesavi-vtt-tool-btn ${ui.drawer === 'assets' ? 'is-open' : ''}" title="Maps, Grid &amp; Fog settings">Assets &middot; ${esc(storageLabel)}</button>
+            <div class="hesavi-vtt-tool-menu">
+              <button type="button" id="vtt-btn-fog-mode" class="hesavi-vtt-tool-btn inline-flex items-center gap-1 ${isFogTool ? 'is-active' : ''}" aria-haspopup="menu" aria-expanded="${Boolean(ui.fogMenuOpen)}">
+                <span>Fog${isFogTool ? (ui.tool === 'fog-hide' ? ': Hide' : ': Reveal') : ''}</span>
+                <span class="text-[10px] opacity-80" aria-hidden="true">&#x25BE;</span>
+              </button>
+              ${ui.fogMenuOpen ? `
+                <div id="vtt-fog-dropdown" class="hesavi-vtt-fog-dropdown" role="menu" aria-label="Fog of War brush">
+                  <div class="flex items-center justify-between gap-2">
+                    <span class="text-[10px] font-extrabold uppercase tracking-wider text-amber-300">Fog Brush</span>
+                    ${isFogTool ? `<button type="button" id="vtt-fog-off" class="px-1.5 py-0.5 rounded bg-[#232833] border border-[#384152] text-[10px] font-bold text-slate-300 hover:text-white">Done</button>` : ''}
+                  </div>
+                  ${activeMap ? `
+                    <label class="inline-flex items-center gap-1.5 px-1 text-[11px] font-bold text-slate-200 cursor-pointer">
+                      <input id="vtt-fog-quick-toggle" type="checkbox" ${activeMap.fogEnabled ? 'checked' : ''} class="accent-[#c53131]" />
+                      <span>Fog of War Enabled</span>
+                    </label>
+                  ` : ''}
+                  <div class="grid grid-cols-2 gap-1">
+                    <button type="button" data-vtt-tool="fog-reveal" class="hesavi-vtt-tool-btn ${ui.tool === 'fog-reveal' ? 'is-active' : ''}">Reveal</button>
+                    <button type="button" data-vtt-tool="fog-hide" class="hesavi-vtt-tool-btn ${ui.tool === 'fog-hide' ? 'is-active' : ''}">Hide</button>
+                  </div>
+                </div>
+              ` : ''}
+            </div>
+            <button type="button" id="vtt-btn-fit" class="hesavi-vtt-tool-btn" title="Fit map to screen">Fit</button>
             <button type="button" id="vtt-btn-encounter" class="hesavi-vtt-tool-btn ${ui.drawer === 'encounter' ? 'is-open' : ''}">Encounter${totalInit > 0 ? ` (${totalInit})` : ''}</button>
-            <button type="button" id="vtt-btn-assets" class="hesavi-vtt-tool-btn ${ui.drawer === 'assets' ? 'is-open' : ''}">Assets &middot; ${esc(storageLabel)}</button>
             <button type="button" id="vtt-btn-tokens" class="hesavi-vtt-tool-btn ${ui.drawer === 'tokens' ? 'is-open' : ''}">+ Token</button>
             <div class="hesavi-vtt-tool-menu">
               <button type="button" id="vtt-btn-draw" class="hesavi-vtt-tool-btn inline-flex items-center gap-1 ${ui.tool === 'draw' ? 'is-active' : ''}" aria-haspopup="menu" aria-expanded="${Boolean(ui.drawMenuOpen)}">
@@ -1244,15 +1275,7 @@ export function mountBattlemapView(container, initialSess, app) {
                 </div>
               ` : ''}
             </div>
-            <button type="button" id="vtt-btn-fog-mode" class="hesavi-vtt-tool-btn ${isFogTool ? 'is-active' : ''}">Fog</button>
-            ${isFogTool ? `
-              <button type="button" data-vtt-tool="fog-reveal" class="hesavi-vtt-tool-btn ${ui.tool === 'fog-reveal' ? 'is-active' : ''}">Reveal</button>
-              <button type="button" data-vtt-tool="fog-hide" class="hesavi-vtt-tool-btn ${ui.tool === 'fog-hide' ? 'is-active' : ''}">Hide</button>
-            ` : ''}
-            <span class="hesavi-vtt-rail-sep" aria-hidden="true"></span>
-            <button type="button" id="vtt-btn-fit" class="hesavi-vtt-tool-btn">Fit</button>
-            <button type="button" id="vtt-btn-grid" class="hesavi-vtt-tool-btn ${ui.drawer === 'grid' ? 'is-open' : ''}">Grid</button>
-            <button type="button" id="vtt-btn-pov" class="hesavi-vtt-tool-btn ${ui.playerViewPreview ? 'is-open' : ''}" title="Preview what players see">Player View</button>
+            <button type="button" id="vtt-btn-pov" class="hesavi-vtt-tool-btn ${ui.playerViewPreview ? 'is-open' : ''}" title="Switch to Player View">POV</button>
           </div>
         ` : ''}
         <div class="hesavi-vtt-toolbar-group hesavi-vtt-toolbar-right" role="group" aria-label="Player tools">
@@ -1296,6 +1319,7 @@ export function mountBattlemapView(container, initialSess, app) {
       ui.tool = nextTool;
       ui.rulerMenuOpen = false;
       ui.drawMenuOpen = false;
+      ui.fogMenuOpen = false;
       if (canvasEl) canvasEl.classList.toggle('is-crosshair', ui.tool !== 'move');
       updateTopBadge(activeMap);
       renderChrome();
@@ -1303,12 +1327,14 @@ export function mountBattlemapView(container, initialSess, app) {
     const toggleEncounter = () => {
       ui.rulerMenuOpen = false;
       ui.drawMenuOpen = false;
+      ui.fogMenuOpen = false;
       ui.drawer = ui.drawer === 'encounter' ? null : 'encounter';
       renderChrome();
     };
     const toggleAssets = () => {
       ui.rulerMenuOpen = false;
       ui.drawMenuOpen = false;
+      ui.fogMenuOpen = false;
       ui.drawer = ui.drawer === 'assets' ? null : 'assets';
       if (ui.drawer === 'assets') refreshStorage();
       renderChrome();
@@ -1316,19 +1342,15 @@ export function mountBattlemapView(container, initialSess, app) {
     const toggleTokens = () => {
       ui.rulerMenuOpen = false;
       ui.drawMenuOpen = false;
+      ui.fogMenuOpen = false;
       ui.drawer = ui.drawer === 'tokens' ? null : 'tokens';
-      renderChrome();
-    };
-    const toggleGrid = () => {
-      ui.rulerMenuOpen = false;
-      ui.drawMenuOpen = false;
-      ui.drawer = ui.drawer === 'grid' ? null : 'grid';
       renderChrome();
     };
     const togglePov = () => {
       ui.playerViewPreview = !ui.playerViewPreview;
       ui.rulerMenuOpen = false;
       ui.drawMenuOpen = false;
+      ui.fogMenuOpen = false;
       if (ui.playerViewPreview) {
         if (ui.tool === 'fog-reveal' || ui.tool === 'fog-hide' || ui.tool === 'draw') ui.tool = 'move';
         ui.drawer = null;
@@ -1341,6 +1363,7 @@ export function mountBattlemapView(container, initialSess, app) {
       ui.fullscreen = !ui.fullscreen;
       ui.rulerMenuOpen = false;
       ui.drawMenuOpen = false;
+      ui.fogMenuOpen = false;
       shellEl.classList.toggle('hesavi-vtt-fullscreen', ui.fullscreen);
       renderChrome();
       scheduleDraw();
@@ -1349,6 +1372,19 @@ export function mountBattlemapView(container, initialSess, app) {
     toolbarEl.querySelector('#vtt-btn-encounter')?.addEventListener('click', toggleEncounter);
     toolbarEl.querySelector('#vtt-btn-assets')?.addEventListener('click', toggleAssets);
     toolbarEl.querySelector('#vtt-btn-tokens')?.addEventListener('click', toggleTokens);
+    toolbarEl.querySelector('#vtt-btn-fog-mode')?.addEventListener('click', () => {
+      ui.fogMenuOpen = !ui.fogMenuOpen;
+      ui.rulerMenuOpen = false;
+      ui.drawMenuOpen = false;
+      renderChrome();
+    });
+    toolbarEl.querySelector('#vtt-fog-off')?.addEventListener('click', () => setTool('move'));
+    toolbarEl.querySelector('#vtt-fog-quick-toggle')?.addEventListener('change', (ev) => {
+      if (!activeMap) return;
+      upsertBattlemap(sess.sharedDoc, { id: activeMap.id, fogEnabled: ev.target.checked });
+      scheduleDraw();
+      renderChrome();
+    });
     toolbarEl.querySelector('#vtt-btn-draw')?.addEventListener('click', () => {
       if (ui.tool !== 'draw') {
         ui.tool = 'draw';
@@ -1357,6 +1393,7 @@ export function mountBattlemapView(container, initialSess, app) {
         ui.drawMenuOpen = !ui.drawMenuOpen;
       }
       ui.rulerMenuOpen = false;
+      ui.fogMenuOpen = false;
       if (canvasEl) canvasEl.classList.add('is-crosshair');
       updateTopBadge(activeMap);
       renderChrome();
@@ -1396,12 +1433,12 @@ export function mountBattlemapView(container, initialSess, app) {
         ui.rulerMenuOpen = !ui.rulerMenuOpen;
       }
       ui.drawMenuOpen = false;
+      ui.fogMenuOpen = false;
       if (canvasEl) canvasEl.classList.add('is-crosshair');
       updateTopBadge(activeMap);
       renderChrome();
     });
     toolbarEl.querySelector('#vtt-ruler-off')?.addEventListener('click', () => setTool('move'));
-    toolbarEl.querySelector('#vtt-btn-fog-mode')?.addEventListener('click', () => setTool(isFogTool ? 'move' : 'fog-reveal'));
     toolbarEl.querySelectorAll('[data-vtt-tool]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const target = btn.getAttribute('data-vtt-tool') || 'move';
@@ -1417,7 +1454,6 @@ export function mountBattlemapView(container, initialSess, app) {
       });
     });
     toolbarEl.querySelector('#vtt-btn-fit')?.addEventListener('click', () => { fitCameraToMap(activeMap); });
-    toolbarEl.querySelector('#vtt-btn-grid')?.addEventListener('click', toggleGrid);
     toolbarEl.querySelector('#vtt-btn-pov')?.addEventListener('click', togglePov);
     toolbarEl.querySelector('#vtt-btn-fs')?.addEventListener('click', toggleFs);
     void activeDrawShape;
@@ -1441,6 +1477,15 @@ export function mountBattlemapView(container, initialSess, app) {
     };
 
     const partyLevels = roster.map((c) => Number(c.level) || 1);
+    const mapTokens = activeMap ? getTokensForMap(sess.sharedDoc, sess.dmOnlyDoc, activeMap.id, true) : [];
+    const mapImportPreview = buildEncounterEntriesFromMapTokens(mapTokens, {
+      existingEntries: initState.entries,
+      existingHidden: hiddenMons,
+      roster,
+      bestiary: dbMons,
+      stageHidden: ui.initStageHidden
+    });
+    const mapImportCount = mapImportPreview.publicEntries.length + mapImportPreview.hiddenEntries.length;
     const stagedCrs = [
       ...initState.entries.filter((e) => e.type === 'npc').map((e) => e.cr || (findBestiary(e)?.cr || '')),
       ...hiddenMons.map((m) => m.cr || '')
@@ -1468,6 +1513,7 @@ export function mountBattlemapView(container, initialSess, app) {
 
         <div class="flex flex-wrap items-center gap-1.5">
           <button type="button" id="vtt-init-add-party" class="h-7 px-2 rounded bg-[#232833] hover:bg-[#2e3543] border border-sky-500/40 text-[11px] font-bold text-sky-300">+ Party (${roster.length})</button>
+          ${activeMap ? `<button type="button" id="vtt-init-from-map" class="h-7 px-2 rounded bg-[#232833] hover:bg-[#2e3543] border border-emerald-500/40 text-[11px] font-bold text-emerald-300 ${mapImportCount === 0 ? 'opacity-50 cursor-not-allowed' : ''}" ${mapImportCount === 0 ? 'disabled title="All combatant tokens on this map are already in the encounter"' : ''}>+ From Map (${mapImportCount})</button>` : ''}
           <button type="button" id="vtt-init-sort" class="h-7 px-2 rounded bg-[#232833] border border-[#384152] text-[11px] font-bold text-sky-300">Sort</button>
           <button type="button" id="vtt-init-roll-npcs" class="h-7 px-2 rounded bg-[#232833] border border-[#384152] text-[11px] font-bold text-amber-300">Roll NPCs</button>
           <label class="inline-flex items-center gap-1 text-[11px] font-bold text-amber-300 cursor-pointer ml-1">
@@ -1594,6 +1640,25 @@ export function mountBattlemapView(container, initialSess, app) {
         upsertInitiativeEntry(sess.sharedDoc, { id: `pc_${c.id}`, charId: c.id, name: c.name, hp: c.hp, maxHp: c.maxHp, ac: c.ac, type: 'pc' });
       });
       renderChrome();
+    });
+    drawerEl.querySelector('#vtt-init-from-map')?.addEventListener('click', () => {
+      if (!activeMap) return;
+      const latest = buildEncounterEntriesFromMapTokens(getTokensForMap(sess.sharedDoc, sess.dmOnlyDoc, activeMap.id, true), {
+        existingEntries: getInitiativeState(sess.sharedDoc).entries,
+        existingHidden: getHiddenMonsters(sess.dmOnlyDoc),
+        roster: getPartyRoster(sess.sharedDoc),
+        bestiary: dbMons,
+        stageHidden: ui.initStageHidden
+      });
+      latest.publicEntries.forEach((entry) => upsertInitiativeEntry(sess.sharedDoc, entry));
+      latest.hiddenEntries.forEach((entry) => upsertHiddenMonster(sess.dmOnlyDoc, entry));
+      latest.tokenLinks.forEach((lnk) => {
+        upsertBattlemapToken(sess.sharedDoc, sess.dmOnlyDoc, { id: lnk.tokenId, initId: lnk.initId }, { hidden: lnk.isHidden });
+      });
+      const added = latest.publicEntries.length + latest.hiddenEntries.length;
+      toast(added > 0 ? `Imported ${added} token${added === 1 ? '' : 's'} from map.` : 'All map tokens are already in the encounter.');
+      renderChrome();
+      scheduleDraw();
     });
     drawerEl.querySelector('#vtt-init-stage-hidden')?.addEventListener('change', (e) => { ui.initStageHidden = e.target.checked; });
 
@@ -1740,6 +1805,30 @@ export function mountBattlemapView(container, initialSess, app) {
               }).join('')}
             </div>
           `}
+          ${activeMap ? `
+            <div class="pt-2.5 border-t border-[#2a303c] space-y-2">
+              <div class="flex flex-wrap items-center gap-3">
+                <strong class="text-white uppercase tracking-wider text-[11px]">Grid &amp; Fog Settings</strong>
+                <label class="inline-flex items-center gap-1.5 font-bold text-slate-200 cursor-pointer"><input id="vtt-local-grid" type="checkbox" ${ui.showLocalGrid ? 'checked' : ''} class="accent-[#c53131]" /> Show Grid</label>
+                ${effDM ? `
+                  <label class="inline-flex items-center gap-1.5 font-bold text-amber-300 cursor-pointer"><input id="vtt-fog-toggle" type="checkbox" ${activeMap.fogEnabled ? 'checked' : ''} class="accent-[#c53131]" /> Fog of War</label>
+                  ${activeMap.fogEnabled ? `
+                    <button type="button" id="vtt-fog-reveal-all" class="px-2.5 py-1 rounded bg-emerald-950 border border-emerald-500/40 text-[11px] font-bold text-emerald-200">Reveal All</button>
+                    <button type="button" id="vtt-fog-cover-all" class="px-2.5 py-1 rounded bg-rose-950 border border-rose-500/40 text-[11px] font-bold text-rose-200">Cover All</button>
+                  ` : ''}
+                ` : ''}
+              </div>
+              ${effDM ? `
+                <div class="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                  <label class="space-y-0.5"><span class="text-[10px] text-slate-400">Cell px (${activeMap.gridSize})</span><input id="vtt-g-size" type="range" min="24" max="200" value="${activeMap.gridSize}" class="w-full accent-[#c53131]" /></label>
+                  <label class="space-y-0.5"><span class="text-[10px] text-slate-400">Offset X (${activeMap.gridOffsetX})</span><input id="vtt-g-ox" type="range" min="-200" max="200" value="${activeMap.gridOffsetX}" class="w-full accent-[#c53131]" /></label>
+                  <label class="space-y-0.5"><span class="text-[10px] text-slate-400">Offset Y (${activeMap.gridOffsetY})</span><input id="vtt-g-oy" type="range" min="-200" max="200" value="${activeMap.gridOffsetY}" class="w-full accent-[#c53131]" /></label>
+                  <label class="space-y-0.5"><span class="text-[10px] text-slate-400">Opacity (${Math.round((activeMap.gridOpacity || 0.28) * 100)}%)</span><input id="vtt-g-op" type="range" min="5" max="85" value="${Math.round((activeMap.gridOpacity || 0.28) * 100)}" class="w-full accent-[#c53131]" /></label>
+                  <label class="space-y-0.5"><span class="text-[10px] text-slate-400">Feet / Sq</span><select id="vtt-g-fps" class="w-full h-7 px-2 rounded bg-[#0f1218] border border-[#323949] text-xs text-white"><option value="5" ${activeMap.feetPerSquare === 5 ? 'selected' : ''}>5 ft</option><option value="10" ${activeMap.feetPerSquare === 10 ? 'selected' : ''}>10 ft</option></select></label>
+                </div>
+              ` : ''}
+            </div>
+          ` : ''}
         </div>
       `;
 
@@ -1828,12 +1917,31 @@ export function mountBattlemapView(container, initialSess, app) {
           refreshStorage();
         });
       });
+      if (activeMap) {
+        drawerEl.querySelector('#vtt-local-grid')?.addEventListener('change', (e) => { ui.showLocalGrid = e.target.checked; scheduleDraw(); });
+        if (effDM) {
+          const patchMap = (patch) => { upsertBattlemap(sess.sharedDoc, Object.assign({ id: activeMap.id }, patch)); scheduleDraw(); };
+          drawerEl.querySelector('#vtt-fog-toggle')?.addEventListener('change', (e) => { patchMap({ fogEnabled: e.target.checked }); renderChrome(); });
+          drawerEl.querySelector('#vtt-fog-reveal-all')?.addEventListener('click', () => { const { cols, rows } = getMapGridDimensions(activeMap); setAllFog(sess.sharedDoc, activeMap.id, cols, rows, true); scheduleDraw(); });
+          drawerEl.querySelector('#vtt-fog-cover-all')?.addEventListener('click', () => { const { cols, rows } = getMapGridDimensions(activeMap); setAllFog(sess.sharedDoc, activeMap.id, cols, rows, false); scheduleDraw(); });
+          drawerEl.querySelector('#vtt-g-size')?.addEventListener('input', (e) => patchMap({ gridSize: Number(e.target.value) }));
+          drawerEl.querySelector('#vtt-g-ox')?.addEventListener('input', (e) => patchMap({ gridOffsetX: Number(e.target.value) }));
+          drawerEl.querySelector('#vtt-g-oy')?.addEventListener('input', (e) => patchMap({ gridOffsetY: Number(e.target.value) }));
+          drawerEl.querySelector('#vtt-g-op')?.addEventListener('input', (e) => patchMap({ gridOpacity: Number(e.target.value) / 100 }));
+          drawerEl.querySelector('#vtt-g-fps')?.addEventListener('change', (e) => patchMap({ feetPerSquare: Number(e.target.value) }));
+        }
+      }
       return;
     }
 
     if (ui.drawer === 'tokens' && effDM) {
       const roster = getPartyRoster(sess.sharedDoc);
       const initEntries = getInitiativeState(sess.sharedDoc).entries;
+      const dbMons = (app && app.DB && Array.isArray(app.DB.monsters)) ? app.DB.monsters : [];
+      const monQ = String(ui.tokenMonsterQuery || '').trim().toLowerCase();
+      const monMatches = monQ
+        ? dbMons.filter((m) => m && m.name && (m.name.toLowerCase().includes(monQ) || String(m.type || '').toLowerCase().includes(monQ))).slice(0, 6)
+        : [];
       drawerEl.innerHTML = `
         <div class="ddb-card-alt p-3 space-y-2.5 text-xs">
           <div class="flex items-center justify-between gap-2">
@@ -1846,8 +1954,24 @@ export function mountBattlemapView(container, initialSess, app) {
           ${!activeMap ? `<div class="text-[11px] text-amber-300">Create or upload a map first in Assets.</div>` : `
             ${roster.length > 0 ? `<div class="flex flex-wrap items-center gap-1.5"><span class="text-[10px] font-bold uppercase text-slate-400">Party:</span>${roster.map((c) => `<button type="button" data-spawn-roster="${esc(c.id)}" class="px-2 py-1 rounded-lg bg-[#14171f] border border-sky-500/40 text-[11px] font-bold text-sky-200">+ ${esc(c.name)}</button>`).join('')}</div>` : ''}
             ${initEntries.length > 0 ? `<div class="flex flex-wrap items-center gap-1.5"><span class="text-[10px] font-bold uppercase text-slate-400">Initiative:</span>${initEntries.map((en) => `<button type="button" data-spawn-init="${esc(en.id)}" class="px-2 py-1 rounded-lg bg-[#14171f] border ${en.type === 'npc' ? 'border-rose-500/40 text-rose-200' : 'border-sky-500/40 text-sky-200'} text-[11px] font-bold">+ ${esc(en.name)}</button>`).join('')}</div>` : ''}
+            <div class="space-y-1.5 pt-2 border-t border-[#2a303c]">
+              <input id="vtt-tok-mon-search" type="search" value="${esc(ui.tokenMonsterQuery)}" placeholder="Search Bestiary monsters to place..." class="w-full h-8 px-2.5 rounded-lg bg-[#0f1218] border border-[#323949] focus:border-amber-400 focus:outline-none text-xs text-white" />
+              ${monMatches.length > 0 ? `
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-44 overflow-y-auto pr-1">
+                  ${monMatches.map((m) => `
+                    <div class="p-2 rounded bg-[#14171f] border border-[#2a303c] flex items-center justify-between gap-2">
+                      <div class="min-w-0">
+                        <div class="text-xs font-bold text-white truncate">${esc(m.name)}</div>
+                        <div class="text-[10px] text-slate-400 ui-num">CR ${esc(m.cr)} &bull; AC ${esc(m.ac)} &bull; HP ${esc(m.hp)}</div>
+                      </div>
+                      <button type="button" data-spawn-monster="${esc(m.name)}" class="h-7 px-2 rounded bg-rose-950/70 hover:bg-rose-900/70 border border-rose-500/50 text-[11px] font-bold text-rose-200 shrink-0">+ Place</button>
+                    </div>
+                  `).join('')}
+                </div>
+              ` : (monQ ? `<div class="text-[11px] text-slate-400">No Bestiary matches for &ldquo;${esc(ui.tokenMonsterQuery)}&rdquo;.</div>` : '')}
+            </div>
             <form id="vtt-custom-token-form" class="flex flex-wrap items-center gap-1.5 pt-2 border-t border-[#2a303c]">
-              <input id="vtt-tok-name" type="text" value="${esc(ui.spawnName)}" placeholder="Token name (e.g. Bandit)" class="flex-1 min-w-[130px] h-8 px-2.5 rounded-lg bg-[#0f1218] border border-[#323949] text-xs text-white" required />
+              <input id="vtt-tok-name" type="text" value="${esc(ui.spawnName)}" placeholder="Custom token (e.g. Bandit)" class="flex-1 min-w-[130px] h-8 px-2.5 rounded-lg bg-[#0f1218] border border-[#323949] text-xs text-white" required />
               <select id="vtt-tok-type" class="h-8 px-2 rounded-lg bg-[#0f1218] border border-[#323949] text-xs text-white">
                 <option value="npc" ${ui.spawnType === 'npc' ? 'selected' : ''}>NPC</option>
                 <option value="pc" ${ui.spawnType === 'pc' ? 'selected' : ''}>PC</option>
@@ -1864,6 +1988,32 @@ export function mountBattlemapView(container, initialSess, app) {
       `;
       drawerEl.querySelector('#vtt-drawer-close')?.addEventListener('click', () => { ui.drawer = null; renderChrome(); });
       drawerEl.querySelector('#vtt-spawn-hidden')?.addEventListener('change', (e) => { ui.spawnHidden = e.target.checked; });
+      const tokMonSearch = drawerEl.querySelector('#vtt-tok-mon-search');
+      if (tokMonSearch) {
+        tokMonSearch.addEventListener('input', () => {
+          ui.tokenMonsterQuery = tokMonSearch.value;
+          const pos = tokMonSearch.selectionStart;
+          renderDrawer(maps, activeMap);
+          const ref = drawerEl.querySelector('#vtt-tok-mon-search');
+          if (ref) { ref.focus(); try { ref.setSelectionRange(pos, pos); } catch (_) {} }
+        });
+      }
+      drawerEl.querySelectorAll('[data-spawn-monster]').forEach((btn) => btn.addEventListener('click', () => {
+        const m = dbMons.find((x) => x && x.name === btn.getAttribute('data-spawn-monster'));
+        if (!m) return;
+        const hp = parseHpNumber(m.hp, 15);
+        const existingNames = getTokensForMap(sess.sharedDoc, sess.dmOnlyDoc, activeMap.id, true).map((t) => ({ name: t.name }));
+        const label = nextInitiativeMonsterLabel(existingNames, m.name);
+        spawnTokenAtCenter({
+          name: label,
+          monsterName: m.name,
+          size: inferMonsterGridSize(m.size),
+          color: '#f43f5e',
+          type: 'npc',
+          hp,
+          maxHp: hp
+        }, ui.spawnHidden);
+      }));
       drawerEl.querySelectorAll('[data-spawn-roster]').forEach((btn) => btn.addEventListener('click', () => {
         const card = roster.find((c) => c.id === btn.getAttribute('data-spawn-roster'));
         if (card) spawnTokenAtCenter({ name: card.name, size: 1, color: '#38bdf8', type: 'pc', charId: card.id, avatarDataUrl: card.avatarDataUrl, hp: card.hp, maxHp: card.maxHp }, ui.spawnHidden);
@@ -1884,50 +2034,6 @@ export function mountBattlemapView(container, initialSess, app) {
         spawnTokenAtCenter({ name, size: ui.spawnSize, color: ui.spawnColor, type: ui.spawnType }, ui.spawnHidden);
       });
       return;
-    }
-
-    if (ui.drawer === 'grid') {
-      if (!activeMap) { drawerEl.innerHTML = `<div class="ddb-card-alt p-3 text-xs text-slate-400">Load or create a map first.</div>`; return; }
-      drawerEl.innerHTML = `
-        <div class="ddb-card-alt p-3 space-y-2.5 text-xs">
-          <div class="flex items-center justify-between gap-2">
-            <strong class="text-white uppercase tracking-wider text-[11px]">Grid &amp; Fog Settings</strong>
-            <button type="button" id="vtt-drawer-close" class="px-2 py-1 rounded bg-[#232833] border border-[#384152] text-[10px] font-bold text-slate-300">Close</button>
-          </div>
-          <div class="flex flex-wrap items-center gap-3">
-            <label class="inline-flex items-center gap-1.5 font-bold text-slate-200 cursor-pointer"><input id="vtt-local-grid" type="checkbox" ${ui.showLocalGrid ? 'checked' : ''} class="accent-[#c53131]" /> Show Grid</label>
-            ${effDM ? `
-              <label class="inline-flex items-center gap-1.5 font-bold text-amber-300 cursor-pointer"><input id="vtt-fog-toggle" type="checkbox" ${activeMap.fogEnabled ? 'checked' : ''} class="accent-[#c53131]" /> Fog of War</label>
-              ${activeMap.fogEnabled ? `
-                <button type="button" id="vtt-fog-reveal-all" class="px-2.5 py-1 rounded bg-emerald-950 border border-emerald-500/40 text-[11px] font-bold text-emerald-200">Reveal All</button>
-                <button type="button" id="vtt-fog-cover-all" class="px-2.5 py-1 rounded bg-rose-950 border border-rose-500/40 text-[11px] font-bold text-rose-200">Cover All</button>
-              ` : ''}
-            ` : ''}
-          </div>
-          ${effDM ? `
-            <div class="grid grid-cols-2 sm:grid-cols-5 gap-2 pt-2 border-t border-[#2a303c]">
-              <label class="space-y-0.5"><span class="text-[10px] text-slate-400">Cell px (${activeMap.gridSize})</span><input id="vtt-g-size" type="range" min="24" max="200" value="${activeMap.gridSize}" class="w-full accent-[#c53131]" /></label>
-              <label class="space-y-0.5"><span class="text-[10px] text-slate-400">Offset X (${activeMap.gridOffsetX})</span><input id="vtt-g-ox" type="range" min="-200" max="200" value="${activeMap.gridOffsetX}" class="w-full accent-[#c53131]" /></label>
-              <label class="space-y-0.5"><span class="text-[10px] text-slate-400">Offset Y (${activeMap.gridOffsetY})</span><input id="vtt-g-oy" type="range" min="-200" max="200" value="${activeMap.gridOffsetY}" class="w-full accent-[#c53131]" /></label>
-              <label class="space-y-0.5"><span class="text-[10px] text-slate-400">Opacity (${Math.round((activeMap.gridOpacity || 0.28) * 100)}%)</span><input id="vtt-g-op" type="range" min="5" max="85" value="${Math.round((activeMap.gridOpacity || 0.28) * 100)}" class="w-full accent-[#c53131]" /></label>
-              <label class="space-y-0.5"><span class="text-[10px] text-slate-400">Feet / Sq</span><select id="vtt-g-fps" class="w-full h-7 px-2 rounded bg-[#0f1218] border border-[#323949] text-xs text-white"><option value="5" ${activeMap.feetPerSquare === 5 ? 'selected' : ''}>5 ft</option><option value="10" ${activeMap.feetPerSquare === 10 ? 'selected' : ''}>10 ft</option></select></label>
-            </div>
-          ` : ''}
-        </div>
-      `;
-      drawerEl.querySelector('#vtt-drawer-close')?.addEventListener('click', () => { ui.drawer = null; renderChrome(); });
-      drawerEl.querySelector('#vtt-local-grid')?.addEventListener('change', (e) => { ui.showLocalGrid = e.target.checked; scheduleDraw(); });
-      if (effDM) {
-        const patchMap = (patch) => { upsertBattlemap(sess.sharedDoc, Object.assign({ id: activeMap.id }, patch)); scheduleDraw(); };
-        drawerEl.querySelector('#vtt-fog-toggle')?.addEventListener('change', (e) => { patchMap({ fogEnabled: e.target.checked }); renderChrome(); });
-        drawerEl.querySelector('#vtt-fog-reveal-all')?.addEventListener('click', () => { const { cols, rows } = getMapGridDimensions(activeMap); setAllFog(sess.sharedDoc, activeMap.id, cols, rows, true); scheduleDraw(); });
-        drawerEl.querySelector('#vtt-fog-cover-all')?.addEventListener('click', () => { const { cols, rows } = getMapGridDimensions(activeMap); setAllFog(sess.sharedDoc, activeMap.id, cols, rows, false); scheduleDraw(); });
-        drawerEl.querySelector('#vtt-g-size')?.addEventListener('input', (e) => patchMap({ gridSize: Number(e.target.value) }));
-        drawerEl.querySelector('#vtt-g-ox')?.addEventListener('input', (e) => patchMap({ gridOffsetX: Number(e.target.value) }));
-        drawerEl.querySelector('#vtt-g-oy')?.addEventListener('input', (e) => patchMap({ gridOffsetY: Number(e.target.value) }));
-        drawerEl.querySelector('#vtt-g-op')?.addEventListener('input', (e) => patchMap({ gridOpacity: Number(e.target.value) / 100 }));
-        drawerEl.querySelector('#vtt-g-fps')?.addEventListener('change', (e) => patchMap({ feetPerSquare: Number(e.target.value) }));
-      }
     }
   }
 
@@ -1959,54 +2065,62 @@ export function mountBattlemapView(container, initialSess, app) {
 
     tokenBarEl.classList.remove('hidden');
     tokenBarEl.style.visibility = dragMode === 'token' ? 'hidden' : '';
+    const iconSheet = '<svg class="w-3.5 h-3.5" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>';
+    const iconStat = '<svg class="w-3.5 h-3.5" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>';
+    const iconImg = '<svg class="w-3.5 h-3.5" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>';
+    const iconImgOff = '<svg class="w-3.5 h-3.5" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><line x1="2" y1="2" x2="22" y2="22"/><path d="M10.41 10.41a2 2 0 1 0 2.83 2.83"/><path d="M3.59 3.59A2 2 0 0 0 3 5v14a2 2 0 0 0 2 2h14a2 2 0 0 0 1.41-.59"/><path d="M9.5 3H19a2 2 0 0 1 2 2v9.5"/></svg>';
+    const iconEye = '<svg class="w-3.5 h-3.5" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>';
+    const iconEyeOff = '<svg class="w-3.5 h-3.5" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><line x1="1" y1="1" x2="23" y2="23"/></svg>';
+    const iconTrash = '<svg class="w-3.5 h-3.5" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>';
+
     tokenBarEl.innerHTML = `
-      <div class="space-y-2 text-xs">
-        <div class="flex items-center gap-1.5 min-w-0">
-          <span class="rounded-full shrink-0" style="width:0.65rem;height:0.65rem;background:${esc(tok.color)}"></span>
+      <div class="space-y-1.5 text-[11px]">
+        <div class="flex items-center gap-1 min-w-0">
+          <span class="rounded-full shrink-0" style="width:0.55rem;height:0.55rem;background:${esc(tok.color)}"></span>
           ${canEdit
-            ? `<input id="vtt-tok-name-input" type="text" value="${esc(tok.name)}" maxlength="60" aria-label="Token name" class="flex-1 min-w-0 h-7 px-2 rounded bg-[#0f1218] border border-[#323949] focus:border-amber-400 focus:outline-none text-xs font-extrabold text-white" />`
+            ? `<input id="vtt-tok-name-input" type="text" value="${esc(tok.name)}" maxlength="60" aria-label="Token name" class="flex-1 min-w-0 h-6 px-1.5 rounded bg-[#0f1218] border border-[#323949] focus:border-amber-400 focus:outline-none text-[11px] font-extrabold text-white" />`
             : `<strong class="flex-1 min-w-0 text-white truncate">${esc(tok.name)}</strong>`}
-          ${tok.isHidden ? `<span class="px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-500/40 text-[10px] font-bold text-amber-300 uppercase shrink-0">Hidden</span>` : ''}
-          <button type="button" id="vtt-tok-close" class="w-7 h-7 rounded bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-sm font-bold text-slate-300 hover:text-white shrink-0 inline-flex items-center justify-center" aria-label="Close token inspector">&times;</button>
+          ${tok.isHidden ? `<span class="px-1 py-0.5 rounded bg-amber-500/20 border border-amber-500/40 text-[9px] font-extrabold text-amber-300 uppercase shrink-0">Hid</span>` : ''}
+          <button type="button" id="vtt-tok-close" class="hesavi-vtt-tok-icon-btn text-slate-300 hover:text-white text-sm leading-none" aria-label="Close token inspector" title="Close">&times;</button>
         </div>
-        <div class="flex flex-wrap items-center gap-1.5">
+        <div class="flex items-center gap-1 flex-wrap">
           ${canEdit && canSeeExactHp ? `
-            <div class="inline-flex items-center gap-1 ui-num">
-              <span class="text-[11px] font-bold text-slate-400">HP</span>
-              <input id="vtt-tok-hp-input" type="number" min="0" value="${tok.hp !== null && tok.hp !== undefined ? esc(tok.hp) : ''}" placeholder="—" aria-label="Token HP" class="h-7 w-14 px-1.5 rounded bg-[#0f1218] border border-[#323949] focus:border-emerald-400 focus:outline-none text-center text-xs font-extrabold text-emerald-300" />
-              ${effDM ? `<span class="text-slate-500">/</span><input id="vtt-tok-maxhp-input" type="number" min="1" value="${tok.maxHp !== null && tok.maxHp !== undefined ? esc(tok.maxHp) : ''}" placeholder="Max" aria-label="Token max HP" class="h-7 w-14 px-1.5 rounded bg-[#0f1218] border border-[#323949] focus:border-emerald-400 focus:outline-none text-center text-xs font-bold text-slate-200" />` : (tok.maxHp ? `<span class="text-[11px] font-bold text-slate-400">/${esc(tok.maxHp)}</span>` : '')}
+            <div class="inline-flex items-center gap-0.5 ui-num">
+              <span class="text-[10px] font-bold text-slate-400 mr-0.5">HP</span>
+              <input id="vtt-tok-hp-input" type="number" min="0" value="${tok.hp !== null && tok.hp !== undefined ? esc(tok.hp) : ''}" placeholder="—" aria-label="Token HP" class="h-6 w-11 px-1 rounded bg-[#0f1218] border border-[#323949] focus:border-emerald-400 focus:outline-none text-center text-[11px] font-extrabold text-emerald-300" />
+              ${effDM ? `<span class="text-slate-500">/</span><input id="vtt-tok-maxhp-input" type="number" min="1" value="${tok.maxHp !== null && tok.maxHp !== undefined ? esc(tok.maxHp) : ''}" placeholder="Max" aria-label="Token max HP" class="h-6 w-11 px-1 rounded bg-[#0f1218] border border-[#323949] focus:border-emerald-400 focus:outline-none text-center text-[11px] font-bold text-slate-200" />` : (tok.maxHp ? `<span class="text-[10px] font-bold text-slate-400">/${esc(tok.maxHp)}</span>` : '')}
             </div>
-          ` : (canSeeExactHp && tok.hp !== null ? `<span class="ui-num text-[11px] font-bold text-emerald-300">HP ${tok.hp}${tok.maxHp ? `/${tok.maxHp}` : ''}</span>` : '')}
-          ${hpStatus ? `<span class="text-[11px] font-extrabold hesavi-init-status-${hpStatus.tone}">${esc(hpStatus.label)}</span>` : ''}
-          ${tok.ac !== null && canSeeExactHp ? `<span class="ui-num text-[11px] font-bold text-amber-300">AC ${tok.ac}</span>` : ''}
+          ` : (canSeeExactHp && tok.hp !== null ? `<span class="ui-num text-[10px] font-bold text-emerald-300">HP ${tok.hp}${tok.maxHp ? `/${tok.maxHp}` : ''}</span>` : '')}
+          ${hpStatus ? `<span class="text-[10px] font-extrabold hesavi-init-status-${hpStatus.tone}">${esc(hpStatus.label)}</span>` : ''}
+          ${tok.ac !== null && canSeeExactHp ? `<span class="ui-num text-[10px] font-bold text-amber-300 ml-auto">AC ${tok.ac}</span>` : ''}
         </div>
-        <div class="flex flex-wrap items-center gap-1.5">
-          ${canOpenSheet ? `<button type="button" id="vtt-tok-open-sheet" class="h-7 px-2 rounded bg-[#232833] border border-[#384152] text-[11px] font-bold text-amber-300">Sheet</button>` : ''}
-          ${canViewStat ? `<button type="button" id="vtt-tok-open-mon" class="h-7 px-2 rounded bg-[#232833] border border-[#384152] text-[11px] font-bold text-sky-300">Statblock</button>` : ''}
-          ${canEdit ? `<button type="button" id="vtt-tok-size" class="h-7 px-2 rounded bg-[#232833] border border-[#384152] text-[11px] font-bold text-slate-200">${tok.size}&times;${tok.size}</button>` : ''}
+        <div class="flex items-center gap-1 flex-wrap">
+          ${canOpenSheet ? `<button type="button" id="vtt-tok-open-sheet" class="hesavi-vtt-tok-icon-btn text-amber-300" aria-label="Open character sheet" title="Character Sheet">${iconSheet}</button>` : ''}
+          ${canViewStat ? `<button type="button" id="vtt-tok-open-mon" class="hesavi-vtt-tok-icon-btn text-sky-300" aria-label="Open statblock" title="Statblock">${iconStat}</button>` : ''}
+          ${canEdit ? `<button type="button" id="vtt-tok-size" class="h-6 px-1.5 rounded bg-[#232833] border border-[#384152] text-[10px] font-extrabold text-slate-200 hover:border-amber-400 ui-num" title="Cycle token size">${tok.size}&times;${tok.size}</button>` : ''}
           ${effDM ? `
+            ${tok.type !== 'pc' ? (tok.imageHash
+              ? `<button type="button" id="vtt-tok-img-del" class="hesavi-vtt-tok-icon-btn text-slate-200" aria-label="Remove token image" title="Remove image${tok.monsterName ? ' (also clears default for ' + esc(tok.monsterName) + ')' : ''}">${iconImgOff}</button>`
+              : `<label class="hesavi-vtt-tok-icon-btn text-slate-200 cursor-pointer" title="Upload token image" aria-label="Upload token image">${iconImg}<input type="file" id="vtt-tok-img" accept="image/*" class="hidden" /></label>`) : ''}
+            <button type="button" id="vtt-tok-vis" class="hesavi-vtt-tok-icon-btn text-amber-300" aria-label="${tok.isHidden ? 'Reveal token' : 'Hide token'}" title="${tok.isHidden ? 'Reveal to players' : 'Hide from players'}">${tok.isHidden ? iconEye : iconEyeOff}</button>
             ${tok.type === 'npc' ? `
-              <select id="vtt-tok-controller" aria-label="Player control access" class="h-7 px-2 rounded bg-[#0f1218] border border-[#323949] text-[11px] font-bold text-sky-300" title="Grant control and statblock access to a player">
-                <option value="" ${!tok.controllerCharId ? 'selected' : ''}>DM Only</option>
-                ${roster.map((c) => `<option value="${esc(c.id)}" ${tok.controllerCharId === c.id ? 'selected' : ''}>Control: ${esc(c.name)}</option>`).join('')}
+              <select id="vtt-tok-controller" aria-label="Player control access" class="h-6 px-1 rounded bg-[#0f1218] border border-[#323949] text-[10px] font-bold text-sky-300" style="max-width:5.5rem" title="Grant control and statblock access to a player">
+                <option value="" ${!tok.controllerCharId ? 'selected' : ''}>DM</option>
+                ${roster.map((c) => `<option value="${esc(c.id)}" ${tok.controllerCharId === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}
               </select>
             ` : ''}
-            ${tok.type !== 'pc' ? (tok.imageHash
-              ? `<button type="button" id="vtt-tok-img-del" class="h-7 px-2 rounded bg-[#232833] border border-[#384152] text-[11px] font-bold text-slate-200" title="Remove image${tok.monsterName ? ' (also stops auto-applying it to new ' + esc(tok.monsterName) + ' tokens)' : ''}">Remove image</button>`
-              : `<label class="h-7 px-2 inline-flex items-center rounded bg-[#232833] border border-[#384152] text-[11px] font-bold text-slate-200 cursor-pointer">Image<input type="file" id="vtt-tok-img" accept="image/*" class="hidden" /></label>`) : ''}
-            <button type="button" id="vtt-tok-vis" class="h-7 px-2 rounded bg-[#232833] border border-[#384152] text-[11px] font-bold text-amber-300">${tok.isHidden ? 'Reveal' : 'Hide'}</button>
-            <button type="button" id="vtt-tok-del" class="h-7 px-2 rounded bg-rose-950/70 border border-rose-500/40 text-[11px] font-bold text-rose-200 ml-auto">Delete</button>
+            <button type="button" id="vtt-tok-del" class="hesavi-vtt-tok-icon-btn bg-rose-950/70 border-rose-500/40 text-rose-200 ml-auto" aria-label="Delete token" title="Delete token">${iconTrash}</button>
           ` : ''}
         </div>
         ${(canEdit || (Array.isArray(tok.conditions) && tok.conditions.length > 0)) ? `
-          <div class="pt-1.5 border-t border-[#2a303c] flex flex-wrap items-center gap-1">
+          <div class="pt-1 border-t border-[#2a303c] flex flex-wrap items-center gap-1">
             ${(Array.isArray(tok.conditions) ? tok.conditions : []).map((c) => (
               canEdit
                 ? `<button type="button" data-vtt-tok-cond-del="${esc(c)}" class="hesavi-vtt-cond-chip" title="Remove ${esc(c)}">${esc(c)} &times;</button>`
                 : `<span class="hesavi-vtt-cond-chip">${esc(c)}</span>`
             )).join('')}
             ${canEdit ? `
-              <select id="vtt-tok-cond-add" aria-label="Add condition" class="h-6 px-1.5 rounded bg-[#0f1218] border border-[#323949] text-[11px] font-bold text-slate-300">
+              <select id="vtt-tok-cond-add" aria-label="Add condition" class="h-5 px-1 rounded bg-[#0f1218] border border-[#323949] text-[10px] font-bold text-slate-300">
                 <option value="">+ Cond</option>
                 ${VTT_CONDITIONS.filter((c) => !(tok.conditions || []).includes(c)).map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join('')}
               </select>

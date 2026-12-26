@@ -8880,8 +8880,71 @@ function confirmClearPartyDiceFeed() {
   renderGlobalInlineDrawers();
 }
 
+let _seenCampaignRoomCode = '';
+const _seenCampaignRollIds = new Set();
+
+function showPartyRollToast(roll) {
+  const toast = document.getElementById('roll-toast');
+  if (!toast || !roll) return;
+  const actor = String(roll.actor || 'Party').trim() || 'Party';
+  const rollTitle = String(roll.title || 'Roll');
+  const rollFormula = String(roll.formula || '');
+  const rollTotal = roll.total !== undefined ? roll.total : '';
+  const lblEl = document.getElementById('roll-toast-label');
+  const titleEl = document.getElementById('roll-toast-title');
+  const formulaEl = document.getElementById('roll-toast-Formula');
+  const totalEl = document.getElementById('roll-toast-total');
+  if (lblEl) lblEl.textContent = `${actor} \u2022 ${roll.label || 'Party Roll'}`;
+  if (titleEl) titleEl.textContent = rollTitle;
+  if (formulaEl) formulaEl.textContent = rollFormula;
+  updateRollToastActionsHtml(rollTitle, rollFormula, rollTotal);
+  if (totalEl) {
+    totalEl.textContent = rollTotal;
+    if (roll.isNat20 || roll.isCritDamage || roll.tone === 'crit') {
+      totalEl.className = 'text-3xl font-extrabold text-emerald-400 leading-none mt-1';
+    } else if (roll.isNat1 || roll.tone === 'fumble') {
+      totalEl.className = 'text-3xl font-extrabold text-rose-500 leading-none mt-1';
+    } else {
+      totalEl.className = 'text-3xl font-extrabold text-amber-400 leading-none mt-1';
+    }
+  }
+  toast.classList.remove('hidden');
+  clearTimeout(window._rollToastTimer);
+  window._rollToastTimer = setTimeout(() => {
+    toast.classList.add('hidden');
+  }, 6000);
+}
+
 function onCampaignDiceFeedUpdated() {
   updateGameLogBadge();
+  const bridge = globalThis.__hesaviCampaignDiceBridge || null;
+  if (!bridge || typeof bridge.getFeed !== 'function') {
+    _seenCampaignRoomCode = '';
+    _seenCampaignRollIds.clear();
+  } else {
+    const roomCode = typeof bridge.getRoomCode === 'function' ? String(bridge.getRoomCode() || '') : '';
+    const feed = bridge.getFeed();
+    if (Array.isArray(feed)) {
+      if (roomCode !== _seenCampaignRoomCode) {
+        _seenCampaignRoomCode = roomCode;
+        _seenCampaignRollIds.clear();
+        feed.forEach((r) => { if (r && r.id) _seenCampaignRollIds.add(r.id); });
+      } else {
+        const localIds = new Set((Array.isArray(state.rollLog) ? state.rollLog : []).map((r) => r && r.id).filter(Boolean));
+        const isLocalFn = typeof bridge.isLocalRollId === 'function' ? bridge.isLocalRollId : () => false;
+        const now = Date.now();
+        let newestRemote = null;
+        for (const r of feed) {
+          if (!r || !r.id || _seenCampaignRollIds.has(r.id)) continue;
+          _seenCampaignRollIds.add(r.id);
+          if (isLocalFn(r.id) || localIds.has(r.id)) continue;
+          if (r.ts && now - Number(r.ts) > 15000) continue;
+          if (!newestRemote || Number(r.ts || 0) >= Number(newestRemote.ts || 0)) newestRemote = r;
+        }
+        if (newestRemote) showPartyRollToast(newestRemote);
+      }
+    }
+  }
   if (state.gameLogDrawerOpen) {
     renderGlobalInlineDrawers();
   }
@@ -10350,21 +10413,19 @@ function renderCampaignSidePanel() {
     }
     const safeId = escJsAttr(ch.id);
     root.innerHTML = `
-      <div class="ui-side-backdrop" role="dialog" aria-modal="true" aria-label="${escHtml(ch.name)} Character Sheet" onclick="closeCampaignDrawer()">
-        <div class="ui-side-panel ui-side-panel-wide" onclick="event.stopPropagation()">
-          <div class="ui-side-panel-header">
-            <div class="min-w-0 flex items-center gap-2 flex-wrap">
-              <h2 class="text-sm font-extrabold text-white truncate">${escHtml(ch.name || 'Hero')}</h2>
-              <span class="ui-chip-muted text-amber-300">Lvl ${ch.level || 1}</span>
-            </div>
-            <div class="flex items-center gap-1.5 shrink-0">
-              <button type="button" onclick="closeCampaignDrawer(); openCharacterSheet('${safeId}');" class="h-8 px-2.5 rounded-lg bg-[#14171f] hover:bg-[#232833] border border-[#2e3543] text-[11px] font-bold text-amber-300">Full Tab</button>
-              <button type="button" onclick="closeCampaignDrawer()" class="h-8 px-3 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-xs font-bold text-slate-200 hover:text-white" aria-label="Close Character Drawer">&times; Close</button>
-            </div>
+      <div class="ui-floating-modal" role="dialog" aria-modal="false" aria-label="${escHtml(ch.name)} Character Sheet">
+        <div class="ui-side-panel-header">
+          <div class="min-w-0 flex items-center gap-2 flex-wrap">
+            <h2 class="text-sm font-extrabold text-white truncate">${escHtml(ch.name || 'Hero')}</h2>
+            <span class="ui-chip-muted text-amber-300">Lvl ${ch.level || 1}</span>
           </div>
-          <div class="ui-side-panel-body">
-            ${renderCharacterSheetView(ch, { inDrawer: true })}
+          <div class="flex items-center gap-1.5 shrink-0">
+            <button type="button" onclick="closeCampaignDrawer(); openCharacterSheet('${safeId}');" class="h-8 px-2.5 rounded-lg bg-[#14171f] hover:bg-[#232833] border border-[#2e3543] text-[11px] font-bold text-amber-300">Full Tab</button>
+            <button type="button" onclick="closeCampaignDrawer()" class="h-8 px-3 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-xs font-bold text-slate-200 hover:text-white" aria-label="Close Character Drawer">&times; Close</button>
           </div>
+        </div>
+        <div class="ui-side-panel-body">
+          ${renderCharacterSheetView(ch, { inDrawer: true })}
         </div>
       </div>
     `;
@@ -10394,19 +10455,17 @@ function renderCampaignSidePanel() {
       </div>
     ` : '';
     root.innerHTML = `
-      <div class="ui-side-backdrop" role="dialog" aria-modal="true" aria-label="${escHtml(m.name)} Stat Block" onclick="closeCampaignDrawer()">
-        <div class="ui-side-panel" onclick="event.stopPropagation()">
-          <div class="ui-side-panel-header">
-            <div class="min-w-0 flex items-center gap-2 flex-wrap">
-              <h2 class="text-sm font-extrabold text-white truncate">${escHtml(m.name)}</h2>
-              <span class="ui-chip-muted text-amber-300">CR ${escHtml(m.cr)} ${escHtml(m.type || '')}</span>
-            </div>
-            <button type="button" onclick="closeCampaignDrawer()" class="h-8 px-3 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-xs font-bold text-slate-200 hover:text-white shrink-0" aria-label="Close Monster Drawer">&times; Close</button>
+      <div class="ui-floating-modal" role="dialog" aria-modal="false" aria-label="${escHtml(m.name)} Stat Block">
+        <div class="ui-side-panel-header">
+          <div class="min-w-0 flex items-center gap-2 flex-wrap">
+            <h2 class="text-sm font-extrabold text-white truncate">${escHtml(m.name)}</h2>
+            <span class="ui-chip-muted text-amber-300">CR ${escHtml(m.cr)} ${escHtml(m.type || '')}</span>
           </div>
-          <div class="ui-side-panel-body">
-            ${condHtml}
-            ${renderMonsterStatblockHtml(m)}
-          </div>
+          <button type="button" onclick="closeCampaignDrawer()" class="h-8 px-3 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-xs font-bold text-slate-200 hover:text-white shrink-0" aria-label="Close Monster Drawer">&times; Close</button>
+        </div>
+        <div class="ui-side-panel-body">
+          ${condHtml}
+          ${renderMonsterStatblockHtml(m)}
         </div>
       </div>
     `;
@@ -10487,26 +10546,23 @@ function closeSearchSidePanel() {
 function renderSearchSidePanel() {
   const root = document.getElementById('search-side-panel-root');
   if (!root) return;
+  if (document.body) document.body.classList.remove('search-panel-open');
   if (!isActiveSheetView() || !state.searchDrawerOpen) {
-    if (document.body) document.body.classList.remove('search-panel-open');
     root.innerHTML = '';
     return;
   }
-  if (document.body) document.body.classList.add('search-panel-open');
   const activeCh = (state.characters || []).find(c => c.id === state.activeCharacterId);
   root.innerHTML = `
-    <div class="ui-side-backdrop" role="dialog" aria-modal="true" aria-label="Compendium" onclick="closeSearchSidePanel()">
-      <div class="ui-side-panel" onclick="event.stopPropagation()">
-        <div class="ui-side-panel-header">
-          <div class="min-w-0 flex items-center gap-2 flex-wrap">
-            <h2 class="text-sm font-extrabold text-white">Compendium</h2>
-            ${activeCh ? `<span class="ui-chip-muted text-amber-300 truncate max-w-[180px]">Hero: ${escHtml(activeCh.name)}</span>` : ''}
-          </div>
-          <button type="button" onclick="closeSearchSidePanel()" class="h-8 px-3 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-xs font-bold text-slate-200 hover:text-white shrink-0" aria-label="Close Compendium Panel">&times; Close</button>
+    <div class="ui-floating-modal" role="dialog" aria-modal="false" aria-label="Compendium">
+      <div class="ui-side-panel-header">
+        <div class="min-w-0 flex items-center gap-2 flex-wrap">
+          <h2 class="text-sm font-extrabold text-white">Compendium</h2>
+          ${activeCh ? `<span class="ui-chip-muted text-amber-300 truncate max-w-[180px]">Hero: ${escHtml(activeCh.name)}</span>` : ''}
         </div>
-        <div class="ui-side-panel-body">
-          ${renderSearchTab({ inDrawer: true })}
-        </div>
+        <button type="button" onclick="closeSearchSidePanel()" class="h-8 px-3 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-xs font-bold text-slate-200 hover:text-white shrink-0" aria-label="Close Compendium Panel">&times; Close</button>
+      </div>
+      <div class="ui-side-panel-body">
+        ${renderSearchTab({ inDrawer: true })}
       </div>
     </div>
   `;
@@ -10553,7 +10609,7 @@ function armInlineConfirm(btn, confirmText = 'Confirm?') {
 
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Tab') {
-    const activeDialog = document.querySelector('#sheet-edit-modal-root [role="dialog"], #sourcebooks-modal-root [role="dialog"], #campaign-side-panel-root [role="dialog"], #search-side-panel-root [role="dialog"], #global-inline-drawers [role="dialog"], #app-main [role="dialog"]');
+    const activeDialog = document.querySelector('#sheet-edit-modal-root [role="dialog"], #sourcebooks-modal-root [role="dialog"], #global-inline-drawers [role="dialog"][aria-modal="true"], #app-main [role="dialog"][aria-modal="true"]');
     if (activeDialog) {
       const items = [...activeDialog.querySelectorAll('button:not([disabled]), a[href], input:not([type="hidden"]):not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex="0"]')].filter(el => el.offsetParent !== null);
       if (items.length > 0) {
