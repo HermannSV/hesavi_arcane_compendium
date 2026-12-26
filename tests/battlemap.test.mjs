@@ -614,4 +614,11 @@ test('10. Movable drawn AoE shapes, hitTestBattlemapDrawing, universal token ass
   assert.ok(viewSrc.includes('id="vtt-draw-move"') && viewSrc.includes('moveBattlemapDrawing(') && viewSrc.includes('hitTestBattlemapDrawing('), 'Draw dropdown must offer Move mode');
   assert.ok(!viewSrc.includes("tok.type === 'npc' ? `\n              <select id=\"vtt-tok-controller\""), 'Controller dropdown must render for all tokens including PCs');
   assert.ok(viewSrc.includes("tok.controllerCharId === '__dm__'") && viewSrc.includes('getActivePartyRoster(sess.sharedDoc)'), 'VTT must support DM PC lock and filter disabled PCs');
+  const dmMarkupStart = viewSrc.indexOf('${effDM ? `', viewSrc.indexOf('id="vtt-tok-open-mon"'));
+  const dmMarkupEnd = viewSrc.indexOf('` : \'\'}', dmMarkupStart);
+  assert.ok(viewSrc.slice(dmMarkupStart, dmMarkupEnd).includes('id="vtt-tok-size"'), '#vtt-tok-size button must render inside effDM block');
+  assert.ok(!viewSrc.includes('${canEdit ? `<button type="button" id="vtt-tok-size"'), '#vtt-tok-size button must not be gated on canEdit');
+  const effDmHandlerStart = viewSrc.indexOf('if (effDM) {', viewSrc.indexOf("querySelector('#vtt-tok-maxhp-input')"));
+  const sizeHandlerIdx = viewSrc.indexOf("querySelector('#vtt-tok-size')", effDmHandlerStart);
+  assert.ok(effDmHandlerStart > 0 && sizeHandlerIdx > effDmHandlerStart, '#vtt-tok-size click handler must live inside if (effDM)');
 });

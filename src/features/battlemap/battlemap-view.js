@@ -2354,8 +2354,8 @@ export function mountBattlemapView(container, initialSess, app) {
         <div class="flex items-center gap-1 flex-wrap">
           ${canOpenSheet ? `<button type="button" id="vtt-tok-open-sheet" class="hesavi-vtt-tok-icon-btn text-amber-300" aria-label="Open character sheet" title="Character Sheet">${iconSheet}</button>` : ''}
           ${canViewStat ? `<button type="button" id="vtt-tok-open-mon" class="hesavi-vtt-tok-icon-btn text-sky-300" aria-label="Open statblock" title="Statblock">${iconStat}</button>` : ''}
-          ${canEdit ? `<button type="button" id="vtt-tok-size" class="h-6 px-1.5 rounded bg-[#232833] border border-[#384152] text-[10px] font-extrabold text-slate-200 hover:border-amber-400 ui-num" title="Cycle token size">${tok.size}&times;${tok.size}</button>` : ''}
           ${effDM ? `
+            <button type="button" id="vtt-tok-size" class="h-6 px-1.5 rounded bg-[#232833] border border-[#384152] text-[10px] font-extrabold text-slate-200 hover:border-amber-400 ui-num" title="Cycle token size">${tok.size}&times;${tok.size}</button>
             ${tok.type !== 'pc' ? (tok.imageHash
               ? `<button type="button" id="vtt-tok-img-del" class="hesavi-vtt-tok-icon-btn text-slate-200" aria-label="Remove token image" title="Remove image${tok.monsterName ? ' (also clears default for ' + esc(tok.monsterName) + ')' : ''}">${iconImgOff}</button>`
               : `<label class="hesavi-vtt-tok-icon-btn text-slate-200 cursor-pointer" title="Upload token image" aria-label="Upload token image">${iconImg}<input type="file" id="vtt-tok-img" accept="image/*" class="hidden" /></label>`) : ''}
@@ -2543,12 +2543,12 @@ export function mountBattlemapView(container, initialSess, app) {
       };
       tokenBarEl.querySelector('#vtt-tok-hp-input')?.addEventListener('change', applyHp);
       tokenBarEl.querySelector('#vtt-tok-maxhp-input')?.addEventListener('change', applyHp);
+    }
+    if (effDM) {
       tokenBarEl.querySelector('#vtt-tok-size')?.addEventListener('click', () => {
         upsertBattlemapToken(sess.sharedDoc, sess.dmOnlyDoc, { id: tok.id, size: (tok.size % 4) + 1 }, { hidden: Boolean(tok.isHidden) });
         scheduleDraw(); renderChrome();
       });
-    }
-    if (effDM) {
       tokenBarEl.querySelector('#vtt-tok-controller')?.addEventListener('change', (ev) => {
         const controllerCharId = String(ev.target.value || '');
         const resolvedInitId = resolveTokenInitId(tok, getInitiativeState(sess.sharedDoc).entries);
