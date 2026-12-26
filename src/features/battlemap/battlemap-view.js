@@ -1472,6 +1472,7 @@ export function mountBattlemapView(container, initialSess, app) {
             <button type="button" id="vtt-btn-pov" class="hesavi-vtt-tool-btn ${ui.playerViewPreview ? 'is-open' : ''}" title="Switch to Player View">POV</button>
           </div>
         ` : ''}
+        ${isDM && ui.playerViewPreview ? `<button type="button" id="vtt-btn-pov" class="hesavi-vtt-tool-btn is-open hesavi-vtt-desktop-only hesavi-vtt-pov-exit-center" title="Return to DM view">Exit POV</button>` : ''}
         <div class="hesavi-vtt-toolbar-group hesavi-vtt-toolbar-right" role="group" aria-label="Player tools">
           <div class="hesavi-vtt-tool-menu">
             <button type="button" id="vtt-btn-ruler" class="hesavi-vtt-tool-btn inline-flex items-center gap-0.5 ${ui.tool === 'ruler' ? 'is-active' : ''}" aria-haspopup="menu" aria-expanded="${Boolean(ui.rulerMenuOpen)}" aria-label="${ui.tool === 'ruler' ? `Ruler: ${activeRulerShape.label}` : 'Ruler'}" title="${ui.tool === 'ruler' ? `Ruler: ${activeRulerShape.label}` : 'Ruler (5 ft grid)'}">
@@ -1496,7 +1497,6 @@ export function mountBattlemapView(container, initialSess, app) {
           <button type="button" data-vtt-tool="ping" class="hesavi-vtt-tool-btn ${ui.tool === 'ping' ? 'is-active' : ''}" aria-label="Ping map" title="Ping">
             <svg class="w-4 h-4 shrink-0" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4.5"/><circle cx="12" cy="12" r="1.25" fill="currentColor" stroke="none"/></svg>
           </button>
-          ${isDM && ui.playerViewPreview ? `<button type="button" id="vtt-btn-pov" class="hesavi-vtt-tool-btn is-open hesavi-vtt-desktop-only" title="Return to DM view">Exit POV</button>` : ''}
           <button type="button" id="vtt-btn-fs" class="hesavi-vtt-tool-btn ${ui.fullscreen ? 'is-open' : ''}" aria-label="${ui.fullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}" title="${ui.fullscreen ? 'Exit Fullscreen' : 'Fullscreen'}">
             ${ui.fullscreen
               ? '<svg class="w-4 h-4 shrink-0" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/></svg>'
@@ -2338,6 +2338,7 @@ export function mountBattlemapView(container, initialSess, app) {
             ? `<input id="vtt-tok-name-input" type="text" value="${esc(tok.name)}" maxlength="60" aria-label="Token name" class="flex-1 min-w-0 h-6 px-1.5 rounded bg-[#0f1218] border border-[#323949] focus:border-amber-400 focus:outline-none text-[11px] font-extrabold text-white" />`
             : `<strong class="flex-1 min-w-0 text-white truncate">${esc(tok.name)}</strong>`}
           ${tok.isHidden ? `<span class="px-1 py-0.5 rounded bg-amber-500/20 border border-amber-500/40 text-[9px] font-extrabold text-amber-300 uppercase shrink-0">Hid</span>` : ''}
+          ${canOpenSheet ? `<button type="button" id="vtt-tok-open-sheet" class="hesavi-vtt-tok-icon-btn text-amber-300" aria-label="Open character sheet" title="Character Sheet">${iconSheet}</button>` : ''}
           <button type="button" id="vtt-tok-close" class="hesavi-vtt-tok-icon-btn text-slate-300 hover:text-white text-sm leading-none" aria-label="Close token inspector" title="Close">&times;</button>
         </div>
         <div class="flex items-center gap-1 flex-wrap">
@@ -2351,36 +2352,25 @@ export function mountBattlemapView(container, initialSess, app) {
           ${hpStatus ? `<span class="text-[10px] font-extrabold hesavi-init-status-${hpStatus.tone}">${esc(hpStatus.label)}</span>` : ''}
           ${tok.ac !== null && canSeeExactHp ? `<span class="ui-num text-[10px] font-bold text-amber-300 ml-auto">AC ${tok.ac}</span>` : ''}
         </div>
-        <div class="flex items-center gap-1 flex-wrap">
-          ${canOpenSheet ? `<button type="button" id="vtt-tok-open-sheet" class="hesavi-vtt-tok-icon-btn text-amber-300" aria-label="Open character sheet" title="Character Sheet">${iconSheet}</button>` : ''}
-          ${canViewStat ? `<button type="button" id="vtt-tok-open-mon" class="hesavi-vtt-tok-icon-btn text-sky-300" aria-label="Open statblock" title="Statblock">${iconStat}</button>` : ''}
-          ${effDM ? `
-            <button type="button" id="vtt-tok-size" class="h-6 px-1.5 rounded bg-[#232833] border border-[#384152] text-[10px] font-extrabold text-slate-200 hover:border-amber-400 ui-num" title="Cycle token size">${tok.size}&times;${tok.size}</button>
-            ${tok.type !== 'pc' ? (tok.imageHash
-              ? `<button type="button" id="vtt-tok-img-del" class="hesavi-vtt-tok-icon-btn text-slate-200" aria-label="Remove token image" title="Remove image${tok.monsterName ? ' (also clears default for ' + esc(tok.monsterName) + ')' : ''}">${iconImgOff}</button>`
-              : `<label class="hesavi-vtt-tok-icon-btn text-slate-200 cursor-pointer" title="Upload token image" aria-label="Upload token image">${iconImg}<input type="file" id="vtt-tok-img" accept="image/*" class="hidden" /></label>`) : ''}
-            <button type="button" id="vtt-tok-vis" class="hesavi-vtt-tok-icon-btn text-amber-300" aria-label="${tok.isHidden ? 'Reveal token' : 'Hide token'}" title="${tok.isHidden ? 'Reveal to players' : 'Hide from players'}">${tok.isHidden ? iconEye : iconEyeOff}</button>
-            <select id="vtt-tok-controller" aria-label="Token control assignment" class="h-6 px-1 rounded bg-[#0f1218] border border-[#323949] text-[10px] font-bold text-sky-300" style="max-width:5.5rem" title="Assign token control to DM or a player">
-              <option value="${dmCtrlVal}" ${curCtrlVal === dmCtrlVal ? 'selected' : ''}>DM</option>
-              ${controllerOpts.map((c) => `<option value="${esc(c.id)}" ${curCtrlVal === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}
-            </select>
-            <button type="button" id="vtt-tok-del" class="hesavi-vtt-tok-icon-btn bg-rose-950/70 border-rose-500/40 text-rose-200 ml-auto" aria-label="Delete token" title="Delete token">${iconTrash}</button>
-          ` : ''}
-        </div>
+        ${(canViewStat || effDM) ? `
+          <div class="flex items-center gap-1 flex-wrap">
+            ${canViewStat ? `<button type="button" id="vtt-tok-open-mon" class="hesavi-vtt-tok-icon-btn text-sky-300" aria-label="Open statblock" title="Statblock">${iconStat}</button>` : ''}
+            ${effDM ? `
+              <button type="button" id="vtt-tok-size" class="h-6 px-1.5 rounded bg-[#232833] border border-[#384152] text-[10px] font-extrabold text-slate-200 hover:border-amber-400 ui-num" title="Cycle token size">${tok.size}&times;${tok.size}</button>
+              ${tok.type !== 'pc' ? (tok.imageHash
+                ? `<button type="button" id="vtt-tok-img-del" class="hesavi-vtt-tok-icon-btn text-slate-200" aria-label="Remove token image" title="Remove image${tok.monsterName ? ' (also clears default for ' + esc(tok.monsterName) + ')' : ''}">${iconImgOff}</button>`
+                : `<label class="hesavi-vtt-tok-icon-btn text-slate-200 cursor-pointer" title="Upload token image" aria-label="Upload token image">${iconImg}<input type="file" id="vtt-tok-img" accept="image/*" class="hidden" /></label>`) : ''}
+              <button type="button" id="vtt-tok-vis" class="hesavi-vtt-tok-icon-btn text-amber-300" aria-label="${tok.isHidden ? 'Reveal token' : 'Hide token'}" title="${tok.isHidden ? 'Reveal to players' : 'Hide from players'}">${tok.isHidden ? iconEye : iconEyeOff}</button>
+              <select id="vtt-tok-controller" aria-label="Token control assignment" class="h-6 px-1 rounded bg-[#0f1218] border border-[#323949] text-[10px] font-bold text-sky-300" style="max-width:5.5rem" title="Assign token control to DM or a player">
+                <option value="${dmCtrlVal}" ${curCtrlVal === dmCtrlVal ? 'selected' : ''}>DM</option>
+                ${controllerOpts.map((c) => `<option value="${esc(c.id)}" ${curCtrlVal === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}
+              </select>
+              <button type="button" id="vtt-tok-del" class="hesavi-vtt-tok-icon-btn bg-rose-950/70 border-rose-500/40 text-rose-200 ml-auto" aria-label="Delete token" title="Delete token">${iconTrash}</button>
+            ` : ''}
+          </div>
+        ` : ''}
         ${(canEdit || (Array.isArray(tok.conditions) && tok.conditions.length > 0) || (Array.isArray(tok.auras) && tok.auras.length > 0)) ? `
           <div class="pt-1 border-t border-[#2a303c] flex flex-wrap items-center gap-1">
-            ${(Array.isArray(tok.conditions) ? tok.conditions : []).map((c) => (
-              canEdit
-                ? `<button type="button" data-vtt-tok-cond-del="${esc(c)}" class="hesavi-vtt-cond-chip" title="Remove ${esc(c)}">${esc(c)} &times;</button>`
-                : `<span class="hesavi-vtt-cond-chip">${esc(c)}</span>`
-            )).join('')}
-            ${(Array.isArray(tok.auras) ? tok.auras : []).map((a) => {
-              const glyph = a.shape === 'square' ? '&#x25A0;' : '&#x25CF;';
-              const inner = `<span style="color:${esc(a.color)}" aria-hidden="true">${glyph}</span><span>${esc(a.radiusFeet)} ft</span>`;
-              return canEdit
-                ? `<button type="button" data-vtt-tok-aura-del="${esc(a.id)}" class="hesavi-vtt-aura-chip" title="Remove ${esc(a.radiusFeet)} ft ${esc(a.shape)} aura">${inner} &times;</button>`
-                : `<span class="hesavi-vtt-aura-chip">${inner}</span>`;
-            }).join('')}
             ${canEdit ? `
               <select id="vtt-tok-cond-add" aria-label="Add condition" class="hesavi-vtt-tok-dropdown">
                 <option value="">+ Cond</option>
@@ -2405,6 +2395,18 @@ export function mountBattlemapView(container, initialSess, app) {
                 </div>
               </div>
             ` : ''}
+            ${(Array.isArray(tok.conditions) ? tok.conditions : []).map((c) => (
+              canEdit
+                ? `<button type="button" data-vtt-tok-cond-del="${esc(c)}" class="hesavi-vtt-cond-chip" title="Remove ${esc(c)}">${esc(c)} &times;</button>`
+                : `<span class="hesavi-vtt-cond-chip">${esc(c)}</span>`
+            )).join('')}
+            ${(Array.isArray(tok.auras) ? tok.auras : []).map((a) => {
+              const glyph = a.shape === 'square' ? '&#x25A0;' : '&#x25CF;';
+              const inner = `<span style="color:${esc(a.color)}" aria-hidden="true">${glyph}</span><span>${esc(a.radiusFeet)} ft</span>`;
+              return canEdit
+                ? `<button type="button" data-vtt-tok-aura-del="${esc(a.id)}" class="hesavi-vtt-aura-chip" title="Remove ${esc(a.radiusFeet)} ft ${esc(a.shape)} aura">${inner} &times;</button>`
+                : `<span class="hesavi-vtt-aura-chip">${inner}</span>`;
+            }).join('')}
           </div>
         ` : ''}
       </div>

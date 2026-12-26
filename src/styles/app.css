@@ -1583,10 +1583,16 @@
       flex-direction: column;
     }
     .hesavi-vtt-toolbar {
+      position: relative;
       display: flex;
       flex-wrap: wrap;
       align-items: center;
       gap: 0.375rem;
+    }
+    .hesavi-vtt-pov-exit-center {
+      position: absolute;
+      left: 50%;
+      transform: translateX(-50%);
     }
     .hesavi-vtt-toolbar-group {
       display: inline-flex;

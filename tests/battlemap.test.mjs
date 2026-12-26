@@ -621,4 +621,17 @@ test('10. Movable drawn AoE shapes, hitTestBattlemapDrawing, universal token ass
   const effDmHandlerStart = viewSrc.indexOf('if (effDM) {', viewSrc.indexOf("querySelector('#vtt-tok-maxhp-input')"));
   const sizeHandlerIdx = viewSrc.indexOf("querySelector('#vtt-tok-size')", effDmHandlerStart);
   assert.ok(effDmHandlerStart > 0 && sizeHandlerIdx > effDmHandlerStart, '#vtt-tok-size click handler must live inside if (effDM)');
+  const sheetBtnIdx = viewSrc.indexOf('id="vtt-tok-open-sheet"');
+  const closeBtnIdx = viewSrc.indexOf('id="vtt-tok-close"');
+  assert.ok(sheetBtnIdx > 0 && sheetBtnIdx < closeBtnIdx, '#vtt-tok-open-sheet must sit left of #vtt-tok-close in the top row');
+  const condAddIdx = viewSrc.indexOf('id="vtt-tok-cond-add"');
+  const auraToggleIdx = viewSrc.indexOf('id="vtt-tok-aura-toggle"');
+  const condChipIdx = viewSrc.indexOf('data-vtt-tok-cond-del=');
+  const auraChipIdx = viewSrc.indexOf('data-vtt-tok-aura-del=');
+  assert.ok(condAddIdx > 0 && auraToggleIdx > 0 && condAddIdx < condChipIdx && auraToggleIdx < condChipIdx && auraToggleIdx < auraChipIdx, '+ Cond and + Aura dropdowns must render before active chips');
+  const rightGroupIdx = viewSrc.indexOf('hesavi-vtt-toolbar-right');
+  const exitPovIdx = viewSrc.indexOf('hesavi-vtt-pov-exit-center');
+  assert.ok(exitPovIdx > 0 && exitPovIdx < rightGroupIdx, 'Centered Exit POV button must live outside .hesavi-vtt-toolbar-right');
+  const cssSrc = fs.readFileSync(path.join(process.cwd(), 'src/styles/app.css'), 'utf8');
+  assert.ok(cssSrc.includes('.hesavi-vtt-pov-exit-center'), 'app.css must define .hesavi-vtt-pov-exit-center');
 });
