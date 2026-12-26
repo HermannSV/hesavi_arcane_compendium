@@ -5,6 +5,7 @@ import {
   buildPartyCardSnapshot,
   clearSharedDiceFeed,
   findMatchingMonsterInitEntry,
+  getCampaignCharacterSheet,
   getCampaignMeta,
   getInitiativeState,
   getPartyRoster,
@@ -14,6 +15,7 @@ import {
   setInitiativeConditions,
   updateInitiativeHp,
   updatePartyRosterHp,
+  upsertCampaignCharacterSheet,
   upsertInitiativeEntry,
   upsertPartyRosterCard
 } from './campaign-model.js';
@@ -256,7 +258,7 @@ export function generateCampaignRoomCode(name = '') {
 
 export function syncLocalCharactersToCampaign(app, session) {
   if (!session || !session.sharedDoc || !app || !app.state) return;
-  const localChars = Array.isArray(app.state.characters) ? app.state.characters : [];
+  const localChars = (Array.isArray(app.state.characters) ? app.state.characters : []).filter((c) => c && !c._campaignRemote);
   if (localChars.length === 0) return;
 
   const targetIds = new Set();
@@ -283,7 +285,64 @@ export function syncLocalCharactersToCampaign(app, session) {
       || (id === session.record.linkedCharId ? session.record.playerName : '');
     const card = buildPartyCardSnapshot(ch, app, playerName);
     if (card) upsertPartyRosterCard(session.sharedDoc, card);
+    upsertCampaignCharacterSheet(session.sharedDoc, ch);
   }
+}
+
+let _applyingRemoteSheet = false;
+
+export function syncRemoteCampaignSheetsToLocal(app, session) {
+  if (_applyingRemoteSheet || !session || !session.sharedDoc || !app || !app.state) return;
+  const chars = Array.isArray(app.state.characters) ? app.state.characters : [];
+  if (chars.length === 0) return;
+  const sheetsMap = session.sharedDoc.getMap('characterSheets');
+  let localUpdated = false;
+  let drawerUpdated = false;
+
+  _applyingRemoteSheet = true;
+  try {
+    for (let i = 0; i < chars.length; i++) {
+      const loc = chars[i];
+      if (!loc || !loc.id) continue;
+      const remote = sheetsMap.get(String(loc.id));
+      if (!remote || !remote.id) continue;
+      const remoteTs = Number(remote.updatedAt || 0);
+      const localTs = Number(loc.updatedAt || 0);
+      if (remoteTs <= localTs) continue;
+      let merged;
+      try {
+        merged = JSON.parse(JSON.stringify(remote));
+      } catch (_) {
+        continue;
+      }
+      if (loc._campaignRemote) {
+        merged._campaignRemote = true;
+        chars[i] = merged;
+        if (app.state.campaignDrawer && app.state.campaignDrawer.charId === merged.id) drawerUpdated = true;
+      } else {
+        delete merged._campaignRemote;
+        chars[i] = merged;
+        localUpdated = true;
+        if (typeof app.saveCharacters === 'function') app.saveCharacters(true, merged.id);
+      }
+    }
+  } finally {
+    _applyingRemoteSheet = false;
+  }
+  if (localUpdated || drawerUpdated) {
+    if (typeof app.renderCampaignSidePanel === 'function') app.renderCampaignSidePanel();
+    if (localUpdated && app.state.activeTab === 'characters' && typeof app.renderApp === 'function') app.renderApp();
+  }
+}
+
+function patchRemoteSheetVitals(sharedDoc, charId, patch) {
+  if (!sharedDoc || !charId) return;
+  const cur = getCampaignCharacterSheet(sharedDoc, charId);
+  if (!cur) return;
+  const next = Object.assign({}, cur, patch, {
+    updatedAt: Math.max(Date.now(), Number(cur.updatedAt || 0) + 1)
+  });
+  upsertCampaignCharacterSheet(sharedDoc, next);
 }
 
 export function adjustCombatantHp(session, app, { charId = '', initId = '', delta = 0 } = {}) {
@@ -301,7 +360,11 @@ export function adjustCombatantHp(session, app, { charId = '', initId = '', delt
       if (typeof app.renderCampaignSidePanel === 'function') app.renderCampaignSidePanel();
       return true;
     }
-    if (updatePartyRosterHp(session.sharedDoc, charId, d)) return true;
+    const updatedCard = updatePartyRosterHp(session.sharedDoc, charId, d);
+    if (updatedCard) {
+      patchRemoteSheetVitals(session.sharedDoc, charId, { currentHp: updatedCard.hp });
+      return true;
+    }
   }
   if (initId) {
     updateInitiativeHp(session.sharedDoc, initId, d, true);
@@ -334,11 +397,14 @@ export function setCombatantHp(session, app, { charId = '', initId = '', hp, max
     const curCard = roster.get(String(charId));
     if (curCard) {
       const cap = nextMaxVal !== null ? nextMaxVal : Math.max(1, Number(curCard.maxHp || 9999));
+      const clampedHp = Math.max(0, Math.min(cap, nextHpVal));
+      const nextMax = nextMaxVal !== null ? nextMaxVal : curCard.maxHp;
       upsertPartyRosterCard(session.sharedDoc, Object.assign({}, curCard, {
-        hp: Math.max(0, Math.min(cap, nextHpVal)),
-        maxHp: nextMaxVal !== null ? nextMaxVal : curCard.maxHp,
+        hp: clampedHp,
+        maxHp: nextMax,
         updatedAt: Math.max(Date.now(), Number(curCard.updatedAt || 0) + 1)
       }));
+      patchRemoteSheetVitals(session.sharedDoc, charId, { currentHp: clampedHp, maxHp: nextMax });
       return true;
     }
   }
@@ -382,6 +448,7 @@ export function setCombatantConditions(session, app, { charId = '', initId = '',
         conditions: clean,
         updatedAt: Math.max(Date.now(), Number(curCard.updatedAt || 0) + 1)
       }));
+      patchRemoteSheetVitals(session.sharedDoc, charId, { conditions: clean });
       return true;
     }
   }
@@ -468,6 +535,7 @@ export async function closeCampaignSession({ clearActiveKey = true } = {}) {
   globalThis.__hesaviOnCharactersSaved = null;
   globalThis.__hesaviOnRemoteCharactersMerged = null;
   globalThis.__hesaviCampaignDiceBridge = null;
+  globalThis.__hesaviCampaignSheetBridge = null;
   globalThis.__hesaviOnPersonalBlob = null;
   _localPushedRollIds.clear();
   if (typeof _unsubLocalChars === 'function') {
@@ -484,6 +552,9 @@ export async function closeCampaignSession({ clearActiveKey = true } = {}) {
   }
   const prev = _session;
   _session = null;
+  if (prev && prev._app && prev._app.state && Array.isArray(prev._app.state.characters)) {
+    prev._app.state.characters = prev._app.state.characters.filter((c) => !(c && c._campaignRemote));
+  }
   if (clearActiveKey) {
     try { globalThis.localStorage && globalThis.localStorage.removeItem(ACTIVE_CAMPAIGN_KEY); } catch (_) {}
   }
@@ -511,6 +582,7 @@ export async function openCampaignSession(record, app, { autoConnect = true, per
 
   const session = {
     record: updatedRec,
+    _app: app || null,
     docs,
     sharedDoc: docs.sharedDoc,
     dmOnlyDoc: docs.dmOnlyDoc,
@@ -543,6 +615,7 @@ export async function openCampaignSession(record, app, { autoConnect = true, per
   const onDocUpdate = (_u, origin) => {
     notifyListeners();
     if (origin !== 'personal-sync') schedulePersonalDocPush();
+    if (origin !== 'sheet-sync' && origin !== 'local-init') syncRemoteCampaignSheetsToLocal(app, session);
   };
   docs.sharedDoc.on('update', onDocUpdate);
   if (docs.dmOnlyDoc) docs.dmOnlyDoc.on('update', onDocUpdate);
@@ -563,6 +636,25 @@ export async function openCampaignSession(record, app, { autoConnect = true, per
     getStatusState: () => session.statusState,
     getPeerCount: () => session.peerCount
   };
+  globalThis.__hesaviCampaignSheetBridge = {
+    isDM: () => session.record.role === 'dm',
+    hasSheet: (charId) => Boolean(charId && session.sharedDoc.getMap('characterSheets').has(String(charId))),
+    getSheet: (charId) => getCampaignCharacterSheet(session.sharedDoc, charId),
+    saveSheet: (ch) => {
+      if (!ch || !ch.id) return false;
+      const existing = getCampaignCharacterSheet(session.sharedDoc, ch.id);
+      const nextTs = Math.max(Date.now(), Number((existing && existing.updatedAt) || 0) + 1, Number(ch.updatedAt || 0));
+      const payload = Object.assign({}, ch, { updatedAt: nextTs });
+      delete payload._campaignRemote;
+      upsertCampaignCharacterSheet(session.sharedDoc, payload);
+      const existingCard = session.sharedDoc.getMap('roster').get(String(ch.id));
+      const playerName = (existingCard && existingCard.playerName) || '';
+      const card = buildPartyCardSnapshot(payload, app, playerName);
+      if (card) upsertPartyRosterCard(session.sharedDoc, card);
+      notifyListeners();
+      return true;
+    }
+  };
 
   globalThis.__hesaviOnLocalRoll = (rollItem) => handleLocalRollHook(rollItem, app);
   if (app && typeof app.onLocalDataChanged === 'function') {
@@ -576,6 +668,7 @@ export async function openCampaignSession(record, app, { autoConnect = true, per
 
   await docs.ready;
   syncLocalCharactersToCampaign(app, session);
+  syncRemoteCampaignSheetsToLocal(app, session);
   if (typeof globalThis.__hesaviSyncCampaignDocToPersonal === 'function') {
     try {
       globalThis.__hesaviSyncCampaignDocToPersonal(updatedRec.roomCode, encodeDocState(docs.sharedDoc));

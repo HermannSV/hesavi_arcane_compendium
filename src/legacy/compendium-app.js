@@ -827,7 +827,19 @@ async function saveCharacters(skipVaultAutoSync, editedCharId) {
     const nowTs = Math.max(Date.now(), lastVaultTs + 1);
     const nick = (state.vaultSync && state.vaultSync.nickname) ? state.vaultSync.nickname : '';
     const targetId = editedCharId || (state.builder && state.builder.char && state.builder.char.id) || state.activeCharacterId;
-    const validated = sanitizeCharactersArray(state.characters || []).map(ch => {
+    const allChars = Array.isArray(state.characters) ? state.characters : [];
+    const targetObj = targetId ? allChars.find(c => c && c.id === targetId) : null;
+    if (targetObj && targetObj._campaignRemote) {
+      const bridge = globalThis.__hesaviCampaignSheetBridge || null;
+      if (bridge && typeof bridge.saveSheet === 'function') {
+        targetObj.updatedAt = Math.max(nowTs, Number(targetObj.updatedAt || 0) + 1);
+        bridge.saveSheet(targetObj);
+      }
+      return;
+    }
+    const remoteChars = allChars.filter(c => c && c._campaignRemote);
+    const ownChars = allChars.filter(c => c && !c._campaignRemote);
+    const validated = sanitizeCharactersArray(ownChars).map(ch => {
       if (!ch.updatedAt) ch.updatedAt = nowTs;
       if (!skipVaultAutoSync && targetId && targetId === ch.id) {
         ch.updatedAt = Math.max(nowTs, Number(ch.updatedAt || 0) + 1);
@@ -835,7 +847,7 @@ async function saveCharacters(skipVaultAutoSync, editedCharId) {
       }
       return ch;
     });
-    state.characters = validated;
+    state.characters = remoteChars.length > 0 ? validated.concat(remoteChars) : validated;
     if (!skipVaultAutoSync && state.vaultSync) {
       state.hasUnsyncedLocalEdits = true;
       state.vaultSync.hasLocalUnpushedChanges = true;
@@ -10392,7 +10404,20 @@ function isCampaignCharDrawerOpen() {
 }
 
 function openCampaignCharacterDrawer(charId) {
-  if (!charId || !(state.characters || []).some(c => c.id === charId)) return;
+  if (!charId) return;
+  let local = (state.characters || []).find(c => c && c.id === charId);
+  if (!local) {
+    const bridge = globalThis.__hesaviCampaignSheetBridge || null;
+    const remote = bridge && typeof bridge.getSheet === 'function' ? bridge.getSheet(charId) : null;
+    if (!remote) {
+      if (typeof showStatusToast === 'function') showStatusToast('Full character sheet not synced yet — ask the player to open this campaign once.');
+      return;
+    }
+    const cleanRemote = (typeof validateCharacterSchema === 'function' ? validateCharacterSchema(remote) : null) || remote;
+    cleanRemote._campaignRemote = true;
+    state.characters = (state.characters || []).filter(c => !(c && c._campaignRemote));
+    state.characters.push(cleanRemote);
+  }
   state.activeTab = 'campaign';
   state.activeCharacterId = charId;
   state.searchDrawerOpen = false;
@@ -10421,8 +10446,15 @@ function openCampaignItemDrawer(itemName) {
 }
 
 function closeCampaignDrawer() {
+  const prevCharId = state.campaignDrawer && state.campaignDrawer.charId;
   state.campaignDrawer = null;
   state.openSheetDrawer = null;
+  if (Array.isArray(state.characters) && state.characters.some(c => c && c._campaignRemote)) {
+    state.characters = state.characters.filter(c => !(c && c._campaignRemote));
+    if (prevCharId && state.activeCharacterId === prevCharId && !state.characters.some(c => c && c.id === prevCharId)) {
+      state.activeCharacterId = null;
+    }
+  }
   const root = document.getElementById('campaign-side-panel-root');
   if (root) root.innerHTML = '';
   const wingRight = document.getElementById('vtt-wing-right');
@@ -10545,14 +10577,16 @@ function renderCampaignSidePanel() {
       return;
     }
     const safeId = escJsAttr(ch.id);
+    const isRemote = Boolean(ch._campaignRemote);
     target.innerHTML = wrapPanel(`${ch.name} Character Sheet`, `
       <div class="ui-side-panel-header">
         <div class="min-w-0 flex items-center gap-2 flex-wrap">
           <h2 class="text-sm font-extrabold text-white truncate">${escHtml(ch.name || 'Hero')}</h2>
           <span class="ui-chip-muted text-amber-300">Lvl ${ch.level || 1}</span>
+          ${isRemote ? '<span class="ui-chip-muted text-sky-300">Player PC</span>' : ''}
         </div>
         <div class="flex items-center gap-1.5 shrink-0">
-          <button type="button" onclick="closeCampaignDrawer(); openCharacterSheet('${safeId}');" class="h-7 px-2 rounded-lg bg-[#14171f] hover:bg-[#232833] border border-[#2e3543] text-[11px] font-bold text-amber-300">Full Tab</button>
+          ${isRemote ? '' : `<button type="button" onclick="closeCampaignDrawer(); openCharacterSheet('${safeId}');" class="h-7 px-2 rounded-lg bg-[#14171f] hover:bg-[#232833] border border-[#2e3543] text-[11px] font-bold text-amber-300">Full Tab</button>`}
           <button type="button" onclick="closeCampaignDrawer()" class="h-7 px-2.5 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-xs font-bold text-slate-200 hover:text-white" aria-label="Close Character Drawer">&times; Close</button>
         </div>
       </div>
@@ -14668,8 +14702,9 @@ function renderCharactersTab() {
   if (state.builder) {
     return renderBuilderView();
   }
+  const ownChars = (state.characters || []).filter(c => c && !c._campaignRemote);
   if (state.activeCharacterId) {
-    const ch = state.characters.find(x => x.id === state.activeCharacterId);
+    const ch = ownChars.find(x => x.id === state.activeCharacterId);
     if (ch) {
       return renderCharacterSheetView(ch);
     }
@@ -14677,14 +14712,14 @@ function renderCharactersTab() {
   }
 
   const _ht = document.getElementById('header-title'); if (_ht) _ht.textContent = 'My Characters';
-  const _hs = document.getElementById('header-subtitle'); if (_hs) _hs.textContent = `${state.characters.length} saved locally`;
+  const _hs = document.getElementById('header-subtitle'); if (_hs) _hs.textContent = `${ownChars.length} saved locally`;
 
-  const existingIdSet = new Set((state.characters || []).map(c => c.id));
+  const existingIdSet = new Set(ownChars.map(c => c.id));
   const activeSelectedIds = (state.selectedCharacterIds || []).filter(id => existingIdSet.has(id));
-  const allCharsSelected = state.characters.length > 0 && activeSelectedIds.length === state.characters.length;
+  const allCharsSelected = ownChars.length > 0 && activeSelectedIds.length === ownChars.length;
   const selectedCharNames = activeSelectedIds
     .map(id => {
-      const found = state.characters.find(c => c.id === id);
+      const found = ownChars.find(c => c.id === id);
       return found ? found.name : '';
     })
     .filter(Boolean);
@@ -14692,7 +14727,7 @@ function renderCharactersTab() {
   return `
     <div class="space-y-3.5">
       ${renderTabIntroBannerHtml({
-        title: `Characters <span class="ui-chip-muted ui-num align-middle ml-1">${state.characters.length}</span>`,
+        title: `Characters <span class="ui-chip-muted ui-num align-middle ml-1">${ownChars.length}</span>`,
         allowHtmlTitle: true,
         description: 'Build, level up, and track D&amp;D 5e characters offline — ready for solo play or live Campaign Hub sync.',
         actionsHtml: `
@@ -14906,6 +14941,7 @@ function removeSheetAvatar(charId) {
 function renderCharacterListCards() {
   const q = (state.charSearch || '').toLowerCase().trim();
   const filtered = state.characters.filter(c => {
+    if (!c || c._campaignRemote) return false;
     if (!q) return true;
     const cls = getClassObj(c.classKey);
     const sc = getSubclassObj(cls, c.subclassKey);

@@ -798,6 +798,73 @@ export function upsertBattlemapDrawing(sharedDoc, raw) {
   return drv;
 }
 
+export function moveBattlemapDrawing(sharedDoc, id, dx, dy) {
+  if (!sharedDoc || !id) return null;
+  const map = sharedDoc.getMap('battlemapDrawings');
+  const cur = map.get(String(id));
+  if (!cur) return null;
+  const offX = Number(dx) || 0;
+  const offY = Number(dy) || 0;
+  const updated = Object.assign({}, cur, {
+    x1: Number((Number(cur.x1 || 0) + offX).toFixed(2)),
+    y1: Number((Number(cur.y1 || 0) + offY).toFixed(2)),
+    x2: Number((Number(cur.x2 || 0) + offX).toFixed(2)),
+    y2: Number((Number(cur.y2 || 0) + offY).toFixed(2))
+  });
+  map.set(String(id), updated);
+  return updated;
+}
+
+export function getDrawingHandlePoint(drawing, map) {
+  const geo = computeRulerGeometry(drawing, map);
+  if (geo.shape === 'line') {
+    return { x: (geo.start.x + geo.end.x) / 2, y: (geo.start.y + geo.end.y) / 2 };
+  }
+  if (geo.shape === 'square') {
+    return { x: geo.boxX + geo.boxSize / 2, y: geo.boxY + geo.boxSize / 2 };
+  }
+  if (geo.shape === 'cone') {
+    return {
+      x: geo.start.x + Math.cos(geo.angle) * (geo.lengthPx * 0.5),
+      y: geo.start.y + Math.sin(geo.angle) * (geo.lengthPx * 0.5)
+    };
+  }
+  return { x: geo.start.x, y: geo.start.y };
+}
+
+export function hitTestBattlemapDrawing(wx, wy, drawings, map) {
+  if (!Array.isArray(drawings) || drawings.length === 0 || !map) return null;
+  const gs = Math.max(16, Number(map.gridSize) || 70);
+  for (let i = drawings.length - 1; i >= 0; i--) {
+    const drv = drawings[i];
+    if (!drv) continue;
+    const geo = computeRulerGeometry(drv, map);
+    if (geo.shape === 'circle') {
+      if (Math.hypot(wx - geo.start.x, wy - geo.start.y) <= Math.max(gs * 0.45, geo.radiusPx)) return drv;
+    } else if (geo.shape === 'square') {
+      if (wx >= geo.boxX && wx <= geo.boxX + geo.boxSize && wy >= geo.boxY && wy <= geo.boxY + geo.boxSize) return drv;
+    } else if (geo.shape === 'cone') {
+      const dist = Math.hypot(wx - geo.start.x, wy - geo.start.y);
+      if (dist <= gs * 0.45) return drv;
+      if (dist <= Math.max(gs * 0.6, geo.lengthPx)) {
+        let diff = Math.atan2(wy - geo.start.y, wx - geo.start.x) - geo.angle;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        if (Math.abs(diff) <= geo.halfAngle + 0.08) return drv;
+      }
+    } else if (geo.shape === 'line') {
+      const ax = geo.start.x; const ay = geo.start.y;
+      const bx = geo.end.x; const by = geo.end.y;
+      const lenSq = (bx - ax) ** 2 + (by - ay) ** 2;
+      const t = lenSq > 0 ? Math.max(0, Math.min(1, ((wx - ax) * (bx - ax) + (wy - ay) * (by - ay)) / lenSq)) : 0;
+      const px = ax + t * (bx - ax);
+      const py = ay + t * (by - ay);
+      if (Math.hypot(wx - px, wy - py) <= Math.max(14, gs * 0.3)) return drv;
+    }
+  }
+  return null;
+}
+
 export function deleteBattlemapDrawing(sharedDoc, id) {
   if (!sharedDoc || !id) return;
   sharedDoc.getMap('battlemapDrawings').delete(String(id));

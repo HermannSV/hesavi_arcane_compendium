@@ -5,6 +5,7 @@ import {
   computeEncounterDifficulty,
   computeMonsterInitBonus,
   endCombat,
+  getActivePartyRoster,
   getCombatantHealthStatus,
   getHiddenMonsters,
   getInitiativeState,
@@ -52,6 +53,7 @@ import {
   getActiveBattlemapId,
   getBattlemapById,
   getBattlemaps,
+  getDrawingHandlePoint,
   getDrawingsForMap,
   getFogRevealedSet,
   getMapGridDimensions,
@@ -59,7 +61,9 @@ import {
   getTokenImageHashes,
   getTokensForMap,
   hideBattlemapToken,
+  hitTestBattlemapDrawing,
   inferMonsterGridSize,
+  moveBattlemapDrawing,
   moveBattlemapToken,
   paintFogCells,
   relinkBattlemapTokensInitId,
@@ -198,6 +202,7 @@ export function mountBattlemapView(container, initialSess, app) {
   let lastSyncMoveAt = 0;
   let ruler = null;
   let drawPreview = null;
+  let dragDrawingState = null;
   let fogBrushSet = new Set();
   let pinchStartDist = 0;
   let pinchStartZoom = 1;
@@ -668,7 +673,35 @@ export function mountBattlemapView(container, initialSess, app) {
     // Persistent DM-drawn AoE shapes (under tokens and Fog of War)
     const savedDrawings = getDrawingsForMap(sess.sharedDoc, map.id);
     for (const drv of savedDrawings) {
-      drawShapeOverlay(computeRulerGeometry(drv, map), { color: drv.color, opacity: drv.opacity, showLabel: false, dashedLine: false });
+      const shifted = (dragDrawingState && dragDrawingState.id === drv.id)
+        ? Object.assign({}, drv, {
+            x1: drv.x1 + dragDrawingState.dx,
+            y1: drv.y1 + dragDrawingState.dy,
+            x2: drv.x2 + dragDrawingState.dx,
+            y2: drv.y2 + dragDrawingState.dy
+          })
+        : drv;
+      drawShapeOverlay(computeRulerGeometry(shifted, map), { color: shifted.color, opacity: shifted.opacity, showLabel: false, dashedLine: Boolean(dragDrawingState && dragDrawingState.id === drv.id) });
+      if (effDM && ui.tool === 'draw-move') {
+        const hp = getDrawingHandlePoint(shifted, map);
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(hp.x, hp.y, 9 / cam.zoom, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(15, 18, 24, 0.88)';
+        ctx.fill();
+        ctx.strokeStyle = shifted.color || '#eab308';
+        ctx.lineWidth = 2 / cam.zoom;
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(hp.x - 4 / cam.zoom, hp.y);
+        ctx.lineTo(hp.x + 4 / cam.zoom, hp.y);
+        ctx.moveTo(hp.x, hp.y - 4 / cam.zoom);
+        ctx.lineTo(hp.x, hp.y + 4 / cam.zoom);
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 1.6 / cam.zoom;
+        ctx.stroke();
+        ctx.restore();
+      }
     }
 
     const tokens = getHydratedTokens(map);
@@ -980,6 +1013,16 @@ export function mountBattlemapView(container, initialSess, app) {
       scheduleDraw();
       return;
     }
+    if (effectiveDM() && ui.tool === 'draw-move') {
+      const hitDrv = hitTestBattlemapDrawing(world.x, world.y, getDrawingsForMap(sess.sharedDoc, map.id), map);
+      if (hitDrv) {
+        dragMode = 'draw-move';
+        dragDrawingState = { id: hitDrv.id, startWx: world.x, startWy: world.y, dx: 0, dy: 0 };
+        canvasEl.classList.add('is-dragging');
+        scheduleDraw();
+        return;
+      }
+    }
     if (effectiveDM() && (ui.tool === 'fog-reveal' || ui.tool === 'fog-hide')) {
       dragMode = 'fog';
       fogBrushSet.clear();
@@ -1001,10 +1044,11 @@ export function mountBattlemapView(container, initialSess, app) {
       dragTokenStartScreen = pt;
       dragTokenMoved = false;
       const linkedCharId = String((sess && sess.record && sess.record.linkedCharId) || '');
-      const localCharIds = new Set(((app && app.state && app.state.characters) || []).map((c) => c && c.id).filter(Boolean));
-      const canDrag = effectiveDM()
-        || Boolean(hit.charId && (hit.charId === linkedCharId || localCharIds.has(hit.charId)))
-        || Boolean(hit.controllerCharId && linkedCharId && hit.controllerCharId === linkedCharId);
+      const localCharIds = new Set(((app && app.state && app.state.characters) || []).filter((c) => c && !c._campaignRemote).map((c) => c.id));
+      const isLockedToDm = hit.type === 'pc' && hit.controllerCharId === '__dm__';
+      const isOwner = !isLockedToDm && Boolean(hit.charId && (hit.charId === linkedCharId || localCharIds.has(hit.charId)));
+      const isGranted = Boolean(hit.controllerCharId && hit.controllerCharId !== '__dm__' && linkedCharId && hit.controllerCharId === linkedCharId);
+      const canDrag = effectiveDM() || isOwner || isGranted;
       if (canDrag) {
         dragMode = 'token';
         dragTokenId = hit.id;
@@ -1060,6 +1104,10 @@ export function mountBattlemapView(container, initialSess, app) {
       drawPreview.x2 = world.x;
       drawPreview.y2 = world.y;
       scheduleDraw();
+    } else if (dragMode === 'draw-move' && dragDrawingState && effectiveDM()) {
+      dragDrawingState.dx = world.x - dragDrawingState.startWx;
+      dragDrawingState.dy = world.y - dragDrawingState.startWy;
+      scheduleDraw();
     } else if (dragMode === 'fog' && effectiveDM()) {
       const k = cellKeyAt(world.x, world.y, map);
       if (k && !fogBrushSet.has(k)) { fogBrushSet.add(k); scheduleDraw(); }
@@ -1108,6 +1156,19 @@ export function mountBattlemapView(container, initialSess, app) {
     } else if (dragMode === 'draw' && drawPreview && effectiveDM() && map) {
       upsertBattlemapDrawing(sess.sharedDoc, Object.assign({ mapId: map.id }, drawPreview));
       drawPreview = null;
+    } else if (dragMode === 'draw-move' && dragDrawingState && effectiveDM() && map) {
+      let dx = dragDrawingState.dx;
+      let dy = dragDrawingState.dy;
+      if (ui.snap && map.gridEnabled) {
+        const gs = Math.max(16, Number(map.gridSize) || 70);
+        dx = Math.round(dx / gs) * gs;
+        dy = Math.round(dy / gs) * gs;
+      }
+      if (dx !== 0 || dy !== 0) {
+        moveBattlemapDrawing(sess.sharedDoc, dragDrawingState.id, dx, dy);
+      }
+      dragDrawingState = null;
+      scheduleDraw();
     } else if (dragMode === 'ruler') {
       ruler = null;
       broadcastRuler(map, false);
@@ -1117,6 +1178,7 @@ export function mountBattlemapView(container, initialSess, app) {
       dragMode = null;
       dragTokenId = null;
       dragTokenPreview = null;
+      dragDrawingState = null;
       dragTokenMoved = false;
       pendingTokenClickId = null;
       wasSelectedTokenId = null;
@@ -1368,16 +1430,16 @@ export function mountBattlemapView(container, initialSess, app) {
               ` : ''}
             </div>
             <div class="hesavi-vtt-tool-menu">
-              <button type="button" id="vtt-btn-draw" class="hesavi-vtt-tool-btn inline-flex items-center gap-1 ${ui.tool === 'draw' ? 'is-active' : ''}" aria-haspopup="menu" aria-expanded="${Boolean(ui.drawMenuOpen)}">
+              <button type="button" id="vtt-btn-draw" class="hesavi-vtt-tool-btn inline-flex items-center gap-1 ${(ui.tool === 'draw' || ui.tool === 'draw-move') ? 'is-active' : ''}" aria-haspopup="menu" aria-expanded="${Boolean(ui.drawMenuOpen)}">
                 <span class="rounded-full shrink-0" style="width:0.55rem;height:0.55rem;background:${esc(ui.drawColor)}"></span>
-                <span>Draw${drawingCount > 0 ? ` (${drawingCount})` : ''}</span>
+                <span>Draw${ui.tool === 'draw-move' ? ': Move' : (drawingCount > 0 ? ` (${drawingCount})` : '')}</span>
                 <span class="text-[10px] opacity-80" aria-hidden="true">&#x25BE;</span>
               </button>
               ${ui.drawMenuOpen ? `
                 <div id="vtt-draw-dropdown" class="hesavi-vtt-draw-dropdown" role="menu" aria-label="Persistent AoE drawing">
                   <div class="flex items-center justify-between gap-2">
                     <span class="text-[10px] font-extrabold uppercase tracking-wider text-amber-300">AoE Shape (5 ft)</span>
-                    ${ui.tool === 'draw' ? `<button type="button" id="vtt-draw-off" class="px-1.5 py-0.5 rounded bg-[#232833] border border-[#384152] text-[10px] font-bold text-slate-300 hover:text-white">Done</button>` : ''}
+                    ${(ui.tool === 'draw' || ui.tool === 'draw-move') ? `<button type="button" id="vtt-draw-off" class="px-1.5 py-0.5 rounded bg-[#232833] border border-[#384152] text-[10px] font-bold text-slate-300 hover:text-white">Done</button>` : ''}
                   </div>
                   <div class="grid grid-cols-2 gap-1">
                     ${RULER_SHAPES.map((s) => `
@@ -1399,6 +1461,7 @@ export function mountBattlemapView(container, initialSess, app) {
                   </label>
                   ${drawingCount > 0 ? `
                     <div class="flex items-center gap-1.5 pt-1 border-t border-[#2a303c]">
+                      <button type="button" id="vtt-draw-move" class="flex-1 h-7 rounded border text-[11px] font-bold ${ui.tool === 'draw-move' ? 'bg-amber-500/20 border-amber-400 text-amber-300' : 'bg-[#232833] border-[#384152] text-slate-200 hover:text-white'}">Move</button>
                       <button type="button" id="vtt-draw-undo" class="flex-1 h-7 rounded bg-[#232833] border border-[#384152] text-[11px] font-bold text-slate-200 hover:text-white">Undo</button>
                       <button type="button" id="vtt-draw-clear" class="flex-1 h-7 rounded bg-rose-950/70 border border-rose-500/40 text-[11px] font-bold text-rose-200">Clear (${drawingCount})</button>
                     </div>
@@ -1488,7 +1551,7 @@ export function mountBattlemapView(container, initialSess, app) {
       ui.fogMenuOpen = false;
       ui.initMenuOpen = false;
       if (ui.playerViewPreview) {
-        if (ui.tool === 'fog-reveal' || ui.tool === 'fog-hide' || ui.tool === 'draw') ui.tool = 'move';
+        if (ui.tool === 'fog-reveal' || ui.tool === 'fog-hide' || ui.tool === 'draw' || ui.tool === 'draw-move') ui.tool = 'move';
         ui.drawer = null;
         ui.selectedTokenId = null;
       }
@@ -1550,7 +1613,7 @@ export function mountBattlemapView(container, initialSess, app) {
       renderChrome();
     });
     toolbarEl.querySelector('#vtt-btn-draw')?.addEventListener('click', () => {
-      if (ui.tool !== 'draw') {
+      if (ui.tool !== 'draw' && ui.tool !== 'draw-move') {
         ui.tool = 'draw';
         ui.drawMenuOpen = true;
       } else {
@@ -1564,6 +1627,10 @@ export function mountBattlemapView(container, initialSess, app) {
       renderChrome();
     });
     toolbarEl.querySelector('#vtt-draw-off')?.addEventListener('click', () => setTool('move'));
+    toolbarEl.querySelector('#vtt-draw-move')?.addEventListener('click', () => {
+      setTool(ui.tool === 'draw-move' ? 'move' : 'draw-move');
+      scheduleDraw();
+    });
     toolbarEl.querySelectorAll('[data-vtt-draw-shape]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const shape = btn.getAttribute('data-vtt-draw-shape') || 'circle';
@@ -1588,6 +1655,7 @@ export function mountBattlemapView(container, initialSess, app) {
     toolbarEl.querySelector('#vtt-draw-clear')?.addEventListener('click', () => {
       if (!activeMap) return;
       clearBattlemapDrawings(sess.sharedDoc, activeMap.id);
+      if (ui.tool === 'draw-move') ui.tool = 'move';
       renderChrome(); scheduleDraw();
     });
     toolbarEl.querySelector('#vtt-btn-ruler')?.addEventListener('click', () => {
@@ -1630,7 +1698,7 @@ export function mountBattlemapView(container, initialSess, app) {
     if (!effDM) { drawerEl.innerHTML = ''; return; }
     const initState = getInitiativeState(sess.sharedDoc);
     const hiddenMons = getHiddenMonsters(sess.dmOnlyDoc);
-    const roster = getPartyRoster(sess.sharedDoc);
+    const roster = getActivePartyRoster(sess.sharedDoc);
     const dbMons = (app && app.DB && Array.isArray(app.DB.monsters)) ? app.DB.monsters : [];
     const monQ = String(ui.initMonsterQuery || '').trim().toLowerCase();
     const monMatches = monQ
@@ -2114,7 +2182,7 @@ export function mountBattlemapView(container, initialSess, app) {
     }
 
     if (ui.drawer === 'tokens' && effDM) {
-      const roster = getPartyRoster(sess.sharedDoc);
+      const roster = getActivePartyRoster(sess.sharedDoc);
       const initEntries = getInitiativeState(sess.sharedDoc).entries;
       const dbMons = (app && app.DB && Array.isArray(app.DB.monsters)) ? app.DB.monsters : [];
       const monQ = String(ui.tokenMonsterQuery || '').trim().toLowerCase();
@@ -2232,15 +2300,25 @@ export function mountBattlemapView(container, initialSess, app) {
       return;
     }
     const roster = getPartyRoster(sess.sharedDoc);
-    const localCharIds = new Set(((app && app.state && app.state.characters) || []).map((c) => c && c.id).filter(Boolean));
+    const activeRoster = roster.filter((c) => !c.disabled);
+    const assignedCharId = tok.controllerCharId || '';
+    const controllerOpts = activeRoster.slice();
+    if (assignedCharId && assignedCharId !== '__dm__' && !controllerOpts.some((c) => c.id === assignedCharId)) {
+      const extra = roster.find((c) => c.id === assignedCharId);
+      if (extra) controllerOpts.push(extra);
+    }
+    const localCharIds = new Set(((app && app.state && app.state.characters) || []).filter((c) => c && !c._campaignRemote).map((c) => c.id));
     const linkedCharId = String((sess && sess.record && sess.record.linkedCharId) || '');
-    const isOwnerPlayer = Boolean(tok.charId && (tok.charId === linkedCharId || localCharIds.has(tok.charId)));
-    const isGrantedController = Boolean(tok.controllerCharId && linkedCharId && tok.controllerCharId === linkedCharId);
+    const isLockedToDm = tok.type === 'pc' && tok.controllerCharId === '__dm__';
+    const isOwnerPlayer = !isLockedToDm && Boolean(tok.charId && (tok.charId === linkedCharId || localCharIds.has(tok.charId)));
+    const isGrantedController = Boolean(tok.controllerCharId && tok.controllerCharId !== '__dm__' && linkedCharId && tok.controllerCharId === linkedCharId);
     const canEdit = effDM || isOwnerPlayer || isGrantedController;
-    const canOpenSheet = Boolean(tok.charId && localCharIds.has(tok.charId));
+    const canOpenSheet = Boolean(tok.charId && (effDM || isOwnerPlayer || isGrantedController));
     const canViewStat = Boolean(tok.monsterName && (effDM || isGrantedController));
     const canSeeExactHp = effDM || tok.type === 'pc' || isOwnerPlayer || isGrantedController;
     const hpStatus = getCombatantHealthStatus(tok.hp, tok.maxHp);
+    const dmCtrlVal = tok.type === 'pc' ? '__dm__' : '';
+    const curCtrlVal = tok.controllerCharId || (tok.type === 'pc' ? (tok.charId || '__dm__') : '');
 
     tokenBarEl.classList.remove('hidden');
     tokenBarEl.style.visibility = dragMode === 'token' ? 'hidden' : '';
@@ -2282,12 +2360,10 @@ export function mountBattlemapView(container, initialSess, app) {
               ? `<button type="button" id="vtt-tok-img-del" class="hesavi-vtt-tok-icon-btn text-slate-200" aria-label="Remove token image" title="Remove image${tok.monsterName ? ' (also clears default for ' + esc(tok.monsterName) + ')' : ''}">${iconImgOff}</button>`
               : `<label class="hesavi-vtt-tok-icon-btn text-slate-200 cursor-pointer" title="Upload token image" aria-label="Upload token image">${iconImg}<input type="file" id="vtt-tok-img" accept="image/*" class="hidden" /></label>`) : ''}
             <button type="button" id="vtt-tok-vis" class="hesavi-vtt-tok-icon-btn text-amber-300" aria-label="${tok.isHidden ? 'Reveal token' : 'Hide token'}" title="${tok.isHidden ? 'Reveal to players' : 'Hide from players'}">${tok.isHidden ? iconEye : iconEyeOff}</button>
-            ${tok.type === 'npc' ? `
-              <select id="vtt-tok-controller" aria-label="Player control access" class="h-6 px-1 rounded bg-[#0f1218] border border-[#323949] text-[10px] font-bold text-sky-300" style="max-width:5.5rem" title="Grant control and statblock access to a player">
-                <option value="" ${!tok.controllerCharId ? 'selected' : ''}>DM</option>
-                ${roster.map((c) => `<option value="${esc(c.id)}" ${tok.controllerCharId === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}
-              </select>
-            ` : ''}
+            <select id="vtt-tok-controller" aria-label="Token control assignment" class="h-6 px-1 rounded bg-[#0f1218] border border-[#323949] text-[10px] font-bold text-sky-300" style="max-width:5.5rem" title="Assign token control to DM or a player">
+              <option value="${dmCtrlVal}" ${curCtrlVal === dmCtrlVal ? 'selected' : ''}>DM</option>
+              ${controllerOpts.map((c) => `<option value="${esc(c.id)}" ${curCtrlVal === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}
+            </select>
             <button type="button" id="vtt-tok-del" class="hesavi-vtt-tok-icon-btn bg-rose-950/70 border-rose-500/40 text-rose-200 ml-auto" aria-label="Delete token" title="Delete token">${iconTrash}</button>
           ` : ''}
         </div>

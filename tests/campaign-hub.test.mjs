@@ -15,7 +15,10 @@ import {
   decodeCampaignSnapshot,
   encodeCampaignSnapshot,
   endCombat,
+  exportCampaignSnapshotData,
   findMatchingMonsterInitEntry,
+  getActivePartyRoster,
+  getCampaignCharacterSheet,
   getCampaignMeta,
   getCombatantHealthStatus,
   getDmPrivateNotes,
@@ -28,6 +31,7 @@ import {
   importCampaignSnapshotData,
   moveInitiativeEntry,
   nextInitiativeMonsterLabel,
+  removePartyRosterCard,
   removeSharedListItem,
   renameInitiativeEntry,
   revealHiddenMonster,
@@ -39,6 +43,7 @@ import {
   setInitiativeBannerActive,
   setInitiativeConditions,
   setInitiativeValue,
+  setPartyRosterDisabled,
   sortInitiativeByRoll,
   startCombat,
   summarizePartyLoot,
@@ -47,8 +52,10 @@ import {
   updateHiddenMonsterHp,
   updateLootQty,
   updateLootValue,
+  upsertCampaignCharacterSheet,
   upsertHiddenMonster,
-  upsertInitiativeEntry
+  upsertInitiativeEntry,
+  upsertPartyRosterCard
 } from '../src/features/campaign/campaign-model.js';
 import {
   ACTIVE_CAMPAIGN_KEY,
@@ -756,4 +763,38 @@ test('10. findMatchingMonsterInitEntry prefers unrolled NPCs and falls back to e
     { id: 'npc_x1', name: 'Lich', monsterName: 'Lich', type: 'npc', init: null },
     { id: 'npc_x2', name: 'Lich 2', monsterName: 'Lich', type: 'npc', init: null }
   ], 'lich')?.id, 'npc_x1', 'Case-insensitive exact unrolled name match should win first');
+});
+
+test('11. Party Roster enable/disable, remove, and synced characterSheets LWW + snapshot round-trip', () => {
+  const doc = new Y.Doc();
+  upsertPartyRosterCard(doc, { id: 'c_a', name: 'Aria', level: 5, hp: 30, maxHp: 40, ac: 15, updatedAt: 100 });
+  upsertPartyRosterCard(doc, { id: 'c_b', name: 'Bram', level: 5, hp: 50, maxHp: 50, ac: 18, updatedAt: 100 });
+
+  setPartyRosterDisabled(doc, 'c_a', true);
+  assert.deepEqual(getActivePartyRoster(doc).map((c) => c.id), ['c_b'], 'Disabled PC must be excluded from active roster');
+
+  // Incoming player vitals update without explicit disabled field must preserve DM disabled flag
+  upsertPartyRosterCard(doc, { id: 'c_a', name: 'Aria', level: 5, hp: 35, maxHp: 40, ac: 15, updatedAt: Date.now() + 5000 });
+  assert.equal(getPartyRoster(doc).find((c) => c.id === 'c_a').disabled, true, 'Vitals sync must preserve disabled flag');
+  assert.equal(getPartyRoster(doc).find((c) => c.id === 'c_a').hp, 35);
+
+  // Full character sheet LWW sync & stripping transient _campaignRemote
+  assert.equal(upsertCampaignCharacterSheet(doc, { id: 'c_a', name: 'Aria', level: 5, currentHp: 35, _campaignRemote: true, updatedAt: 200 }), true);
+  assert.equal(getCampaignCharacterSheet(doc, 'c_a')._campaignRemote, undefined, 'Synced sheet must strip _campaignRemote');
+  assert.equal(upsertCampaignCharacterSheet(doc, { id: 'c_a', name: 'Aria Stale', level: 1, updatedAt: 150 }), false, 'Older sheet must not overwrite newer');
+  assert.equal(getCampaignCharacterSheet(doc, 'c_a').name, 'Aria');
+  assert.equal(upsertCampaignCharacterSheet(doc, { id: 'c_a', name: 'Aria Edited', level: 6, updatedAt: 300 }), true);
+  assert.equal(getCampaignCharacterSheet(doc, 'c_a').name, 'Aria Edited');
+
+  // Snapshot export/import preserves characterSheets
+  const snap = exportCampaignSnapshotData(doc);
+  const restored = new Y.Doc();
+  importCampaignSnapshotData(restored, snap);
+  assert.equal(getCampaignCharacterSheet(restored, 'c_a').level, 6);
+  assert.equal(getPartyRoster(restored).find((c) => c.id === 'c_a').disabled, true);
+
+  // Removing from roster purges synced sheet
+  removePartyRosterCard(doc, 'c_a');
+  assert.equal(getCampaignCharacterSheet(doc, 'c_a'), null, 'Removing from roster must delete synced sheet');
+  assert.deepEqual(getPartyRoster(doc).map((c) => c.id), ['c_b']);
 });

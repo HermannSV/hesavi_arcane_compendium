@@ -2,18 +2,23 @@ import { renderQrSvg, scanQrFromVideo } from '../../sync/offline-qr-transport.js
 import { downloadSnapshotFile } from '../../sync/snapshot-file.js';
 import {
   addSharedListItem,
+  buildPartyCardSnapshot,
   decodeCampaignSnapshot,
   exportCampaignSnapshotData,
   getCampaignMeta,
   getPartyRoster,
   getSharedList,
   importCampaignSnapshotData,
+  removePartyRosterCard,
   removeSharedListItem,
   setCampaignSummary,
+  setPartyRosterDisabled,
   summarizePartyLoot,
   toggleQuestDone,
   updateLootQty,
-  updateLootValue
+  updateLootValue,
+  upsertCampaignCharacterSheet,
+  upsertPartyRosterCard
 } from './campaign-model.js';
 import {
   acceptOfflineCampaignAnswer,
@@ -246,7 +251,11 @@ function renderOverviewSubTab(sess, isDM, app) {
   const quests = getSharedList(sess.sharedDoc, 'quests');
   const loot = getSharedList(sess.sharedDoc, 'partyLoot');
   const notes = getSharedList(sess.sharedDoc, 'notes');
-  const localCharIds = new Set(((app && app.state && app.state.characters) || []).map((h) => h && h.id).filter(Boolean));
+  const ownChars = ((app && app.state && app.state.characters) || []).filter((h) => h && h.id && !h._campaignRemote);
+  const localCharIds = new Set(ownChars.map((h) => h.id));
+  const rosterIds = new Set(roster.map((c) => c && c.id).filter(Boolean));
+  const activeCount = roster.filter((c) => !c.disabled).length;
+  const availableToAdd = isDM ? ownChars.filter((h) => !rosterIds.has(h.id)) : [];
   const activePanel = viewState.overviewPanel || 'quests';
   const summaryText = String(meta.summary || '').trim();
   const isSummaryOpen = viewState.summaryEditing || (viewState.summaryOpen !== null ? viewState.summaryOpen : Boolean(summaryText));
@@ -286,11 +295,19 @@ function renderOverviewSubTab(sess, isDM, app) {
 
       <!-- PARTY ROSTER MOSAIC -->
       <div class="ddb-card p-2.5 space-y-2">
-        <div class="flex items-center justify-between gap-2">
-          <h2 class="text-[11px] font-extrabold uppercase tracking-wider text-white">Party Roster (${roster.length})</h2>
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h2 class="text-[11px] font-extrabold uppercase tracking-wider text-white">Party Roster (${activeCount !== roster.length ? `${activeCount}/${roster.length}` : roster.length})</h2>
+          ${isDM && availableToAdd.length > 0 ? `
+            <div class="flex items-center gap-1.5">
+              <select id="camp-roster-add-select" aria-label="Add character to Party Roster" class="h-7 px-2 rounded-lg bg-[#0f1218] border border-[#323949] text-[11px] font-bold text-slate-200" style="min-height:0;max-width:11rem">
+                ${availableToAdd.map((h) => `<option value="${esc(h.id)}">${esc(h.name || 'Hero')} (Lvl ${h.level || 1})</option>`).join('')}
+              </select>
+              <button type="button" id="camp-roster-add-btn" class="h-7 px-2.5 rounded-lg ddb-btn-primary text-[11px] font-extrabold shrink-0">+ Add</button>
+            </div>
+          ` : ''}
         </div>
         ${roster.length === 0 ? `
-          <div class="text-xs text-slate-400 py-1">No linked heroes yet. Players link their character above (or join via Invite / QR) to appear here live.</div>
+          <div class="text-xs text-slate-400 py-1">${isDM ? 'No heroes on the roster yet. Add one of your characters above or invite players via Invite / QR.' : 'No linked heroes yet. Players link their character above (or join via Invite / QR) to appear here live.'}</div>
         ` : `
           <div class="hesavi-roster-mosaic">
             ${roster.map((c) => {
@@ -298,10 +315,11 @@ function renderOverviewSubTab(sess, isDM, app) {
               const barColor = pct > 50 ? '#10b981' : (pct > 25 ? '#f59e0b' : '#f43f5e');
               const av = safeAvatarUrl(c.avatarDataUrl);
               const isLocalHero = localCharIds.has(c.id);
-              const tag = isLocalHero ? 'button' : 'div';
-              const attr = isLocalHero ? `type="button" data-roster-open-char="${esc(c.id)}" title="Open ${esc(c.name)} sheet"` : '';
+              const isDisabled = Boolean(c.disabled);
+              const canOpenSheet = isLocalHero || isDM;
+              const openAttr = canOpenSheet ? `role="button" tabindex="0" data-roster-open-char="${esc(c.id)}" title="Open ${esc(c.name)} sheet"` : '';
               return `
-                <${tag} ${attr} class="hesavi-roster-tile ${isLocalHero ? 'is-clickable' : ''}">
+                <div ${openAttr} class="hesavi-roster-tile ${canOpenSheet ? 'is-clickable' : ''}" ${isDisabled ? 'style="opacity:0.55"' : ''}>
                   <div class="flex items-center gap-1.5 min-w-0">
                     ${av
                       ? `<img src="${esc(av)}" alt="" class="w-7 h-7 rounded-full object-cover border border-[#384152] shrink-0" />`
@@ -310,7 +328,7 @@ function renderOverviewSubTab(sess, isDM, app) {
                     <div class="min-w-0 flex-1">
                       <div class="flex items-center justify-between gap-1 min-w-0">
                         <span class="text-[11px] font-extrabold text-white truncate">${esc(c.name)}</span>
-                        <span class="px-1 py-0.2 rounded bg-[#14171f] border border-[#384152] text-[11px] font-extrabold text-amber-300 ui-num shrink-0">AC ${c.ac}${isLocalHero ? ' &#8599;' : ''}</span>
+                        <span class="px-1 py-0.2 rounded bg-[#14171f] border border-[#384152] text-[11px] font-extrabold text-amber-300 ui-num shrink-0">AC ${c.ac}${canOpenSheet ? ' &#8599;' : ''}</span>
                       </div>
                       <div class="text-[11px] text-slate-400 truncate">Lvl ${c.level} ${esc(c.classSummary)}${!isLocalHero && c.playerName ? ` &bull; ${esc(c.playerName)}` : ''}</div>
                     </div>
@@ -318,12 +336,18 @@ function renderOverviewSubTab(sess, isDM, app) {
                   <div class="hesavi-hp-bar"><div class="hesavi-hp-fill" style="width:${pct}%;background:${barColor};"></div></div>
                   <div class="flex items-center justify-between gap-1 text-[11px] ui-num font-bold leading-none">
                     <span class="text-slate-300 truncate">HP ${c.hp}/${c.maxHp}${c.tempHp > 0 ? ` <span class="text-sky-300">(+${c.tempHp})</span>` : ''}</span>
-                    <span class="text-slate-400 shrink-0">PP ${c.passivePerception}${c.inspiration ? ` <span class="text-amber-300">&#9733;</span>` : ''}</span>
+                    <span class="text-slate-400 shrink-0">${isDisabled ? '<span class="text-amber-300">Inactive</span>' : `PP ${c.passivePerception}${c.inspiration ? ` <span class="text-amber-300">&#9733;</span>` : ''}`}</span>
                   </div>
                   ${Array.isArray(c.conditions) && c.conditions.length > 0 ? `
                     <div class="flex flex-wrap gap-1">${c.conditions.map((cond) => `<span class="px-1 py-0.2 rounded bg-rose-950/70 border border-rose-500/40 text-[11px] font-bold text-rose-200">${esc(cond)}</span>`).join('')}</div>
                   ` : ''}
-                </${tag}>
+                  ${isDM ? `
+                    <div class="pt-1 border-t border-[#2a303c] flex items-center justify-between gap-1">
+                      <button type="button" data-roster-toggle-disabled="${esc(c.id)}" class="px-1.5 py-0.5 rounded border text-[10px] font-bold ${isDisabled ? 'bg-emerald-950/70 border-emerald-500/40 text-emerald-200' : 'bg-[#1b1f27] border-[#323949] text-slate-300 hover:text-amber-300'}">${isDisabled ? 'Enable' : 'Disable'}</button>
+                      <button type="button" data-roster-remove="${esc(c.id)}" class="px-1.5 py-0.5 rounded bg-[#1b1f27] border border-[#323949] text-[10px] font-bold text-rose-300 hover:border-rose-500/50">Remove</button>
+                    </div>
+                  ` : ''}
+                </div>
               `;
             }).join('')}
           </div>
@@ -852,6 +876,60 @@ function bindActiveEvents(root, sess, app) {
       if (!charId) return;
       if (typeof app.openCampaignCharacterDrawer === 'function') app.openCampaignCharacterDrawer(charId);
       else if (typeof app.openCharacterSheet === 'function') app.openCharacterSheet(charId);
+    });
+    el.addEventListener('keydown', (ev) => {
+      if (ev.target === el && (ev.key === 'Enter' || ev.key === ' ')) {
+        ev.preventDefault();
+        const charId = el.getAttribute('data-roster-open-char');
+        if (charId && typeof app.openCampaignCharacterDrawer === 'function') app.openCampaignCharacterDrawer(charId);
+      }
+    });
+  });
+  root.querySelector('#camp-roster-add-btn')?.addEventListener('click', () => {
+    const sel = root.querySelector('#camp-roster-add-select');
+    const charId = sel ? sel.value : '';
+    if (!charId) return;
+    const ch = ((app && app.state && app.state.characters) || []).find((h) => h && h.id === charId && !h._campaignRemote);
+    if (!ch) return;
+    const card = buildPartyCardSnapshot(ch, app, sess.record.playerName || 'DM');
+    if (card) upsertPartyRosterCard(sess.sharedDoc, card);
+    upsertCampaignCharacterSheet(sess.sharedDoc, ch);
+    app.showStatusToast(`Added ${ch.name || 'Character'} to Party Roster.`);
+    renderCampaignRoot(root, app);
+  });
+  root.querySelectorAll('[data-roster-toggle-disabled]').forEach((btn) => {
+    btn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      const charId = btn.getAttribute('data-roster-toggle-disabled');
+      const cur = getPartyRoster(sess.sharedDoc).find((c) => c && c.id === charId);
+      if (!cur) return;
+      const nextDisabled = !cur.disabled;
+      setPartyRosterDisabled(sess.sharedDoc, charId, nextDisabled);
+      app.showStatusToast(`${cur.name} ${nextDisabled ? 'disabled for this session' : 'enabled for this session'}.`);
+      renderCampaignRoot(root, app);
+    });
+  });
+  root.querySelectorAll('[data-roster-remove]').forEach((btn) => {
+    btn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      if (btn.dataset.confirmArmed !== '1') {
+        const orig = btn.textContent;
+        btn.dataset.confirmArmed = '1';
+        btn.textContent = 'Confirm?';
+        setTimeout(() => {
+          if (btn.dataset.confirmArmed === '1') {
+            delete btn.dataset.confirmArmed;
+            btn.textContent = orig;
+          }
+        }, 3500);
+        return;
+      }
+      const charId = btn.getAttribute('data-roster-remove');
+      if (!charId) return;
+      removePartyRosterCard(sess.sharedDoc, charId);
+      if (sess.record.linkedCharId === charId) setLinkedCharacter('', app);
+      app.showStatusToast('Removed from Party Roster.');
+      renderCampaignRoot(root, app);
     });
   });
 

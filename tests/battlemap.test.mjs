@@ -20,6 +20,7 @@ import {
   filterTokensForView,
   getActiveBattlemapId,
   getBattlemaps,
+  getDrawingHandlePoint,
   getDrawingsForMap,
   getFogRevealedSet,
   getMapGridDimensions,
@@ -28,6 +29,8 @@ import {
   setMonsterImage,
   getTokensForMap,
   hideBattlemapToken,
+  hitTestBattlemapDrawing,
+  moveBattlemapDrawing,
   moveBattlemapToken,
   paintFogCells,
   relinkBattlemapTokensInitId,
@@ -579,4 +582,36 @@ test('9. Token-aligned auras (normalization, geometry) and deleteBattlemapTokens
   assert.ok(!viewSrc.includes('id="vtt-banner-start"') && !viewSrc.includes('id="vtt-banner-end"') && !viewSrc.includes('id="vtt-banner-sort"'), 'Start, End, and Sort controls must be removed from initiative banner');
   assert.ok(cssSrc.includes('.hesavi-vtt-init-cap-stack') && cssSrc.includes('.hesavi-init-score:not(.hesavi-init-score-roll)'), 'Banner cap stack and mobile initiative score hide rule must exist');
   assert.ok(cssSrc.includes('.hesavi-vtt-aura-chip') && cssSrc.includes('.hesavi-vtt-aura-panel'), 'Aura chip and panel CSS must exist');
+});
+
+test('10. Movable drawn AoE shapes, hitTestBattlemapDrawing, universal token assignment, and active roster', () => {
+  const shared = new Y.Doc();
+  const m = upsertBattlemap(shared, { id: 'm_drv', name: 'Glade', width: 1400, height: 1050, gridSize: 70, feetPerSquare: 5 });
+  const circ = upsertBattlemapDrawing(shared, { id: 'd_moon', mapId: m.id, shape: 'circle', x1: 245, y1: 245, x2: 385, y2: 245, color: '#38bdf8', opacity: 0.35 });
+  const sq = upsertBattlemapDrawing(shared, { id: 'd_web', mapId: m.id, shape: 'square', x1: 700, y1: 350, x2: 840, y2: 490, color: '#eab308', opacity: 0.3 });
+  const cone = upsertBattlemapDrawing(shared, { id: 'd_cone', mapId: m.id, shape: 'cone', x1: 105, y1: 735, x2: 315, y2: 735, color: '#f43f5e', opacity: 0.3 });
+  const line = upsertBattlemapDrawing(shared, { id: 'd_line', mapId: m.id, shape: 'line', x1: 525, y1: 105, x2: 805, y2: 105, color: '#10b981', opacity: 0.4 });
+  const drawings = getDrawingsForMap(shared, m.id);
+
+  assert.equal(hitTestBattlemapDrawing(245, 245, drawings, m)?.id, 'd_moon', 'Should hit circle center');
+  assert.equal(hitTestBattlemapDrawing(770, 420, drawings, m)?.id, 'd_web', 'Should hit square interior');
+  assert.equal(hitTestBattlemapDrawing(210, 735, drawings, m)?.id, 'd_cone', 'Should hit cone interior');
+  assert.equal(hitTestBattlemapDrawing(665, 108, drawings, m)?.id, 'd_line', 'Should hit line midpoint');
+  assert.equal(hitTestBattlemapDrawing(1350, 1000, drawings, m), null, 'Should miss empty corner');
+
+  const moved = moveBattlemapDrawing(shared, circ.id, 140, -70);
+  assert.equal(moved.x1, 385);
+  assert.equal(moved.y1, 175);
+  assert.equal(moved.x2, 525);
+  assert.equal(moved.y2, 175);
+  const handle = getDrawingHandlePoint(moved, m);
+  assert.ok(Math.abs(handle.x - 385) < 40 && Math.abs(handle.y - 175) < 40);
+  assert.equal(sq.shape, 'square');
+  assert.equal(cone.shape, 'cone');
+  assert.equal(line.shape, 'line');
+
+  const viewSrc = fs.readFileSync(path.join(process.cwd(), 'src/features/battlemap/battlemap-view.js'), 'utf8');
+  assert.ok(viewSrc.includes('id="vtt-draw-move"') && viewSrc.includes('moveBattlemapDrawing(') && viewSrc.includes('hitTestBattlemapDrawing('), 'Draw dropdown must offer Move mode');
+  assert.ok(!viewSrc.includes("tok.type === 'npc' ? `\n              <select id=\"vtt-tok-controller\""), 'Controller dropdown must render for all tokens including PCs');
+  assert.ok(viewSrc.includes("tok.controllerCharId === '__dm__'") && viewSrc.includes('getActivePartyRoster(sess.sharedDoc)'), 'VTT must support DM PC lock and filter disabled PCs');
 });

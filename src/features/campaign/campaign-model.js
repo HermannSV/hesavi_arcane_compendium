@@ -139,14 +139,30 @@ export function upsertPartyRosterCard(sharedDoc, card) {
   const roster = sharedDoc.getMap('roster');
   const existing = roster.get(card.id);
   if (existing && Number(existing.updatedAt || 0) > Number(card.updatedAt || 0)) return;
-  const changed = !existing || !sameJson(existing, card);
+  const nextCard = Object.assign({}, card, {
+    disabled: card.disabled !== undefined ? Boolean(card.disabled) : Boolean(existing && existing.disabled)
+  });
+  const changed = !existing || !sameJson(existing, nextCard);
   sharedDoc.transact(() => {
     if (changed) {
-      roster.set(card.id, card);
+      roster.set(nextCard.id, nextCard);
       sharedDoc.getMap('meta').set('updatedAt', Date.now());
     }
-    syncCharacterVitalsToInitiative(sharedDoc, card);
+    syncCharacterVitalsToInitiative(sharedDoc, nextCard);
   });
+}
+
+export function setPartyRosterDisabled(sharedDoc, charId, disabled) {
+  if (!sharedDoc || !charId) return null;
+  const roster = sharedDoc.getMap('roster');
+  const cur = roster.get(String(charId));
+  if (!cur) return null;
+  const updated = Object.assign({}, cur, {
+    disabled: Boolean(disabled),
+    updatedAt: Math.max(Date.now(), Number(cur.updatedAt || 0) + 1)
+  });
+  upsertPartyRosterCard(sharedDoc, updated);
+  return updated;
 }
 
 export function updatePartyRosterHp(sharedDoc, charId, delta) {
@@ -164,8 +180,13 @@ export function updatePartyRosterHp(sharedDoc, charId, delta) {
 }
 
 export function removePartyRosterCard(sharedDoc, charId) {
-  if (!charId) return;
-  sharedDoc.getMap('roster').delete(String(charId));
+  if (!sharedDoc || !charId) return;
+  const id = String(charId);
+  sharedDoc.transact(() => {
+    sharedDoc.getMap('roster').delete(id);
+    sharedDoc.getMap('characterSheets').delete(id);
+    sharedDoc.getMap('meta').set('updatedAt', Date.now());
+  });
 }
 
 export function getPartyRoster(sharedDoc) {
@@ -174,6 +195,66 @@ export function getPartyRoster(sharedDoc) {
     if (card && card.id) list.push(card);
   });
   return list.sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
+}
+
+export function getActivePartyRoster(sharedDoc) {
+  return getPartyRoster(sharedDoc).filter((c) => !c.disabled);
+}
+
+// ============================================================================
+// Synced Full Campaign Character Sheets (sharedDoc)
+// ============================================================================
+
+function cloneSheetForSync(ch) {
+  if (!ch || !ch.id) return null;
+  let copy;
+  try {
+    copy = JSON.parse(JSON.stringify(ch));
+  } catch (_) {
+    return null;
+  }
+  delete copy._campaignRemote;
+  const rawAvatar = typeof copy.avatarDataUrl === 'string' ? copy.avatarDataUrl.trim() : '';
+  if (rawAvatar && estimateStringBytes(rawAvatar) > MAX_ROSTER_AVATAR_BYTES) {
+    copy.avatarDataUrl = '';
+  }
+  copy.updatedAt = Number(copy.updatedAt || Date.now());
+  return copy;
+}
+
+export function upsertCampaignCharacterSheet(sharedDoc, ch) {
+  if (!sharedDoc || !ch || !ch.id) return false;
+  const copy = cloneSheetForSync(ch);
+  if (!copy) return false;
+  const sheets = sharedDoc.getMap('characterSheets');
+  const existing = sheets.get(String(copy.id));
+  if (existing && Number(existing.updatedAt || 0) > Number(copy.updatedAt || 0)) return false;
+  if (existing && sameJson(existing, copy)) return false;
+  sharedDoc.transact(() => {
+    sheets.set(String(copy.id), copy);
+    sharedDoc.getMap('meta').set('updatedAt', Date.now());
+  }, 'sheet-sync');
+  return true;
+}
+
+export function getCampaignCharacterSheet(sharedDoc, charId) {
+  if (!sharedDoc || !charId) return null;
+  const raw = sharedDoc.getMap('characterSheets').get(String(charId));
+  if (!raw || !raw.id) return null;
+  try {
+    return JSON.parse(JSON.stringify(raw));
+  } catch (_) {
+    return null;
+  }
+}
+
+export function getAllCampaignCharacterSheets(sharedDoc) {
+  if (!sharedDoc) return [];
+  const out = [];
+  sharedDoc.getMap('characterSheets').forEach((sheet) => {
+    if (sheet && sheet.id) out.push(sheet);
+  });
+  return out;
 }
 
 export function pushSharedDiceRoll(sharedDoc, roll) {
@@ -856,6 +937,7 @@ export function exportCampaignSnapshotData(sharedDoc) {
   return {
     meta: getCampaignMeta(sharedDoc),
     roster: getPartyRoster(sharedDoc),
+    characterSheets: getAllCampaignCharacterSheets(sharedDoc),
     diceFeed: getSharedDiceFeed(sharedDoc),
     initiative: getInitiativeState(sharedDoc),
     quests: getSharedList(sharedDoc, 'quests'),
@@ -883,6 +965,12 @@ export function importCampaignSnapshotData(sharedDoc, snap) {
         if (!cur || Number(card.updatedAt || 0) >= Number(cur.updatedAt || 0)) {
           roster.set(card.id, card);
         }
+      });
+    }
+    if (Array.isArray(snap.characterSheets)) {
+      snap.characterSheets.forEach((ch) => {
+        if (!ch || !ch.id) return;
+        upsertCampaignCharacterSheet(sharedDoc, ch);
       });
     }
     if (snap.initiative && typeof snap.initiative === 'object') {
