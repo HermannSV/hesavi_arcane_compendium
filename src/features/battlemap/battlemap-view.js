@@ -1209,7 +1209,7 @@ export function mountBattlemapView(container, initialSess, app) {
     initTogglePillEl.innerHTML = '';
     initBannerEl.classList.remove('hidden');
     const localCharIds = new Set(((app && app.state && app.state.characters) || []).map((c) => c && c.id).filter(Boolean));
-    const rollDieSvg = '<svg class="w-3 h-3" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.2" fill="currentColor" stroke="none"/><circle cx="15.5" cy="8.5" r="1.2" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="8.5" cy="15.5" r="1.2" fill="currentColor" stroke="none"/><circle cx="15.5" cy="15.5" r="1.2" fill="currentColor" stroke="none"/></svg>';
+    const rollDieSvg = '<svg width="12" height="12" class="shrink-0" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.2" fill="currentColor" stroke="none"/><circle cx="15.5" cy="8.5" r="1.2" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="8.5" cy="15.5" r="1.2" fill="currentColor" stroke="none"/><circle cx="15.5" cy="15.5" r="1.2" fill="currentColor" stroke="none"/></svg>';
     const hasEntries = initState.entries.length > 0;
     initBannerEl.innerHTML = `
       <div class="hesavi-vtt-init-banner-cap">
@@ -1315,9 +1315,9 @@ export function mountBattlemapView(container, initialSess, app) {
     const drawingCount = activeMap ? getDrawingsForMap(sess.sharedDoc, activeMap.id).length : 0;
     const hasInitEntries = initState.entries.length > 0;
     const canSortInit = initState.entries.length > 1;
-    const playSvg = '<svg class="w-3 h-3 shrink-0" aria-hidden="true" fill="currentColor" viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4"/></svg>';
-    const stopSvg = '<svg class="w-2.5 h-2.5 shrink-0" aria-hidden="true" fill="currentColor" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2"/></svg>';
-    const sortSvg = '<svg class="w-3 h-3 shrink-0" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" viewBox="0 0 24 24"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="15" y2="12"/><line x1="4" y1="18" x2="10" y2="18"/></svg>';
+    const playSvg = '<svg width="12" height="12" class="shrink-0" aria-hidden="true" fill="currentColor" viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4"/></svg>';
+    const stopSvg = '<svg width="11" height="11" class="shrink-0" aria-hidden="true" fill="currentColor" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2"/></svg>';
+    const sortSvg = '<svg width="12" height="12" class="shrink-0" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" viewBox="0 0 24 24"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="15" y2="12"/><line x1="4" y1="18" x2="10" y2="18"/></svg>';
 
     toolbarEl.innerHTML = `
       <div class="hesavi-vtt-toolbar w-full">
@@ -1361,9 +1361,9 @@ export function mountBattlemapView(container, initialSess, app) {
                 <div id="vtt-init-dropdown" class="hesavi-vtt-fog-dropdown" role="menu" aria-label="Initiative controls">
                   <div class="text-[10px] font-extrabold uppercase tracking-wider text-amber-300">Combat &amp; Order</div>
                   ${initState.combatStarted
-                    ? `<button type="button" id="vtt-init-menu-end" role="menuitem" class="hesavi-vtt-tool-btn inline-flex items-center justify-center gap-1.5 bg-rose-950/70 border-rose-500/40 text-rose-200 hover:bg-rose-900/70">${stopSvg}<span>End Combat</span></button>`
-                    : `<button type="button" id="vtt-init-menu-start" role="menuitem" ${hasInitEntries ? '' : 'disabled'} class="hesavi-vtt-tool-btn inline-flex items-center justify-center gap-1.5 ${hasInitEntries ? 'bg-emerald-950/70 border-emerald-500/40 text-emerald-200 hover:bg-emerald-900/70' : 'opacity-50 cursor-not-allowed'}">${playSvg}<span>Start Combat</span></button>`}
-                  <button type="button" id="vtt-init-menu-sort" role="menuitem" ${canSortInit ? '' : 'disabled'} class="hesavi-vtt-tool-btn inline-flex items-center justify-center gap-1.5 ${canSortInit ? '' : 'opacity-50 cursor-not-allowed'}">${sortSvg}<span>Sort by Initiative</span></button>
+                    ? `<button type="button" id="vtt-init-menu-end" role="menuitem" class="w-full h-7 px-2.5 rounded-lg inline-flex items-center justify-center gap-1.5 bg-rose-950/70 border border-rose-500/40 text-[11px] font-bold text-rose-200 hover:bg-rose-900/70">${stopSvg}<span>End Combat</span></button>`
+                    : `<button type="button" id="vtt-init-menu-start" role="menuitem" ${hasInitEntries ? '' : 'disabled'} class="w-full h-7 px-2.5 rounded-lg inline-flex items-center justify-center gap-1.5 text-[11px] font-bold border ${hasInitEntries ? 'bg-emerald-950/70 border-emerald-500/40 text-emerald-200 hover:bg-emerald-900/70' : 'bg-[#232833] border-[#384152] text-slate-400 opacity-50 cursor-not-allowed'}">${playSvg}<span>Start Combat</span></button>`}
+                  <button type="button" id="vtt-init-menu-sort" role="menuitem" ${canSortInit ? '' : 'disabled'} class="w-full h-7 px-2.5 rounded-lg inline-flex items-center justify-center gap-1.5 bg-[#232833] border border-[#384152] text-[11px] font-bold text-slate-200 ${canSortInit ? 'hover:bg-[#2e3543] hover:text-white' : 'opacity-50 cursor-not-allowed'}">${sortSvg}<span>Sort by Initiative</span></button>
                 </div>
               ` : ''}
             </div>

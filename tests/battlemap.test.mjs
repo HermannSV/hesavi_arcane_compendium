@@ -334,6 +334,7 @@ test('6. VTT .hidden cascade fix, BG3 Initiative banner, Encounter split, mobile
 
   assert.ok(!/\btop-2\b/.test(viewSrc), 'battlemap-view.js must not use uncompiled top-2');
   assert.ok(!/\bbottom-2\b/.test(viewSrc), 'battlemap-view.js must not use uncompiled bottom-2');
+  assert.ok(!/(?<![\w.-])(?:w-2\.5|h-2\.5|h-3)(?![\w.-])/.test(viewSrc), 'battlemap-view.js must not use uncompiled w-2.5, h-2.5, or h-3');
   assert.ok(!viewSrc.includes('bg-[#0e0e11]'), 'battlemap-view.js must not use uncompiled bg-[#0e0e11]');
   assert.ok(!campSrc.includes('bg-[#0e0e11]'), 'campaign-view.js must not use uncompiled bg-[#0e0e11]');
   assert.ok(!/\bon(?:click|change|input|submit|keydown|keyup)=/.test(viewSrc), 'battlemap-view.js must have zero inline event handlers');
