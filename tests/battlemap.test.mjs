@@ -568,5 +568,11 @@ test('9. Token-aligned auras (normalization, geometry) and deleteBattlemapTokens
   const cssSrc = fs.readFileSync(path.join(process.cwd(), 'src/styles/app.css'), 'utf8');
   assert.ok(viewSrc.includes('id="vtt-tok-aura-toggle"') && viewSrc.includes('id="vtt-tok-aura-radius"') && viewSrc.includes('id="vtt-tok-aura-confirm"'), 'Token popover must include Aura dropdown controls');
   assert.ok(viewSrc.includes('function syncManualTokenToEncounter(') && viewSrc.includes('deleteBattlemapTokensByInitId('), 'battlemap-view.js must wire encounter add/remove sync');
+  assert.ok(viewSrc.includes('data-banner-roll=') && cssSrc.includes('.hesavi-init-score-roll'), 'Unrolled banner cards must offer clickable initiative roll button');
+  assert.ok(viewSrc.includes('id="vtt-tok-cond-add" aria-label="Add condition" class="hesavi-vtt-tok-dropdown"') && viewSrc.includes('id="vtt-tok-aura-toggle" class="hesavi-vtt-tok-dropdown'), '+ Cond and + Aura must share hesavi-vtt-tok-dropdown sizing');
+  assert.ok(cssSrc.includes('.hesavi-vtt-token-popover select,') && cssSrc.includes('min-height: 0;'), 'Token popover must override global select/input min-height');
+  const delStart = viewSrc.indexOf("querySelector('#vtt-tok-del')");
+  const delBlock = viewSrc.slice(delStart, viewSrc.indexOf('function renderChrome', delStart));
+  assert.ok(delBlock.includes('removeInitiativeEntry(') && delBlock.includes('removeHiddenMonster('), '#vtt-tok-del must remove unreferenced public/hidden encounter entries');
   assert.ok(cssSrc.includes('.hesavi-vtt-aura-chip') && cssSrc.includes('.hesavi-vtt-aura-panel'), 'Aura chip and panel CSS must exist');
 });

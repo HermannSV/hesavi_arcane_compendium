@@ -4,6 +4,7 @@ import { createOfflineQrHost, joinOfflineQrHost, renderQrSvg } from '../../sync/
 import {
   buildPartyCardSnapshot,
   clearSharedDiceFeed,
+  findMatchingMonsterInitEntry,
   getCampaignMeta,
   getInitiativeState,
   getPartyRoster,
@@ -422,20 +423,30 @@ function handleLocalRollHook(rollItem, app) {
     const isMonsterRoll = Boolean(rollItem.isMonsterRoll) || /monster/i.test(String(rollItem.label || ''));
     if (isMonsterRoll) {
       const cleanName = String(rollItem.charName || actor || 'Monster').trim();
-      const dbMons = (app && app.DB && Array.isArray(app.DB.monsters)) ? app.DB.monsters : [];
-      const mon = dbMons.find((m) => m && m.name && m.name.toLowerCase() === cleanName.toLowerCase()) || null;
-      const hpMatch = mon && String(mon.hp || '').match(/\d+/);
-      upsertInitiativeEntry(_session.sharedDoc, {
-        id: `npc_roll_${cleanName.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
-        name: cleanName,
-        init: Number(rollItem.total) || 0,
-        initMod: mon ? Math.floor(((Number(mon.dex) || 10) - 10) / 2) : 0,
-        hp: hpMatch ? Math.max(1, parseInt(hpMatch[0], 10) || 10) : null,
-        maxHp: hpMatch ? Math.max(1, parseInt(hpMatch[0], 10) || 10) : null,
-        ac: mon ? (Number(mon.ac) || null) : null,
-        type: 'npc',
-        monsterName: mon ? mon.name : cleanName
-      });
+      const existing = findMatchingMonsterInitEntry(getInitiativeState(_session.sharedDoc).entries, cleanName);
+      if (existing) {
+        upsertInitiativeEntry(_session.sharedDoc, {
+          id: existing.id,
+          name: existing.name,
+          init: Number(rollItem.total) || 0,
+          type: 'npc'
+        });
+      } else {
+        const dbMons = (app && app.DB && Array.isArray(app.DB.monsters)) ? app.DB.monsters : [];
+        const mon = dbMons.find((m) => m && m.name && m.name.toLowerCase() === cleanName.toLowerCase()) || null;
+        const hpMatch = mon && String(mon.hp || '').match(/\d+/);
+        upsertInitiativeEntry(_session.sharedDoc, {
+          id: `npc_roll_${cleanName.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
+          name: cleanName,
+          init: Number(rollItem.total) || 0,
+          initMod: mon ? Math.floor(((Number(mon.dex) || 10) - 10) / 2) : 0,
+          hp: hpMatch ? Math.max(1, parseInt(hpMatch[0], 10) || 10) : null,
+          maxHp: hpMatch ? Math.max(1, parseInt(hpMatch[0], 10) || 10) : null,
+          ac: mon ? (Number(mon.ac) || null) : null,
+          type: 'npc',
+          monsterName: mon ? mon.name : cleanName
+        });
+      }
     } else {
       const card = linkedCh ? buildPartyCardSnapshot(linkedCh, app, _session.record.playerName) : null;
       upsertInitiativeEntry(_session.sharedDoc, {

@@ -336,6 +336,20 @@ export function nextInitiativeMonsterLabel(entries, baseName) {
   return `${clean} ${n}`;
 }
 
+export function findMatchingMonsterInitEntry(entries, monsterName) {
+  const target = String(monsterName || '').trim().toLowerCase();
+  if (!target || !Array.isArray(entries)) return null;
+  const npcs = entries.filter((e) => e && e.type === 'npc');
+  const isUnrolled = (e) => e.init === null || e.init === undefined;
+  const nameEq = (e) => String(e.name || '').trim().toLowerCase() === target;
+  const monEq = (e) => String(e.monsterName || '').trim().toLowerCase() === target;
+  return npcs.find((e) => isUnrolled(e) && nameEq(e))
+    || npcs.find((e) => isUnrolled(e) && monEq(e))
+    || npcs.find(nameEq)
+    || npcs.find(monEq)
+    || null;
+}
+
 export function upsertInitiativeEntry(sharedDoc, raw) {
   if (!raw || !raw.name) return null;
   const initMap = sharedDoc.getMap('initiative');

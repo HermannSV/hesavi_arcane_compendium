@@ -15,6 +15,7 @@ import {
   decodeCampaignSnapshot,
   encodeCampaignSnapshot,
   endCombat,
+  findMatchingMonsterInitEntry,
   getCampaignMeta,
   getCombatantHealthStatus,
   getDmPrivateNotes,
@@ -739,4 +740,20 @@ test('9. summarizePartyLoot totals quantities and converts pp/gp/ep/sp/cp values
   // 300 + 50 + 20 + 2.5 + 0.5 + 0.5 + 1000 + 0 = 1373.5
   assert.equal(sum.totalGp, 1373.5);
   assert.equal(sum.formattedGp, '1,373.5 gp');
+});
+
+test('10. findMatchingMonsterInitEntry prefers unrolled NPCs and falls back to existing rolled cards', () => {
+  const entries = [
+    { id: 'pc_1', name: 'Beholder', type: 'pc', init: null },
+    { id: 'npc_b1', name: 'Beholder', monsterName: 'Beholder', type: 'npc', init: 14 },
+    { id: 'npc_b2', name: 'Beholder 2', monsterName: 'Beholder', type: 'npc', init: null },
+    { id: 'npc_g1', name: 'Goblin 1', monsterName: 'Goblin', type: 'npc', init: 8 }
+  ];
+  assert.equal(findMatchingMonsterInitEntry(entries, 'Beholder')?.id, 'npc_b2', 'Should prefer unrolled matching monsterName over rolled exact name and ignore PCs');
+  assert.equal(findMatchingMonsterInitEntry(entries, 'Goblin')?.id, 'npc_g1', 'Should fall back to rolled matching monsterName when none are unrolled');
+  assert.equal(findMatchingMonsterInitEntry(entries, 'Dragon'), null, 'Should return null when no matching NPC exists');
+  assert.equal(findMatchingMonsterInitEntry([
+    { id: 'npc_x1', name: 'Lich', monsterName: 'Lich', type: 'npc', init: null },
+    { id: 'npc_x2', name: 'Lich 2', monsterName: 'Lich', type: 'npc', init: null }
+  ], 'lich')?.id, 'npc_x1', 'Case-insensitive exact unrolled name match should win first');
 });
