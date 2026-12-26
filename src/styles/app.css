@@ -1342,6 +1342,23 @@
         box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
         margin-bottom: 0;
       }
+      /* Keep builder sticky footer Cancel button clear of bottom-left Dice/Log dock */
+      .ui-sticky-footer {
+        padding-left: 11rem;
+      }
+    }
+    @media (pointer: coarse) {
+      .ui-sticky-footer button,
+      .ui-seg-btn,
+      .ui-opt-chip,
+      #sheet-edit-modal-root button,
+      #builder-step-tabs button {
+        min-height: 44px;
+      }
+      .ui-opt-chip {
+        padding-top: 0.5rem;
+        padding-bottom: 0.5rem;
+      }
     }
     .ui-floating-drawers {
       pointer-events: auto;

@@ -433,14 +433,39 @@ function validateCharacterSchema(ch) {
       if (!isNaN(v)) baseAbilities[k] = Math.max(1, Math.min(30, v));
     });
   }
+  const normalizedClasses = Array.isArray(ch.classes)
+    ? ch.classes
+        .filter(c => isPlainObject(c) && typeof c.classKey === 'string' && c.classKey.trim())
+        .map((c, idx) => ({
+          classKey: c.classKey.trim(),
+          subclassKey: typeof c.subclassKey === 'string' ? c.subclassKey.trim() : '',
+          level: Math.max(1, Math.min(20, parseInt(c.level, 10) || 1)),
+          fightingStyle: typeof c.fightingStyle === 'string' ? c.fightingStyle.trim() : '',
+          isStarting: c.isStarting !== undefined ? Boolean(c.isStarting) : idx === 0
+        }))
+    : undefined;
+  const hasCanonicalClasses = Boolean(normalizedClasses && normalizedClasses.length > 0);
+  const legacySecondary = Array.isArray(ch.secondaryClasses)
+    ? ch.secondaryClasses
+        .filter(sc => isPlainObject(sc) && typeof sc.classKey === 'string' && sc.classKey.trim())
+        .map(sc => ({
+          classKey: sc.classKey.trim(),
+          subclassKey: typeof sc.subclassKey === 'string' ? sc.subclassKey.trim() : '',
+          level: Math.max(1, Math.min(19, parseInt(sc.level, 10) || 1)),
+          fightingStyle: typeof sc.fightingStyle === 'string' ? sc.fightingStyle.trim() : ''
+        }))
+    : [];
+  const derivedTotalLevel = hasCanonicalClasses
+    ? Math.max(1, Math.min(20, normalizedClasses.reduce((s, c) => s + c.level, 0)))
+    : level;
   return Object.assign({}, ch, {
     id,
     name,
-    level,
+    level: derivedTotalLevel,
     raceKey: typeof ch.raceKey === 'string' ? ch.raceKey : 'human',
     subraceKey: typeof ch.subraceKey === 'string' ? ch.subraceKey : '',
-    classKey: typeof ch.classKey === 'string' ? ch.classKey : 'fighter',
-    subclassKey: typeof ch.subclassKey === 'string' ? ch.subclassKey : '',
+    classKey: hasCanonicalClasses ? normalizedClasses[0].classKey : (typeof ch.classKey === 'string' ? ch.classKey : 'fighter'),
+    subclassKey: hasCanonicalClasses ? normalizedClasses[0].subclassKey : (typeof ch.subclassKey === 'string' ? ch.subclassKey : ''),
     backgroundKey: typeof ch.backgroundKey === 'string' ? ch.backgroundKey : 'acolyte',
     alignment: typeof ch.alignment === 'string' ? ch.alignment : 'Neutral Good',
     campaign: typeof ch.campaign === 'string' ? ch.campaign : '',
@@ -459,18 +484,34 @@ function validateCharacterSchema(ch) {
     avatarDataUrl: (typeof ch.avatarDataUrl === 'string' && estimateDataUrlByteLength(ch.avatarDataUrl) <= GUARDRAIL_CONFIG.MAX_AVATAR_BYTES)
       ? ch.avatarDataUrl.trim()
       : '',
-    multiclassEnabled: Boolean(ch.multiclassEnabled && Array.isArray(ch.secondaryClasses) && ch.secondaryClasses.length > 0) || Boolean(ch.multiclassEnabled),
-    primaryClassLevel: Math.max(1, Math.min(20, parseInt(ch.primaryClassLevel !== undefined ? ch.primaryClassLevel : ch.level, 10) || level)),
-    secondaryClasses: Array.isArray(ch.secondaryClasses)
-      ? ch.secondaryClasses
-          .filter(sc => isPlainObject(sc) && typeof sc.classKey === 'string' && sc.classKey.trim())
-          .map(sc => ({
-            classKey: sc.classKey.trim(),
-            subclassKey: typeof sc.subclassKey === 'string' ? sc.subclassKey.trim() : '',
-            level: Math.max(1, Math.min(19, parseInt(sc.level, 10) || 1)),
-            fightingStyle: typeof sc.fightingStyle === 'string' ? sc.fightingStyle.trim() : ''
-          }))
-      : [],
+    multiclassEnabled: hasCanonicalClasses
+      ? normalizedClasses.length > 1
+      : Boolean(legacySecondary.length > 0 && ch.multiclassEnabled),
+    primaryClassLevel: hasCanonicalClasses
+      ? normalizedClasses[0].level
+      : Math.max(1, Math.min(20, parseInt(ch.primaryClassLevel !== undefined ? ch.primaryClassLevel : ch.level, 10) || level)),
+    secondaryClasses: hasCanonicalClasses
+      ? normalizedClasses.slice(1).map(c => ({ classKey: c.classKey, subclassKey: c.subclassKey, level: c.level, fightingStyle: c.fightingStyle }))
+      : legacySecondary,
+    classes: normalizedClasses,
+    fightingStyle: hasCanonicalClasses
+      ? normalizedClasses[0].fightingStyle
+      : (typeof ch.fightingStyle === 'string' ? ch.fightingStyle.trim() : ''),
+    asiChoices: isPlainObject(ch.asiChoices) ? ch.asiChoices : (ch.asiChoices ? {} : undefined),
+    featureChoices: isPlainObject(ch.featureChoices) ? ch.featureChoices : (ch.featureChoices ? {} : undefined),
+    featureUses: isPlainObject(ch.featureUses) ? ch.featureUses : (ch.featureUses ? {} : undefined),
+    pactSlotsUsed: Math.max(0, Math.min(8, parseInt(ch.pactSlotsUsed, 10) || 0)),
+    hpMode: ch.hpMode === 'manual' ? 'manual' : (ch.hpMode === 'auto' ? 'auto' : undefined),
+    multiclassOverride: Boolean(ch.multiclassOverride),
+    spellSources: isPlainObject(ch.spellSources)
+      ? Object.fromEntries(Object.entries(ch.spellSources).filter(([k, v]) => typeof k === 'string' && typeof v === 'string'))
+      : undefined,
+    reviewFlags: isPlainObject(ch.reviewFlags)
+      ? {
+          spells: Array.isArray(ch.reviewFlags.spells) ? ch.reviewFlags.spells.filter(x => typeof x === 'string') : [],
+          items: Array.isArray(ch.reviewFlags.items) ? ch.reviewFlags.items.filter(x => typeof x === 'string') : []
+        }
+      : undefined,
     creatures: Array.isArray(ch.creatures) ? ch.creatures.filter(x => typeof x === 'string' && x.trim().length > 0) : [],
     hitDiceUsedByDie: isPlainObject(ch.hitDiceUsedByDie)
       ? Object.fromEntries(Object.entries(ch.hitDiceUsedByDie).map(([k, v]) => [String(k), Math.max(0, parseInt(v, 10) || 0)]))
@@ -518,8 +559,157 @@ function validateCharacterSchema(ch) {
   });
 }
 
+// 5e PHB Ch. 6 Multiclassing Ability Prerequisites & Secondary Proficiencies
+const MULTICLASS_PREREQS = {
+  barbarian: { mode: 'all', stats: [{ key: 'STR', min: 13 }], label: 'STR 13' },
+  bard:      { mode: 'all', stats: [{ key: 'CHA', min: 13 }], label: 'CHA 13' },
+  cleric:    { mode: 'all', stats: [{ key: 'WIS', min: 13 }], label: 'WIS 13' },
+  druid:     { mode: 'all', stats: [{ key: 'WIS', min: 13 }], label: 'WIS 13' },
+  fighter:   { mode: 'any', stats: [{ key: 'STR', min: 13 }, { key: 'DEX', min: 13 }], label: 'STR 13 or DEX 13' },
+  monk:      { mode: 'all', stats: [{ key: 'DEX', min: 13 }, { key: 'WIS', min: 13 }], label: 'DEX 13 & WIS 13' },
+  paladin:   { mode: 'all', stats: [{ key: 'STR', min: 13 }, { key: 'CHA', min: 13 }], label: 'STR 13 & CHA 13' },
+  ranger:    { mode: 'all', stats: [{ key: 'DEX', min: 13 }, { key: 'WIS', min: 13 }], label: 'DEX 13 & WIS 13' },
+  rogue:     { mode: 'all', stats: [{ key: 'DEX', min: 13 }], label: 'DEX 13' },
+  sorcerer:  { mode: 'all', stats: [{ key: 'CHA', min: 13 }], label: 'CHA 13' },
+  warlock:   { mode: 'all', stats: [{ key: 'CHA', min: 13 }], label: 'CHA 13' },
+  wizard:    { mode: 'all', stats: [{ key: 'INT', min: 13 }], label: 'INT 13' },
+  artificer: { mode: 'all', stats: [{ key: 'INT', min: 13 }], label: 'INT 13' }
+};
+
+const MULTICLASS_PROFS = {
+  barbarian: { armor: ['Shields'], weapons: ['Simple weapons', 'Martial weapons'], tools: [], skills: 0 },
+  bard:      { armor: ['Light armor'], weapons: [], tools: ['Musical instrument (one of your choice)'], skills: 1 },
+  cleric:    { armor: ['Light armor', 'Medium armor', 'Shields'], weapons: [], tools: [], skills: 0 },
+  druid:     { armor: ['Light armor', 'Medium armor', 'Shields (nonmetal)'], weapons: [], tools: [], skills: 0 },
+  fighter:   { armor: ['Light armor', 'Medium armor', 'Shields'], weapons: ['Simple weapons', 'Martial weapons'], tools: [], skills: 0 },
+  monk:      { armor: [], weapons: ['Simple weapons', 'Shortswords'], tools: [], skills: 0 },
+  paladin:   { armor: ['Light armor', 'Medium armor', 'Shields'], weapons: ['Simple weapons', 'Martial weapons'], tools: [], skills: 0 },
+  ranger:    { armor: ['Light armor', 'Medium armor', 'Shields'], weapons: ['Simple weapons', 'Martial weapons'], tools: [], skills: 1 },
+  rogue:     { armor: ['Light armor'], weapons: [], tools: ["Thieves' tools"], skills: 1 },
+  sorcerer:  { armor: [], weapons: [], tools: [], skills: 0 },
+  warlock:   { armor: ['Light armor'], weapons: ['Simple weapons'], tools: [], skills: 0 },
+  wizard:    { armor: [], weapons: [], tools: [], skills: 0 },
+  artificer: { armor: ['Light armor', 'Medium armor', 'Shields'], weapons: [], tools: ["Thieves' tools", "Tinker's tools"], skills: 0 }
+};
+
+function checkMulticlassPrerequisites(ch, classKey) {
+  const rule = MULTICLASS_PREREQS[String(classKey || '').toLowerCase()];
+  if (!rule) return { ok: true, label: '', missing: [] };
+  const totals = typeof computeTotalAbilities === 'function' ? computeTotalAbilities(ch) : ((ch && ch.baseAbilities) || {});
+  const metStats = rule.stats.filter(s => (Number(totals[s.key]) || 10) >= s.min);
+  const ok = rule.mode === 'any' ? metStats.length > 0 : metStats.length === rule.stats.length;
+  const missing = ok ? [] : rule.stats
+    .filter(s => (Number(totals[s.key]) || 10) < s.min)
+    .map(s => `${s.key} ${s.min} (now ${Number(totals[s.key]) || 10})`);
+  return { ok, label: rule.label, missing, stats: rule.stats, mode: rule.mode };
+}
+
+function getAllMulticlassPrereqWarnings(ch) {
+  const entries = getCharacterAllClassEntries(ch);
+  if (entries.length <= 1) return [];
+  const warnings = [];
+  entries.forEach(ent => {
+    const res = checkMulticlassPrerequisites(ch, ent.classKey);
+    if (!res.ok) {
+      const cObj = getClassObj(ent.classKey);
+      warnings.push({
+        classKey: ent.classKey,
+        className: cObj ? cObj.name : ent.classKey,
+        isPrimary: ent.isPrimary,
+        label: res.label,
+        missing: res.missing
+      });
+    }
+  });
+  return warnings;
+}
+
+function getCharacterAllFightingStyleKeys(ch) {
+  if (!ch) return [];
+  const keys = [];
+  getCharacterAllClassEntries(ch).forEach(ent => {
+    if (ent.fightingStyle && !keys.includes(ent.fightingStyle)) keys.push(ent.fightingStyle);
+  });
+  const secondFs = ch.featureChoices && ch.featureChoices.fightingStyle2;
+  if (secondFs && !keys.includes(secondFs)) keys.push(secondFs);
+  return keys;
+}
+
+function hasCharacterFightingStyle(ch, styleKey) {
+  if (!ch || !styleKey) return false;
+  return getCharacterAllFightingStyleKeys(ch).includes(styleKey);
+}
+
+// Keep canonical ch.classes[] in sync with legacy primary/secondary fields for Vault/P2P/test compat
+function applyCharacterClassesArray(ch, classesArr) {
+  if (!ch || !Array.isArray(classesArr) || classesArr.length === 0) return ch;
+  const clean = classesArr
+    .filter(c => c && typeof c.classKey === 'string' && c.classKey.trim())
+    .map((c, idx) => ({
+      classKey: c.classKey.trim(),
+      subclassKey: typeof c.subclassKey === 'string' ? c.subclassKey.trim() : '',
+      level: Math.max(1, Math.min(20, parseInt(c.level, 10) || 1)),
+      fightingStyle: typeof c.fightingStyle === 'string' ? c.fightingStyle.trim() : '',
+      isStarting: idx === 0
+    }));
+  if (clean.length === 0) return ch;
+  ch.classes = clean;
+  const primary = clean[0];
+  ch.classKey = primary.classKey;
+  ch.subclassKey = primary.subclassKey;
+  ch.fightingStyle = primary.fightingStyle;
+  ch.primaryClassLevel = primary.level;
+  ch.secondaryClasses = clean.slice(1).map(sc => ({
+    classKey: sc.classKey,
+    subclassKey: sc.subclassKey,
+    level: sc.level,
+    fightingStyle: sc.fightingStyle
+  }));
+  ch.multiclassEnabled = clean.length > 1;
+  return syncCharacterTotalLevel(ch);
+}
+
 function syncCharacterTotalLevel(ch) {
   if (!ch) return 1;
+  const hasCanonical = Array.isArray(ch.classes) && ch.classes.length > 0;
+  if (hasCanonical) {
+    if (ch.classes.length === 1) {
+      const l = Math.max(1, Math.min(20, parseInt(ch.classes[0].level, 10) || 1));
+      ch.classes[0].level = l;
+      ch.classes[0].isStarting = true;
+      ch.classKey = ch.classes[0].classKey;
+      ch.subclassKey = ch.classes[0].subclassKey || '';
+      ch.fightingStyle = ch.classes[0].fightingStyle || '';
+      ch.primaryClassLevel = l;
+      ch.level = l;
+      ch.secondaryClasses = [];
+      ch.multiclassEnabled = false;
+      return l;
+    }
+    let used = 0;
+    ch.classes.forEach((ent, idx) => {
+      const remainingMinOthers = ch.classes.length - 1 - idx;
+      const maxAllowed = Math.max(1, 20 - used - remainingMinOthers);
+      ent.level = Math.max(1, Math.min(maxAllowed, parseInt(ent.level, 10) || 1));
+      ent.isStarting = idx === 0;
+      used += ent.level;
+    });
+    const prim = ch.classes[0];
+    ch.classKey = prim.classKey;
+    ch.subclassKey = prim.subclassKey || '';
+    ch.fightingStyle = prim.fightingStyle || '';
+    ch.primaryClassLevel = prim.level;
+    ch.secondaryClasses = ch.classes.slice(1).map(sc => ({
+      classKey: sc.classKey,
+      subclassKey: sc.subclassKey || '',
+      level: sc.level,
+      fightingStyle: sc.fightingStyle || ''
+    }));
+    ch.multiclassEnabled = true;
+    ch.level = Math.max(1, Math.min(20, used));
+    return ch.level;
+  }
+
   if (!ch.multiclassEnabled || !Array.isArray(ch.secondaryClasses) || ch.secondaryClasses.length === 0) {
     const l = Math.max(1, Math.min(20, parseInt(ch.level, 10) || 1));
     ch.level = l;
@@ -545,6 +735,21 @@ function syncCharacterTotalLevel(ch) {
 
 function getCharacterAllClassEntries(ch) {
   if (!ch) return [];
+  if (Array.isArray(ch.classes) && ch.classes.length > 0) {
+    const isMulti = ch.classes.length > 1;
+    return ch.classes
+      .filter(c => c && c.classKey)
+      .map((c, idx) => ({
+        classKey: c.classKey,
+        subclassKey: c.subclassKey || '',
+        level: Math.max(1, Math.min(isMulti ? 19 : 20, parseInt(c.level, 10) || 1)),
+        fightingStyle: c.fightingStyle || '',
+        isPrimary: idx === 0,
+        isStarting: idx === 0,
+        multiIndex: idx > 0 ? idx - 1 : -1,
+        classIndex: idx
+      }));
+  }
   const hasMulti = Boolean(ch.multiclassEnabled && Array.isArray(ch.secondaryClasses) && ch.secondaryClasses.length > 0);
   const primLvl = hasMulti
     ? Math.max(1, Math.min(19, parseInt(ch.primaryClassLevel !== undefined ? ch.primaryClassLevel : ch.level, 10) || 1))
@@ -555,7 +760,10 @@ function getCharacterAllClassEntries(ch) {
       subclassKey: ch.subclassKey || '',
       level: primLvl,
       fightingStyle: ch.fightingStyle || '',
-      isPrimary: true
+      isPrimary: true,
+      isStarting: true,
+      multiIndex: -1,
+      classIndex: 0
     }
   ];
   if (hasMulti) {
@@ -567,7 +775,9 @@ function getCharacterAllClassEntries(ch) {
           level: Math.max(1, Math.min(19, parseInt(sc.level, 10) || 1)),
           fightingStyle: sc.fightingStyle || '',
           isPrimary: false,
-          multiIndex: idx
+          isStarting: false,
+          multiIndex: idx,
+          classIndex: idx + 1
         });
       }
     });
@@ -575,12 +785,19 @@ function getCharacterAllClassEntries(ch) {
   return entries;
 }
 
+function getCharacterClassBudget(ch, excludeIdx) {
+  const entries = getCharacterAllClassEntries(ch);
+  const otherSum = entries.reduce((sum, e, idx) => (idx === excludeIdx ? sum : sum + (Number(e.level) || 1)), 0);
+  return Math.max(1, 20 - otherSum);
+}
+
 function formatCharacterClassSummary(ch) {
   if (!ch) return '';
   const entries = getCharacterAllClassEntries(ch);
   if (entries.length <= 1) {
-    const cls = getClassObj(ch.classKey);
-    const sc = getSubclassObj(cls, ch.subclassKey);
+    const e = entries[0];
+    const cls = getClassObj(e ? e.classKey : ch.classKey);
+    const sc = getSubclassObj(cls, e ? e.subclassKey : ch.subclassKey);
     return `${cls ? cls.name : ''}${sc ? ' (' + sc.name + ')' : ''}`;
   }
   return entries.map(e => {
@@ -1551,14 +1768,20 @@ function getUnlockedAsiSlots(char) {
   const entries = typeof getCharacterAllClassEntries === 'function'
     ? getCharacterAllClassEntries(char)
     : [{ classKey: char.classKey, level: Number(char.level) || 1, isPrimary: true }];
-  entries.forEach((ent) => {
+  const isMulti = entries.length > 1;
+  const seenKeyCounts = {};
+  entries.forEach((ent, entIdx) => {
     const arr = CLASS_ASI_LEVELS[ent.classKey] || CLASS_ASI_LEVELS.default;
     const entLvl = Number(ent.level) || 1;
+    const baseClsName = (getClassObj(ent.classKey)?.name || ent.classKey);
+    const dupCount = (seenKeyCounts[ent.classKey] || 0) + 1;
+    seenKeyCounts[ent.classKey] = dupCount;
+    const dupSuffix = dupCount > 1 ? `_${entIdx}` : '';
     arr.forEach(l => {
       if (entLvl >= l) {
-        const key = ent.isPrimary ? ('asi_' + l) : ('asi_' + ent.classKey + '_' + l);
-        const clsName = ent.isPrimary ? '' : ((getClassObj(ent.classKey)?.name || ent.classKey) + ' ');
-        slots.push({ key, label: `${clsName}Level ${l} ASI / Feat`, level: l, featOnly: false });
+        const key = ent.isPrimary ? ('asi_' + l) : ('asi_' + ent.classKey + '_' + l + dupSuffix);
+        const clsPrefix = isMulti ? `${baseClsName}${dupCount > 1 ? ' #' + dupCount : ''} ` : '';
+        slots.push({ key, label: `${clsPrefix}Level ${l} ASI / Feat`, level: l, featOnly: false, classKey: ent.classKey });
       }
     });
   });
@@ -1708,64 +1931,70 @@ function ensureDomainSpellsInDB() {
 function getAutoAlwaysPreparedSpells(char) {
   if (!char) return [];
   const lvl = Number(char.level) || 1;
-  const scKey = char.subclassKey || '';
+  const entries = getCharacterAllClassEntries(char);
   const result = [];
-  const addSpell = (spKey, sourceLabel) => {
+  const addSpell = (spKey, sourceLabel, sourceClassKey) => {
     if (!spKey) return;
     if (!result.some(x => x.key === spKey)) {
-      result.push({ key: spKey, source: sourceLabel });
+      result.push({ key: spKey, source: sourceLabel, sourceClassKey: sourceClassKey || '' });
     }
   };
 
-  const scTable = SUBCLASS_ALWAYS_PREPARED_SPELLS[scKey];
-  if (scTable) {
-    const cls = getClassObj(char.classKey);
-    const sc = getSubclassObj(cls, scKey);
-    const label = sc ? sc.name : 'Subclass';
-    const tierLvls = Object.keys(scTable).map(Number).filter(n => !isNaN(n));
-    const minTierLvl = tierLvls.length > 0 ? Math.min(...tierLvls) : 1;
-    const effectiveScLvl = minTierLvl <= 3 ? Math.max(lvl, minTierLvl) : lvl;
-    Object.entries(scTable).forEach(([reqLvl, spKeys]) => {
-      if (effectiveScLvl >= Number(reqLvl)) {
-        spKeys.forEach(k => addSpell(k, label));
+  entries.forEach(ent => {
+    const entLvl = Number(ent.level) || 1;
+    const scKey = ent.subclassKey || '';
+    const scTable = SUBCLASS_ALWAYS_PREPARED_SPELLS[scKey];
+    if (scTable) {
+      const cls = getClassObj(ent.classKey);
+      const sc = getSubclassObj(cls, scKey);
+      const label = sc ? sc.name : 'Subclass';
+      const tierLvls = Object.keys(scTable).map(Number).filter(n => !isNaN(n));
+      const minTierLvl = tierLvls.length > 0 ? Math.min(...tierLvls) : 1;
+      const effectiveScLvl = (minTierLvl <= 3 && entLvl >= minTierLvl) ? entLvl : (ent.isPrimary && minTierLvl <= 3 ? Math.max(entLvl, minTierLvl) : entLvl);
+      Object.entries(scTable).forEach(([reqLvl, spKeys]) => {
+        if (effectiveScLvl >= Number(reqLvl)) {
+          spKeys.forEach(k => addSpell(k, label, ent.classKey));
+        }
+      });
+    }
+
+    // Druid Circle of the Land terrain spells
+    if (ent.classKey === 'druid' && scKey === 'circle-of-the-land') {
+      const terrain = (char.featureChoices && char.featureChoices.landTerrain) || 'forest';
+      const tTable = CIRCLE_OF_LAND_SPELLS[terrain] || CIRCLE_OF_LAND_SPELLS['forest'];
+      const tName = terrain.charAt(0).toUpperCase() + terrain.slice(1);
+      const effectiveLandLvl = Math.max(entLvl, 3);
+      if (entLvl >= 2) {
+        Object.entries(tTable).forEach(([reqLvl, spKeys]) => {
+          if (effectiveLandLvl >= Number(reqLvl)) {
+            spKeys.forEach(k => addSpell(k, `Circle of the Land (${tName})`, 'druid'));
+          }
+        });
       }
-    });
-  }
+    }
 
-  // Druid Circle of the Land terrain spells
-  if (char.classKey === 'druid' && scKey === 'circle-of-the-land') {
-    const terrain = (char.featureChoices && char.featureChoices.landTerrain) || 'forest';
-    const tTable = CIRCLE_OF_LAND_SPELLS[terrain] || CIRCLE_OF_LAND_SPELLS['forest'];
-    const tName = terrain.charAt(0).toUpperCase() + terrain.slice(1);
-    const effectiveLandLvl = Math.max(lvl, 3);
-    Object.entries(tTable).forEach(([reqLvl, spKeys]) => {
-      if (effectiveLandLvl >= Number(reqLvl)) {
-        spKeys.forEach(k => addSpell(k, `Circle of the Land (${tName})`));
-      }
-    });
-  }
+    // Divine Soul Sorcerer Affinity Spell
+    if (ent.classKey === 'sorcerer' && scKey === 'divine-soul') {
+      const aff = (char.featureChoices && char.featureChoices.divineAffinity) || 'good';
+      const affMap = {
+        good: { key: 'cure-wounds', label: 'Divine Magic (Good)' },
+        evil: { key: 'inflict-wounds', label: 'Divine Magic (Evil)' },
+        law: { key: 'bless', label: 'Divine Magic (Law)' },
+        chaos: { key: 'bane', label: 'Divine Magic (Chaos)' },
+        neutrality: { key: 'protection-from-evil-and-good', label: 'Divine Magic (Neutrality)' }
+      };
+      if (affMap[aff]) addSpell(affMap[aff].key, affMap[aff].label, 'sorcerer');
+    }
 
-  // Divine Soul Sorcerer Affinity Spell
-  if (char.classKey === 'sorcerer' && scKey === 'divine-soul') {
-    const aff = (char.featureChoices && char.featureChoices.divineAffinity) || 'good';
-    const affMap = {
-      good: { key: 'cure-wounds', label: 'Divine Magic (Good)' },
-      evil: { key: 'inflict-wounds', label: 'Divine Magic (Evil)' },
-      law: { key: 'bless', label: 'Divine Magic (Law)' },
-      chaos: { key: 'bane', label: 'Divine Magic (Chaos)' },
-      neutrality: { key: 'protection-from-evil-and-good', label: 'Divine Magic (Neutrality)' }
-    };
-    if (affMap[aff]) addSpell(affMap[aff].key, affMap[aff].label);
-  }
-
-  // Light Domain bonus cantrip
-  if (char.classKey === 'cleric' && scKey === 'light-domain') {
-    addSpell('light', 'Light Domain');
-  }
-  // Grave Domain bonus cantrip
-  if (char.classKey === 'cleric' && scKey === 'grave-domain') {
-    addSpell('spare-the-dying', 'Grave Domain');
-  }
+    // Light Domain bonus cantrip
+    if (ent.classKey === 'cleric' && scKey === 'light-domain') {
+      addSpell('light', 'Light Domain', 'cleric');
+    }
+    // Grave Domain bonus cantrip
+    if (ent.classKey === 'cleric' && scKey === 'grave-domain') {
+      addSpell('spare-the-dying', 'Grave Domain', 'cleric');
+    }
+  });
 
   // Chosen Options that grant cantrips or spells
   (char.options || []).forEach(optKey => {
@@ -1883,6 +2112,70 @@ function getAllEffectiveFeats(char) {
 //Selectable Class & Subclass Feature Definitions
 function getCharacterSelectableFeatureGroups(char) {
   if (!char) return [];
+  if (!char._singleClassPass) {
+    const entries = getCharacterAllClassEntries(char);
+    const isMulti = entries.length > 1;
+    const allGroups = [];
+    const seenIds = new Set();
+    entries.forEach(ent => {
+      const cObj = getClassObj(ent.classKey);
+      const clsPrefix = isMulti ? `[${cObj ? cObj.name : ent.classKey}] ` : '';
+      const sub = getCharacterSelectableFeatureGroups(Object.assign({}, char, {
+        classKey: ent.classKey,
+        subclassKey: ent.subclassKey,
+        level: ent.level,
+        fightingStyle: ent.fightingStyle,
+        _singleClassPass: true,
+        _classEntry: ent
+      }));
+      sub.forEach(g => {
+        if (g.id.startsWith('feat-')) return;
+        const nextId = isMulti ? `${ent.classKey}_${ent.classIndex}_${g.id}` : g.id;
+        if (seenIds.has(nextId)) return;
+        seenIds.add(nextId);
+        allGroups.push(Object.assign({}, g, {
+          id: nextId,
+          title: g.title.startsWith('[') ? g.title : `${clsPrefix}${g.title}`,
+          classEntryIndex: ent.classIndex,
+          classKey: ent.classKey,
+          isPrimaryClass: ent.isPrimary
+        }));
+      });
+    });
+    const allFeats = getAllEffectiveFeats(char);
+    if (allFeats.includes('metamagic-adept') && !entries.some(e => e.classKey === 'sorcerer')) {
+      allGroups.push({
+        id: 'feat-metamagic-adept',
+        title: 'Metamagic Adept Feat (2 Metamagic Options)',
+        subtitle: 'Spend your 2 Metamagic Adept sorcery points on these options',
+        type: 'db-options',
+        category: 'Metamagic',
+        maxChoices: 2
+      });
+    }
+    if (allFeats.includes('eldritch-adept') && !entries.some(e => e.classKey === 'warlock')) {
+      allGroups.push({
+        id: 'feat-eldritch-adept',
+        title: 'Eldritch Adept Feat (1 Invocation)',
+        subtitle: 'Choose one Eldritch Invocation',
+        type: 'db-options',
+        category: 'Eldritch Invocation',
+        maxChoices: 1
+      });
+    }
+    if (allFeats.includes('martial-adept') && !entries.some(e => e.classKey === 'fighter' && e.subclassKey === 'battle-master')) {
+      allGroups.push({
+        id: 'feat-martial-adept',
+        title: 'Martial Adept Feat (2 Maneuvers)',
+        subtitle: 'Choose two Battle Master maneuvers (1d6 superiority die)',
+        type: 'db-options',
+        category: 'Maneuvers',
+        maxChoices: 2
+      });
+    }
+    return allGroups;
+  }
+
   const lvl = Number(char.level) || 1;
   const clsKey = char.classKey;
   const scKey = char.subclassKey || '';
@@ -1897,7 +2190,8 @@ function getCharacterSelectableFeatureGroups(char) {
       subtitle: 'Combat Specialty',
       type: 'single-fighting-style',
       maxChoices: 1,
-      options: fsOptions
+      options: fsOptions,
+      currentValue: (char._classEntry && char._classEntry.fightingStyle !== undefined) ? char._classEntry.fightingStyle : (char.fightingStyle || '')
     });
   }
   if (clsKey === 'fighter' && scKey === 'champion' && lvl >= 10) {
@@ -2399,13 +2693,50 @@ function getCharacterSelectableFeatureGroups(char) {
 
 function computeAutoDetectedFeatureTrackers(char) {
   if (!char) return [];
+  if (!char._singleClassPass) {
+    const entries = getCharacterAllClassEntries(char);
+    const totalLvl = Math.max(1, Number(char.level) || 1);
+    const seenKeys = new Set();
+    const combined = [];
+    entries.forEach(ent => {
+      const sub = computeAutoDetectedFeatureTrackers(Object.assign({}, char, {
+        classKey: ent.classKey,
+        subclassKey: ent.subclassKey,
+        level: ent.level,
+        fightingStyle: ent.fightingStyle,
+        _totalLevel: totalLvl,
+        _singleClassPass: true
+      }));
+      sub.forEach(t => {
+        if (seenKeys.has(t.key)) return;
+        seenKeys.add(t.key);
+        combined.push(t);
+      });
+    });
+    const extras = computeAutoDetectedFeatureTrackers(Object.assign({}, char, {
+      classKey: '__extras_only__',
+      subclassKey: '',
+      level: totalLvl,
+      _totalLevel: totalLvl,
+      _singleClassPass: true,
+      _classEntries: entries
+    }));
+    extras.forEach(t => {
+      if (seenKeys.has(t.key)) return;
+      seenKeys.add(t.key);
+      combined.push(t);
+    });
+    return combined;
+  }
+
   const lvl = Number(char.level) || 1;
+  const totalLvl = Number(char._totalLevel) || lvl;
   const clsKey = char.classKey;
   const scKey = char.subclassKey || '';
   const raceKey = char.raceKey || '';
   const srKey = char.subraceKey || '';
   const totals = computeTotalAbilities(char);
-  const prof = getProfBonus(lvl);
+  const prof = getProfBonus(totalLvl);
   const strMod = Math.max(1, getMod(totals.STR));
   const conMod = Math.max(1, getMod(totals.CON));
   const intMod = Math.max(1, getMod(totals.INT));
@@ -2546,7 +2877,7 @@ function computeAutoDetectedFeatureTrackers(char) {
       addTracker({ key: 'fighter-indomitable', name: 'Indomitable', max: indomMax, recharge: 'long', category: 'Class', desc: 'Reroll a saving throw that you fail.' });
     }
     if (scKey === 'battle-master' && lvl >= 3) {
-      const supMax = (lvl >= 15 ? 6 : (lvl >= 7 ? 5 : 4)) + (allFeats.includes('martial-adept') ? 1 : 0) + (char.fightingStyle === 'superior-technique' ? 1 : 0);
+      const supMax = (lvl >= 15 ? 6 : (lvl >= 7 ? 5 : 4)) + (allFeats.includes('martial-adept') ? 1 : 0) + (hasCharacterFightingStyle(char, 'superior-technique') ? 1 : 0);
       const supDie = lvl >= 18 ? 12 : (lvl >= 10 ? 10 : 8);
       addTracker({ key: 'fighter-superiority-dice', name: `Superiority Dice (1d${supDie})`, max: supMax, recharge: 'short', category: 'Subclass', desc: `Expend to fuel your Battle Master Maneuvers (Recharges on Short or Long Rest).`, rollDie: supDie, rollCount: 1 });
     }
@@ -2775,6 +3106,9 @@ function computeAutoDetectedFeatureTrackers(char) {
     }
   }
 
+  if (clsKey !== '__extras_only__') return trackers;
+  const _entriesForFeats = Array.isArray(char._classEntries) ? char._classEntries : getCharacterAllClassEntries(char);
+
   // --- 14. RACIAL TRAITS ---
   if (raceKey === 'dragonborn' || raceKey === 'dragonborn-wildemount') {
     const bwDice = lvl >= 16 ? 5 : (lvl >= 11 ? 4 : (lvl >= 6 ? 3 : 2));
@@ -2827,10 +3161,10 @@ function computeAutoDetectedFeatureTrackers(char) {
   if (allFeats.includes('chef')) {
     addTracker({ key: 'feat-chef-treats', name: `Chef: Special Treats (+${prof} Temp HP)`, max: prof, recharge: 'long', category: 'Feat', desc: `Bonus Action: Eat a treat to gain ${prof} Temp HP.` });
   }
-  if (allFeats.includes('martial-adept') && !(clsKey === 'fighter' && scKey === 'battle-master')) {
+  if (allFeats.includes('martial-adept') && !_entriesForFeats.some(e => e.classKey === 'fighter' && e.subclassKey === 'battle-master')) {
     addTracker({ key: 'feat-martial-adept-die', name: 'Martial Adept: Superiority Die (1d6)', max: 1, recharge: 'short', category: 'Feat', desc: 'Expend to fuel one of your Martial Adept maneuvers.', rollDie: 6, rollCount: 1 });
   }
-  if (allFeats.includes('metamagic-adept') && clsKey !== 'sorcerer') {
+  if (allFeats.includes('metamagic-adept') && !_entriesForFeats.some(e => e.classKey === 'sorcerer')) {
     addTracker({ key: 'feat-metamagic-adept-sp', name: 'Metamagic Adept: Sorcery Points', max: 2, recharge: 'long', category: 'Feat', desc: 'Spend on your chosen Metamagic options.' });
   }
 
@@ -4104,23 +4438,32 @@ function renderAsiAndFeatChoicesBlock(target) {
   if (!ch) return '';
   const slots = getUnlockedAsiSlots(ch);
   const cls = getClassObj(ch.classKey);
-  const asiLevels = CLASS_ASI_LEVELS[ch.classKey] || CLASS_ASI_LEVELS.default;
+  const entries = getCharacterAllClassEntries(ch);
+  const asiSummary = entries.map(ent => {
+    const eCls = getClassObj(ent.classKey);
+    const eLevels = CLASS_ASI_LEVELS[ent.classKey] || CLASS_ASI_LEVELS.default;
+    return `${eCls ? eCls.name : ent.classKey}: ${eLevels.join(', ')}`;
+  }).join(' • ');
   const asiChoices = ch.asiChoices || {};
+  const featFilter = (state.asiFeatSearch || '').toLowerCase().trim();
+  const filteredFeats = featFilter
+    ? DB.feats.filter(f => (f.name || '').toLowerCase().includes(featFilter) || (f.description || '').toLowerCase().includes(featFilter))
+    : DB.feats;
 
   const cKey = 'asi_block_' + target;
   const collapsed = isContainerCollapsed(cKey);
   return `
     <div class="ddb-card-alt overflow-hidden border-l-2 border-l-emerald-500">
-      <div onclick="toggleContainerCollapse('${cKey}')" class="p-3.5 flex flex-wrap items-center justify-between gap-2 collapsible-header">
-        <div class="flex items-center gap-2">
+      <button type="button" onclick="toggleContainerCollapse('${cKey}')" aria-expanded="${!collapsed}" class="w-full p-3.5 flex flex-wrap items-center justify-between gap-2 text-left collapsible-header">
+        <div class="flex items-center gap-2 min-w-0">
           ${uiChevronSvg(!(collapsed))}
-          <div>
+          <div class="min-w-0">
             <div class="text-xs font-extrabold uppercase tracking-wider text-white">Level-Up Ability Score Improvements &amp; Feats (${slots.length} Unlocked)</div>
-            <div class="text-[11px] text-slate-400">${escHtml(cls ? cls.name : 'Class')} unlocks ASI / Feat choices at Levels ${asiLevels.join(', ')}${ch.raceKey === 'human' && ch.subraceKey === 'variant-human' ? ' + Variant Human Lvl 1 Feat' : ''}.</div>
+            <div class="text-[11px] text-slate-400">ASI / Feat levels — ${escHtml(asiSummary)}${ch.raceKey === 'human' && ch.subraceKey === 'variant-human' ? ' + Variant Human Lvl 1 Feat' : ''}.</div>
           </div>
         </div>
-        ${slots.length === 0 ? `<span class="px-2 py-0.5 rounded bg-slate-800 text-slate-400 text-[10px] font-bold">Unlocks at Level 4</span>` : `<span class="text-[11px] text-slate-400">${collapsed ? 'Expand' : 'Collapse'}</span>`}
-      </div>
+        ${slots.length === 0 ? `<span class="px-2 py-0.5 rounded bg-slate-800 text-slate-300 text-[10px] font-bold shrink-0">Unlocks at Class Lvl 4</span>` : `<span class="text-[11px] text-slate-400 shrink-0">${collapsed ? 'Expand' : 'Collapse'}</span>`}
+      </button>
       ${collapsed ? '' : `<div class="px-3.5 pb-3.5 space-y-3 border-t border-[#2a303c] pt-3">
 
       ${slots.length > 0 ? `
@@ -4128,30 +4471,33 @@ function renderAsiAndFeatChoicesBlock(target) {
           ${slots.map(slot => {
             const c = asiChoices[slot.key] || {
               mode: slot.featOnly ? 'feat' : 'asi2',
-              ab1: cls ? cls.primaryAbility : 'STR',
+              ab1: (getClassObj(slot.classKey) || cls)?.primaryAbility || 'STR',
               ab2: 'CON',
               featKey: 'alert',
               featAb: ''
             };
             const selectedFeat = DB.feats.find(f => f.key === c.featKey) || DB.feats[0] || null;
+            const featOpts = filteredFeats.some(f => f.key === c.featKey) || !selectedFeat
+              ? filteredFeats
+              : [selectedFeat, ...filteredFeats];
             const hasHalfFeatAb = selectedFeat && Array.isArray(selectedFeat.abilityIncreases) && selectedFeat.abilityIncreases.length > 0;
             return `
               <div class="bg-[#14171f] border border-[#2e3543] rounded-xl p-3 space-y-2">
                 <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <span class="text-xs font-bold text-amber-400">${escHtml(slot.label)}</span>
-                  <div class="flex items-center gap-1.5">
+                  <div class="flex flex-wrap items-center gap-1.5">
                     ${!slot.featOnly ? `
-                      <button type="button" onclick="updateCharAsiChoice('${target}', '${slot.key}', 'mode', 'asi2')" class="px-2.5 py-1 rounded text-[11px] font-bold ${c.mode === 'asi2' ? 'bg-[#c53131] text-white' : 'bg-[#232833] text-slate-300'}">+2 Single Ability</button>
-                      <button type="button" onclick="updateCharAsiChoice('${target}', '${slot.key}', 'mode', 'asi11')" class="px-2.5 py-1 rounded text-[11px] font-bold ${c.mode === 'asi11' ? 'bg-[#c53131] text-white' : 'bg-[#232833] text-slate-300'}">+1 / +1 Two Abilities</button>
+                      <button type="button" onclick="updateCharAsiChoice('${target}', '${slot.key}', 'mode', 'asi2')" aria-pressed="${c.mode === 'asi2'}" class="px-2.5 py-1.5 rounded text-[11px] font-bold ${c.mode === 'asi2' ? 'bg-[#c53131] text-white' : 'bg-[#232833] text-slate-300'}">+2 Single Ability</button>
+                      <button type="button" onclick="updateCharAsiChoice('${target}', '${slot.key}', 'mode', 'asi11')" aria-pressed="${c.mode === 'asi11'}" class="px-2.5 py-1.5 rounded text-[11px] font-bold ${c.mode === 'asi11' ? 'bg-[#c53131] text-white' : 'bg-[#232833] text-slate-300'}">+1 / +1 Two Abilities</button>
                     ` : ''}
-                    <button type="button" onclick="updateCharAsiChoice('${target}', '${slot.key}', 'mode', 'feat')" class="px-2.5 py-1 rounded text-[11px] font-bold ${c.mode === 'feat' ? 'bg-[#c53131] text-white' : 'bg-[#232833] text-slate-300'}">Select a Feat</button>
+                    <button type="button" onclick="updateCharAsiChoice('${target}', '${slot.key}', 'mode', 'feat')" aria-pressed="${c.mode === 'feat'}" class="px-2.5 py-1.5 rounded text-[11px] font-bold ${c.mode === 'feat' ? 'bg-[#c53131] text-white' : 'bg-[#232833] text-slate-300'}">Select a Feat</button>
                   </div>
                 </div>
 
                 ${c.mode === 'asi2' && !slot.featOnly ? `
                   <div class="flex items-center gap-2 pt-1">
-                    <span class="text-xs text-slate-300">Increase Ability by +2:</span>
-                    <select onchange="updateCharAsiChoice('${target}', '${slot.key}', 'ab1', this.value)" class="px-3 py-1.5 rounded bg-[#1b1f27] border border-[#323949] text-xs font-bold text-emerald-400">
+                    <label for="asi-${escHtml(target)}-${escHtml(slot.key)}-ab1" class="text-xs text-slate-300">Increase Ability by +2:</label>
+                    <select id="asi-${escHtml(target)}-${escHtml(slot.key)}-ab1" onchange="updateCharAsiChoice('${target}', '${slot.key}', 'ab1', this.value)" class="px-3 py-1.5 rounded bg-[#1b1f27] border border-[#323949] text-xs font-bold text-emerald-400">
                       ${ABILITIES.map(ab => `<option value="${ab.key}" ${c.ab1 === ab.key ? 'selected' : ''}>+2 ${ab.name} (${ab.key})</option>`).join('')}
                     </select>
                   </div>
@@ -4159,10 +4505,10 @@ function renderAsiAndFeatChoicesBlock(target) {
 
                 ${c.mode === 'asi11' && !slot.featOnly ? `
                   <div class="grid grid-cols-2 gap-2 pt-1">
-                    <select onchange="updateCharAsiChoice('${target}', '${slot.key}', 'ab1', this.value)" class="px-2.5 py-1.5 rounded bg-[#1b1f27] border border-[#323949] text-xs font-bold text-emerald-400">
+                    <select aria-label="First +1 ability for ${escHtml(slot.label)}" onchange="updateCharAsiChoice('${target}', '${slot.key}', 'ab1', this.value)" class="px-2.5 py-1.5 rounded bg-[#1b1f27] border border-[#323949] text-xs font-bold text-emerald-400">
                       ${ABILITIES.map(ab => `<option value="${ab.key}" ${c.ab1 === ab.key ? 'selected' : ''}>+1 ${ab.name} (${ab.key})</option>`).join('')}
                     </select>
-                    <select onchange="updateCharAsiChoice('${target}', '${slot.key}', 'ab2', this.value)" class="px-2.5 py-1.5 rounded bg-[#1b1f27] border border-[#323949] text-xs font-bold text-emerald-400">
+                    <select aria-label="Second +1 ability for ${escHtml(slot.label)}" onchange="updateCharAsiChoice('${target}', '${slot.key}', 'ab2', this.value)" class="px-2.5 py-1.5 rounded bg-[#1b1f27] border border-[#323949] text-xs font-bold text-emerald-400">
                       ${ABILITIES.map(ab => `<option value="${ab.key}" ${c.ab2 === ab.key ? 'selected' : ''}>+1 ${ab.name} (${ab.key})</option>`).join('')}
                     </select>
                   </div>
@@ -4170,12 +4516,13 @@ function renderAsiAndFeatChoicesBlock(target) {
 
                 ${c.mode === 'feat' ? `
                   <div class="space-y-2 pt-1">
+                    <input type="text" value="${escHtml(state.asiFeatSearch || '')}" oninput="state.asiFeatSearch=this.value; renderApp();" aria-label="Filter feats for ${escHtml(slot.label)}" placeholder="Filter feats by name or keyword..." class="w-full px-2.5 py-1.5 rounded bg-[#1b1f27] border border-[#323949] text-xs text-white focus:border-[#c53131] focus:outline-none" />
                     <div class="flex flex-col sm:flex-row gap-2">
-                      <select onchange="updateCharAsiChoice('${target}', '${slot.key}', 'featKey', this.value)" class="flex-1 px-3 py-1.5 rounded bg-[#1b1f27] border border-[#323949] text-xs font-bold text-white">
-                        ${DB.feats.map(f => `<option value="${f.key}" ${c.featKey === f.key ? 'selected' : ''}>${escHtml(formatCleanName(f.name))}</option>`).join('')}
+                      <select aria-label="Feat for ${escHtml(slot.label)}" onchange="updateCharAsiChoice('${target}', '${slot.key}', 'featKey', this.value)" class="flex-1 px-3 py-1.5 rounded bg-[#1b1f27] border border-[#323949] text-xs font-bold text-white">
+                        ${featOpts.map(f => `<option value="${f.key}" ${c.featKey === f.key ? 'selected' : ''}>${escHtml(formatCleanName(f.name))}</option>`).join('')}
                       </select>
                       ${hasHalfFeatAb ? `
-                        <select onchange="updateCharAsiChoice('${target}', '${slot.key}', 'featAb', this.value)" class="px-3 py-1.5 rounded bg-[#1b1f27] border border-emerald-500/50 text-xs font-bold text-emerald-400">
+                        <select aria-label="Half-feat ability bonus for ${escHtml(slot.label)}" onchange="updateCharAsiChoice('${target}', '${slot.key}', 'featAb', this.value)" class="px-3 py-1.5 rounded bg-[#1b1f27] border border-emerald-500/50 text-xs font-bold text-emerald-400">
                           ${selectedFeat.abilityIncreases.map(abK => `<option value="${abK}" ${(c.featAb || selectedFeat.abilityIncreases[0]) === abK ? 'selected' : ''}>+1 ${abK} (Feat Bonus)</option>`).join('')}
                         </select>
                       ` : ''}
@@ -4193,6 +4540,25 @@ function renderAsiAndFeatChoicesBlock(target) {
   `;
 }
 
+function setCharClassEntryFightingStyle(target, classIdx, styleKey) {
+  const ch = getBuilderOrSheetChar(target);
+  if (!ch) return;
+  const idx = Number(classIdx) || 0;
+  if (Array.isArray(ch.classes) && ch.classes[idx]) {
+    ch.classes[idx].fightingStyle = styleKey || '';
+    applyCharacterClassesArray(ch, ch.classes);
+  } else if (idx === 0) {
+    ch.fightingStyle = styleKey || '';
+  } else if (Array.isArray(ch.secondaryClasses) && ch.secondaryClasses[idx - 1]) {
+    ch.secondaryClasses[idx - 1].fightingStyle = styleKey || '';
+  }
+  if (target === 'builder' && typeof pruneBuilderInvalidSelections === 'function') {
+    pruneBuilderInvalidSelections(ch);
+  }
+  saveBuilderOrSheetChar(target);
+  renderApp();
+}
+
 function renderSelectableFeaturesEditorBlock(target) {
   const ch = getBuilderOrSheetChar(target);
   if (!ch) return '';
@@ -4205,21 +4571,21 @@ function renderSelectableFeaturesEditorBlock(target) {
   const collapsed = isContainerCollapsed(cKey);
   return `
     <div class="ddb-card overflow-hidden border-l-2 border-l-[#c53131]">
-      <div onclick="toggleContainerCollapse('${cKey}')" class="px-4 py-3 bg-[#151820] border-b border-[#2a303c] flex flex-wrap items-center justify-between gap-2 collapsible-header">
-        <div class="flex items-center gap-2">
+      <button type="button" onclick="toggleContainerCollapse('${cKey}')" aria-expanded="${!collapsed}" class="w-full px-4 py-3 bg-[#151820] border-b border-[#2a303c] flex items-center justify-between gap-2 text-left collapsible-header">
+        <div class="flex items-center gap-2 min-w-0">
           ${uiChevronSvg(!(collapsed))}
-          <div>
+          <div class="min-w-0">
             <h3 class="text-xs font-extrabold uppercase tracking-wider text-white">Selectable Class &amp; Subclass Features, Options &amp; Domain Spells</h3>
-            <p class="text-[11px] text-slate-400">Customize your character's selectable traits, invocations, metamagic, maneuvers, runes, and always-prepared spells</p>
+            <p class="text-[11px] text-slate-400">Customize selectable traits, invocations, metamagic, maneuvers, runes, and always-prepared spells per class</p>
           </div>
         </div>
-        <span class="text-[11px] text-slate-400">${collapsed ? 'Expand' : 'Collapse'}</span>
-      </div>
+        <span class="text-[11px] text-slate-400 shrink-0 whitespace-nowrap">${collapsed ? 'Expand' : 'Collapse'}</span>
+      </button>
       ${collapsed ? '' : `<div class="p-4 space-y-4">
 
       ${autoSpells.length > 0 ? `
         <div class="ddb-card-alt p-3 space-y-2 border-l-2 border-l-sky-400">
-          <div class="flex items-center justify-between">
+          <div class="flex flex-wrap items-center justify-between gap-1">
             <span class="text-xs font-bold text-sky-400 uppercase tracking-wider">Always Prepared Class &amp; Subclass Spells (${autoSpells.length})</span>
             <span class="text-[10px] text-slate-400">Automatically prepared &amp; don't count against daily limit</span>
           </div>
@@ -4227,8 +4593,10 @@ function renderSelectableFeaturesEditorBlock(target) {
             ${autoSpells.map(item => {
               const sp = DB.spells.find(s => s.key === item.key);
               if (!sp) return '';
+              const apKey = 'ap_sp_' + sp.key;
+              const isOpen = Boolean(state.expandedSubItems && state.expandedSubItems[apKey]);
               return `
-                <button type="button" onclick="toggleSubItemExpand('ap_sp_' + '${sp.key}')" class="px-2.5 py-1 rounded-lg bg-[#14171f] hover:border-sky-400 border border-[#2e3543] text-xs text-white flex items-center gap-1.5 transition-all" title="${escHtml(sp.description)}">
+                <button type="button" onclick="toggleSubItemExpand('${apKey}')" aria-expanded="${isOpen}" class="px-2.5 py-1 rounded-lg bg-[#14171f] hover:border-sky-400 border ${isOpen ? 'border-sky-400' : 'border-[#2e3543]'} text-xs text-white flex items-center gap-1.5 transition-all">
                   <span class="font-semibold">${escHtml(sp.name)}</span>
                   <span class="text-[10px] text-amber-400">(${sp.level === 0 ? 'C' : 'L' + sp.level})</span>
                   <span class="text-[9px] text-slate-400">[${escHtml(item.source)}]</span>
@@ -4236,22 +4604,28 @@ function renderSelectableFeaturesEditorBlock(target) {
               `;
             }).join('')}
           </div>
+          ${autoSpells.filter(item => state.expandedSubItems && state.expandedSubItems['ap_sp_' + item.key]).map(item => {
+            const sp = DB.spells.find(s => s.key === item.key);
+            return sp ? `<div class="text-[11px] text-slate-200 bg-[#14171f] border border-sky-500/30 rounded-lg p-2.5"><strong class="text-sky-300">${escHtml(sp.name)}</strong> (${escHtml(sp.school)} &bull; ${escHtml(sp.castingTime)}): ${escHtml(sp.description)}</div>` : '';
+          }).join('')}
         </div>
       ` : ''}
 
       <div class="space-y-3">
         ${groups.map(g => {
           if (g.type === 'single-fighting-style') {
-            const activeFs = FIGHTING_STYLES.find(f => f.key === ch.fightingStyle);
+            const curFs = g.currentValue !== undefined ? g.currentValue : ch.fightingStyle;
+            const activeFs = FIGHTING_STYLES.find(f => f.key === curFs);
+            const clsIdx = Number(g.classEntryIndex) || 0;
             return `
               <div class="ddb-card-alt p-3 space-y-2">
-                <div class="flex items-center justify-between">
-                  <span class="text-xs font-bold text-white">${escHtml(g.title)}</span>
+                <div class="flex flex-wrap items-center justify-between gap-1">
+                  <label for="sel-fs-${escHtml(g.id)}" class="text-xs font-bold text-white">${escHtml(g.title)}</label>
                   <span class="text-[10px] text-amber-400">${escHtml(g.subtitle)}</span>
                 </div>
-                <select onchange="if('${target}'==='builder'){state.builder.char.fightingStyle=this.value;renderApp();}else{setCharFightingStyle('${target}',this.value);}" class="w-full px-3 py-2 rounded-lg bg-[#14171f] border border-[#323949] text-xs font-bold text-white">
+                <select id="sel-fs-${escHtml(g.id)}" onchange="setCharClassEntryFightingStyle('${target}', ${clsIdx}, this.value)" class="w-full px-3 py-2 rounded-lg bg-[#14171f] border border-[#323949] text-xs font-bold text-white">
                   <option value="">-- Choose Fighting Style --</option>
-                  ${g.options.map(fs => `<option value="${fs.key}" ${ch.fightingStyle === fs.key ? 'selected' : ''}>${escHtml(formatCleanName(fs.name))}</option>`).join('')}
+                  ${g.options.map(fs => `<option value="${fs.key}" ${curFs === fs.key ? 'selected' : ''}>${escHtml(formatCleanName(fs.name))}</option>`).join('')}
                 </select>
                 ${activeFs ? `<div class="text-[11px] text-slate-300 bg-[#14171f] p-2 rounded border border-[#2a303c]">${escHtml(activeFs.description)}</div>` : ''}
               </div>
@@ -4263,11 +4637,11 @@ function renderSelectableFeaturesEditorBlock(target) {
             const activeOpt = g.options.find(o => o.key === curVal) || g.options[0];
             return `
               <div class="ddb-card-alt p-3 space-y-2">
-                <div class="flex items-center justify-between">
-                  <span class="text-xs font-bold text-white">${escHtml(g.title)}</span>
+                <div class="flex flex-wrap items-center justify-between gap-1">
+                  <label for="sel-cc-${escHtml(g.id)}" class="text-xs font-bold text-white">${escHtml(g.title)}</label>
                   <span class="text-[10px] text-slate-400">${escHtml(g.subtitle)}</span>
                 </div>
-                <select onchange="setCharCustomFeatureChoice('${target}', '${g.choiceKey}', this.value)" class="w-full px-3 py-2 rounded-lg bg-[#14171f] border border-[#323949] text-xs font-bold text-amber-400">
+                <select id="sel-cc-${escHtml(g.id)}" onchange="setCharCustomFeatureChoice('${target}', '${g.choiceKey}', this.value)" class="w-full px-3 py-2 rounded-lg bg-[#14171f] border border-[#323949] text-xs font-bold text-amber-400">
                   ${g.options.map(o => `<option value="${o.key}" ${curVal === o.key ? 'selected' : ''}>${escHtml(formatCleanName(o.name))}</option>`).join('')}
                 </select>
                 ${activeOpt ? `<div class="text-[11px] text-slate-300 bg-[#14171f] p-2 rounded border border-[#2a303c]">${escHtml(activeOpt.description)}</div>` : ''}
@@ -4280,12 +4654,12 @@ function renderSelectableFeaturesEditorBlock(target) {
             const selectedKeys = (ch.options || []).filter(k => catList.some(o => o.key === k));
             return `
               <div class="ddb-card-alt p-3 space-y-2">
-                <div class="flex items-center justify-between gap-2">
+                <div class="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <div class="text-xs font-bold text-white">${escHtml(g.title)}</div>
                     <div class="text-[10px] text-slate-400">${escHtml(g.subtitle)}</div>
                   </div>
-                  <span class="px-2 py-0.5 rounded bg-[#14171f] border border-[#2e3543] text-[11px] font-bold ${selectedKeys.length >= g.maxChoices ? 'text-emerald-400' : 'text-amber-400'}">
+                  <span class="px-2 py-0.5 rounded bg-[#14171f] border border-[#2e3543] text-[11px] font-bold whitespace-nowrap ${selectedKeys.length >= g.maxChoices ? 'text-emerald-400' : 'text-amber-400'}">
                     ${selectedKeys.length} / ${g.maxChoices} Selected
                   </span>
                 </div>
@@ -4294,13 +4668,13 @@ function renderSelectableFeaturesEditorBlock(target) {
                     const isSel = selectedKeys.includes(o.key);
                     const shortName = formatCleanName(o.name.replace(g.category + ': ', '').replace('Artificer Infusions: Infusion: ', ''));
                     return `
-                      <div onclick="toggleCharCategoryOption('${target}', '${o.key}', '${escJsAttr(g.category)}', ${g.maxChoices})" class="p-2 rounded-lg border cursor-pointer transition-all flex items-start justify-between gap-2 ${isSel ? 'bg-emerald-950/30 border-emerald-500/60 text-white' : 'bg-[#14171f] border-[#2a303c] text-slate-300 hover:border-[#c53131]'}">
+                      <button type="button" onclick="toggleCharCategoryOption('${target}', '${o.key}', '${escJsAttr(g.category)}', ${g.maxChoices})" aria-pressed="${isSel}" class="w-full text-left p-2 rounded-lg border cursor-pointer transition-all flex items-start justify-between gap-2 ${isSel ? 'bg-emerald-950/30 border-emerald-500/60 text-white' : 'bg-[#14171f] border-[#2a303c] text-slate-300 hover:border-[#c53131]'}">
                         <div class="min-w-0">
                           <div class="text-xs font-bold ${isSel ? 'text-emerald-300' : 'text-white'} truncate">${escHtml(shortName)}</div>
                           <div class="text-[10px] text-slate-400 line-clamp-2 mt-0.5">${escHtml(o.description)}</div>
                         </div>
                         <span class="text-[10px] font-extrabold uppercase ${isSel ? 'text-emerald-400' : 'text-slate-400'} shrink-0">${isSel ? 'Active' : 'Add'}</span>
-                      </div>
+                      </button>
                     `;
                   }).join('')}
                 </div>
@@ -4314,7 +4688,7 @@ function renderSelectableFeaturesEditorBlock(target) {
             const candidateSpells = DB.spells.filter(s => s.level >= minLvl);
             return `
               <div class="ddb-card-alt p-3 space-y-2">
-                <div class="flex items-center justify-between gap-2">
+                <div class="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <div class="text-xs font-bold text-white">${escHtml(g.title)}</div>
                     <div class="text-[10px] text-slate-400">${escHtml(g.subtitle)}</div>
@@ -5547,10 +5921,10 @@ function computeArmorClass(char, totals) {
   if (!wearingArmor && shieldBonus === 0 && mb.noArmorShieldAcBonus > 0) {
     magicBonus += mb.noArmorShieldAcBonus;
   }
-  if (char.fightingStyle === 'defense' && wearingArmor) {
+  if (hasCharacterFightingStyle(char, 'defense') && wearingArmor) {
     baseAc += 1;
   }
-  if (char.classKey === 'wizard' && char.subclassKey === 'bladesinging' && (char.activeToggles || {}).bladesong && !wearingArmor && shieldBonus === 0) {
+  if (getCharClassLevel(char, 'wizard', 'bladesinging') >= 2 && (char.activeToggles || {}).bladesong && !wearingArmor && shieldBonus === 0) {
     magicBonus += Math.max(1, getMod(totals.INT));
   }
   const activeSpellEffs = typeof getActiveSpellCombatEffects === 'function' ? getActiveSpellCombatEffects(char) : [];
@@ -5601,39 +5975,38 @@ function isSpellForCharacterClass(sp, char) {
   return (sp.classes || []).some(c => lowerAllowed.includes(c.toLowerCase()));
 }
 
-function computeSpellSlotsForChar(char) {
+function getCharacterSpellSlotDetails(char) {
+  const empty = { sharedSlots: [0,0,0,0,0,0,0,0,0], pactSlotLevel: 0, pactSlotCount: 0, casterLevel: 0, pactLevel: 0, isMulticlassSlots: false };
+  if (!char) return empty;
   const entries = getCharacterAllClassEntries(char);
   if (entries.length <= 1) {
     const cls = getClassObj(char.classKey);
     const lvl = Number(char.level) || 1;
     if (!cls || !cls.spellcasting) {
-      if (char.subclassKey === 'eldritch-knight' || char.subclassKey === 'arcane-trickster') {
+      if ((char.subclassKey === 'eldritch-knight' || char.subclassKey === 'arcane-trickster') && lvl >= 3) {
         const effLvl = Math.ceil(lvl / 3);
-        return FULL_CASTER_SLOTS[Math.max(1, effLvl)] || [0,0,0,0,0,0,0,0,0];
+        return Object.assign({}, empty, { sharedSlots: [...(FULL_CASTER_SLOTS[Math.max(1, effLvl)] || [0,0,0,0,0,0,0,0,0])], casterLevel: Math.floor(lvl / 3) });
       }
-      return [0,0,0,0,0,0,0,0,0];
+      return empty;
     }
     const prog = cls.spellcasting.progression;
     if (prog === 'full') {
-      return FULL_CASTER_SLOTS[lvl] || [0,0,0,0,0,0,0,0,0];
+      return Object.assign({}, empty, { sharedSlots: [...(FULL_CASTER_SLOTS[lvl] || [0,0,0,0,0,0,0,0,0])], casterLevel: lvl });
     } else if (prog === 'half') {
-      if (lvl < 2) return [0,0,0,0,0,0,0,0,0];
+      if (lvl < 2) return empty;
       const effLvl = Math.ceil(lvl / 2);
-      return FULL_CASTER_SLOTS[effLvl] || [0,0,0,0,0,0,0,0,0];
+      return Object.assign({}, empty, { sharedSlots: [...(FULL_CASTER_SLOTS[effLvl] || [0,0,0,0,0,0,0,0,0])], casterLevel: Math.floor(lvl / 2) });
     } else if (prog === 'artificer') {
       const effLvl = Math.ceil(lvl / 2);
-      return FULL_CASTER_SLOTS[Math.max(1, effLvl)] || [2,0,0,0,0,0,0,0,0];
+      return Object.assign({}, empty, { sharedSlots: [...(FULL_CASTER_SLOTS[Math.max(1, effLvl)] || [2,0,0,0,0,0,0,0,0])], casterLevel: effLvl });
     } else if (prog === 'pact') {
       const pactSlotLevel = Math.min(5, Math.ceil(lvl / 2));
-      const numSlots = lvl === 1 ? 1 : (lvl < 11 ? 2 : (lvl < 17 ? 3 : 4));
-      const arr = [0,0,0,0,0,0,0,0,0];
-      arr[pactSlotLevel - 1] = numSlots;
-      return arr;
+      const pactSlotCount = lvl === 1 ? 1 : (lvl < 11 ? 2 : (lvl < 17 ? 3 : 4));
+      return Object.assign({}, empty, { pactSlotLevel, pactSlotCount, pactLevel: lvl });
     }
-    return [0,0,0,0,0,0,0,0,0];
+    return empty;
   }
 
-  // 5e Multiclass Spellcaster Slot Calculation + Warlock Pact Magic
   let casterLvlSum = 0;
   let pactLvl = 0;
   entries.forEach(ent => {
@@ -5652,16 +6025,25 @@ function computeSpellSlotsForChar(char) {
     else if (prog === 'pact') pactLvl += l;
   });
 
-  const baseSlots = casterLvlSum > 0
+  const sharedSlots = casterLvlSum > 0
     ? [...(FULL_CASTER_SLOTS[Math.min(20, casterLvlSum)] || [0,0,0,0,0,0,0,0,0])]
     : [0,0,0,0,0,0,0,0,0];
+  const pactSlotLevel = pactLvl > 0 ? Math.min(5, Math.ceil(pactLvl / 2)) : 0;
+  const pactSlotCount = pactLvl > 0 ? (pactLvl === 1 ? 1 : (pactLvl < 11 ? 2 : (pactLvl < 17 ? 3 : 4))) : 0;
+  return { sharedSlots, pactSlotLevel, pactSlotCount, casterLevel: casterLvlSum, pactLevel: pactLvl, isMulticlassSlots: true };
+}
 
-  if (pactLvl > 0) {
-    const pactSlotLevel = Math.min(5, Math.ceil(pactLvl / 2));
-    const numPactSlots = pactLvl === 1 ? 1 : (pactLvl < 11 ? 2 : (pactLvl < 17 ? 3 : 4));
-    baseSlots[pactSlotLevel - 1] = (baseSlots[pactSlotLevel - 1] || 0) + numPactSlots;
+function computeSpellSlotsForChar(char) {
+  const details = getCharacterSpellSlotDetails(char);
+  const out = [...details.sharedSlots];
+  if (details.pactSlotCount > 0 && details.pactSlotLevel > 0) {
+    // Only fold Pact slots into sharedSlots for single-class Warlocks so legacy callers see slots,
+    // while multiclass Warlocks track Pact Magic separately in details.pactSlotLevel / pactSlotsUsed.
+    if (!details.isMulticlassSlots) {
+      out[details.pactSlotLevel - 1] = (out[details.pactSlotLevel - 1] || 0) + details.pactSlotCount;
+    }
   }
-  return baseSlots;
+  return out;
 }
 
 function getOrdinalLevelLabel(lvl) {
@@ -5673,20 +6055,21 @@ function getOrdinalLevelLabel(lvl) {
 
 function getCharacterAvailableSpellLevelInfo(ch) {
   if (!ch) return { maxUpcastSlotLevel: 0, maxAvailableSpellLevel: 0, availableLevels: ['0'] };
-  const maxSlots = computeSpellSlotsForChar(ch);
+  const details = getCharacterSpellSlotDetails(ch);
   let maxUpcastSlotLevel = 0;
   for (let sIdx = 0; sIdx < 9; sIdx++) {
-    if ((maxSlots[sIdx] || 0) > 0) maxUpcastSlotLevel = sIdx + 1;
+    if ((details.sharedSlots[sIdx] || 0) > 0) maxUpcastSlotLevel = sIdx + 1;
+  }
+  if (details.pactSlotCount > 0 && details.pactSlotLevel > maxUpcastSlotLevel) {
+    maxUpcastSlotLevel = details.pactSlotLevel;
   }
 
-  const lvl = Number(ch.level) || 1;
+  const warlockLvl = getCharClassLevel(ch, 'warlock');
   let mysticArcanumMax = 0;
-  if (ch.classKey === 'warlock') {
-    if (lvl >= 17) mysticArcanumMax = 9;
-    else if (lvl >= 15) mysticArcanumMax = 8;
-    else if (lvl >= 13) mysticArcanumMax = 7;
-    else if (lvl >= 11) mysticArcanumMax = 6;
-  }
+  if (warlockLvl >= 17) mysticArcanumMax = 9;
+  else if (warlockLvl >= 15) mysticArcanumMax = 8;
+  else if (warlockLvl >= 13) mysticArcanumMax = 7;
+  else if (warlockLvl >= 11) mysticArcanumMax = 6;
 
   let maxAvailableSpellLevel = Math.max(maxUpcastSlotLevel, mysticArcanumMax);
 
@@ -5740,8 +6123,48 @@ const SUBCLASS_SPELLCASTING_ABILITY_MAP = {
   "banneret": "CHA"
 };
 
+function getSpellcastingAbilityForClassEntry(ent) {
+  if (!ent) return null;
+  const cls = getClassObj(ent.classKey);
+  if (cls && cls.spellcasting && cls.spellcasting.ability) return cls.spellcasting.ability;
+  if (ent.subclassKey && SUBCLASS_SPELLCASTING_ABILITY_MAP[ent.subclassKey]) return SUBCLASS_SPELLCASTING_ABILITY_MAP[ent.subclassKey];
+  if (ent.classKey === 'monk') return 'WIS';
+  return null;
+}
+
 function getCharacterSpellcastingAbility(char, sp) {
   if (!char) return "CHA";
+  const entries = getCharacterAllClassEntries(char);
+  // 1. Explicit owning class tracked on spellSources (multiclass exact attribution)
+  if (sp && char.spellSources) {
+    const srcKey = char.spellSources[sp.baseKey || sp.key];
+    if (srcKey) {
+      const srcEnt = entries.find(e => e.classKey === srcKey);
+      const ab = getSpellcastingAbilityForClassEntry(srcEnt);
+      if (ab) return ab;
+    }
+  }
+  // 2. Match spell's class list against character's actual spellcasting class entries
+  if (sp && Array.isArray(sp.classes) && sp.classes.length > 0 && entries.length > 1) {
+    const spClsLower = new Set(sp.classes.map(c => String(c || '').toLowerCase()));
+    const totals = computeTotalAbilities(char);
+    const matchingAbilities = [];
+    entries.forEach(ent => {
+      const cObj = getClassObj(ent.classKey);
+      const cNameLow = cObj ? cObj.name.toLowerCase() : ent.classKey.toLowerCase();
+      const matchesList = spClsLower.has(cNameLow)
+        || ((ent.subclassKey === 'eldritch-knight' || ent.subclassKey === 'arcane-trickster') && spClsLower.has('wizard'))
+        || (ent.subclassKey === 'divine-soul' && spClsLower.has('cleric'));
+      if (matchesList) {
+        const ab = getSpellcastingAbilityForClassEntry(ent);
+        if (ab && !matchingAbilities.includes(ab)) matchingAbilities.push(ab);
+      }
+    });
+    if (matchingAbilities.length === 1) return matchingAbilities[0];
+    if (matchingAbilities.length > 1) {
+      return matchingAbilities.sort((a, b) => (totals[b] || 10) - (totals[a] || 10))[0];
+    }
+  }
   const cls = getClassObj(char.classKey);
   if (cls && cls.spellcasting && cls.spellcasting.ability) {
     return cls.spellcasting.ability;
@@ -6867,7 +7290,28 @@ function getActiveCombatToggles(char) {
 
 function isWearingNonProficientArmor(char, cls, race, sr, feats) {
   if (!char || !Array.isArray(char.inventory)) return null;
-  const profs = new Set((cls && cls.armorProfs ? cls.armorProfs : []).map(p => p.toLowerCase()));
+  const profs = new Set();
+  const entries = getCharacterAllClassEntries(char);
+  entries.forEach((ent, idx) => {
+    if (idx === 0) {
+      const eCls = getClassObj(ent.classKey) || cls;
+      (eCls && eCls.armorProfs ? eCls.armorProfs : []).forEach(p => profs.add(String(p).toLowerCase()));
+    } else {
+      const mc = MULTICLASS_PROFS[ent.classKey];
+      if (mc && Array.isArray(mc.armor)) {
+        mc.armor.forEach(p => profs.add(String(p).toLowerCase()));
+      }
+    }
+    const eSc = ent.subclassKey || '';
+    if (eSc in {'college-of-valor':1, 'college-of-swords':1, 'the-hexblade':1}) {
+      profs.add('medium armor');
+      if (eSc !== 'college-of-swords') profs.add('shields');
+    }
+    if (eSc === 'bladesinging') profs.add('light armor');
+    if (eSc in {'life-domain':1, 'forge-domain':1, 'nature-domain':1, 'order-domain':1, 'tempest-domain':1, 'twilight-domain':1, 'war-domain':1, 'armorer':1}) {
+      profs.add('heavy armor');
+    }
+  });
   if (race && race.key === 'dwarf' && sr && sr.key === 'mountain-dwarf') {
     profs.add('light armor');
     profs.add('medium armor');
@@ -6878,14 +7322,6 @@ function isWearingNonProficientArmor(char, cls, race, sr, feats) {
   }
   if (race && race.key === 'hobgoblin') {
     profs.add('light armor');
-  }
-  if (char.subclassKey in {'college-of-valor':1, 'college-of-swords':1, 'the-hexblade':1}) {
-    profs.add('medium armor');
-    if (char.subclassKey !== 'college-of-swords') profs.add('shields');
-  }
-  if (char.subclassKey === 'bladesinging') profs.add('light armor');
-  if (char.subclassKey in {'life-domain':1, 'forge-domain':1, 'nature-domain':1, 'order-domain':1, 'tempest-domain':1, 'twilight-domain':1, 'war-domain':1, 'armorer':1}) {
-    profs.add('heavy armor');
   }
   if (feats.includes('lightly-armored')) profs.add('light armor');
   if (feats.includes('moderately-armored')) { profs.add('medium armor'); profs.add('shields'); }
@@ -8102,7 +8538,15 @@ function renderInlineSheetTopDrawer(ch, cls, sc, advEngine) {
       return u > 0;
     });
     const totalSlotsUsed = (ch.slotsUsed || []).reduce((a, b) => a + (Number(b) || 0), 0);
-    const warlockSlotsUsed = ch.classKey === 'warlock' ? totalSlotsUsed : 0;
+    const slotDetails = getCharacterSpellSlotDetails(ch);
+    const hasWarlock = slotDetails.pactSlotCount > 0;
+    const isSingleWarlock = hasWarlock && !slotDetails.isMulticlassSlots;
+    const pactUsedCount = isSingleWarlock
+      ? (ch.slotsUsed ? Number(ch.slotsUsed[slotDetails.pactSlotLevel - 1] || 0) : 0)
+      : Number(ch.pactSlotsUsed || 0);
+    const selectedPoolDie = (hd.pools && hd.pools.some(p => p.dieSides === Number(state.shortRestDieSides)))
+      ? Number(state.shortRestDieSides)
+      : ((hd.pools && hd.pools.find(p => p.remaining > 0)) || (hd.pools && hd.pools[0]) || { dieSides: hd.dieSides }).dieSides;
 
     return `
       <div class="inline-drawer-panel p-3.5 space-y-3 text-xs border-amber-500/50">
@@ -8113,7 +8557,7 @@ function renderInlineSheetTopDrawer(ch, cls, sc, advEngine) {
               <button type="button" role="tab" aria-selected="${restMode === 'long'}" onclick="setRestDrawerMode('long')" class="ui-seg-btn ${restMode === 'long' ? 'active' : ''}">Long Rest</button>
             </div>
             <span class="px-2 py-0.5 rounded bg-emerald-950/70 border border-emerald-600/50 text-emerald-300 font-bold ui-num">HP: ${ch.currentHp}/${ch.maxHp}${missingHp > 0 ? ` (-${missingHp})` : ' (Full)'}</span>
-            <span class="px-2 py-0.5 rounded bg-amber-950/70 border border-amber-500/50 text-amber-300 font-bold ui-num">Hit Dice: ${hd.remaining}/${hd.max} d${hd.dieSides}</span>
+            <span class="px-2 py-0.5 rounded bg-amber-950/70 border border-amber-500/50 text-amber-300 font-bold ui-num">Hit Dice: ${hd.pools.map(p => `${p.remaining}/${p.max}d${p.dieSides}`).join(' + ')}</span>
           </div>
           <button type="button" onclick="state.openSheetDrawer=null; renderApp();" class="px-2.5 py-1.5 rounded-lg bg-[#232833] text-slate-300 hover:text-white font-bold">Close</button>
         </div>
@@ -8124,7 +8568,7 @@ function renderInlineSheetTopDrawer(ch, cls, sc, advEngine) {
               <div class="space-y-1 text-slate-300">
                 <div class="text-xs font-extrabold text-emerald-400">Long Rest Recovery Summary</div>
                 <div>&bull; Restore full Hit Points (${missingHp > 0 ? `<strong class="text-white">+${missingHp} HP</strong> to ${ch.maxHp}` : 'already at Max HP'}).</div>
-                <div>&bull; Recharge <strong class="text-white">${totalSlotsUsed}</strong> spent spell ${totalSlotsUsed === 1 ? 'slot' : 'slots'} and <strong class="text-white">${usedLongTrackers.length}</strong> used rest ${usedLongTrackers.length === 1 ? 'feature' : 'features'}.</div>
+                <div>&bull; Recharge <strong class="text-white">${totalSlotsUsed}</strong> spent spell ${totalSlotsUsed === 1 ? 'slot' : 'slots'}${hasWarlock && !isSingleWarlock ? ` + <strong class="text-white">${pactUsedCount}</strong> Pact Magic` : ''} and <strong class="text-white">${usedLongTrackers.length}</strong> used rest ${usedLongTrackers.length === 1 ? 'feature' : 'features'}.</div>
                 <div>&bull; Recover up to <strong class="text-emerald-400">+${hd.longRestRecovery} spent Hit ${hd.longRestRecovery === 1 ? 'Die' : 'Dice'}</strong> (half of ${hd.max}, min 1).</div>
               </div>
               <button type="button" onclick="takeRest('${safeId}', 'long')" class="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-extrabold text-white shadow-lg shrink-0">
@@ -8134,18 +8578,35 @@ function renderInlineSheetTopDrawer(ch, cls, sc, advEngine) {
           </div>
         ` : `
           <div class="ddb-card-alt p-3 space-y-2.5">
-            <div class="flex items-center gap-1.5 flex-wrap">
-              <span class="text-[11px] font-extrabold uppercase tracking-wider text-slate-300">Hit Dice Pool (${hd.remaining}/${hd.max} d${hd.dieSides}):</span>
-              ${Array.from({ length: hd.max }, (_, idx) => {
-                const isAvailable = idx < hd.remaining;
-                const isQueued = isAvailable && idx < selectedDice;
-                return `
-                  <button type="button" onclick="setShortRestDiceCount('${safeId}', ${isAvailable ? (idx + 1 === selectedDice ? idx : idx + 1) : selectedDice})" ${!isAvailable ? 'disabled' : ''} class="px-2 py-1 rounded-lg border text-[11px] font-extrabold transition-all ${!isAvailable ? 'bg-[#111318] border-[#252a34] text-slate-600 line-through cursor-not-allowed' : (isQueued ? 'bg-amber-500 text-black border-amber-300 shadow' : 'bg-[#14171f] border-[#323949] text-amber-300 hover:border-amber-400')}" title="${!isAvailable ? 'Spent Hit Die (Recovers on Long Rest)' : (isQueued ? `Queued to roll (${idx + 1}d${hd.dieSides})` : `Click to select ${idx + 1} Hit ${idx === 0 ? 'Die' : 'Dice'}`)}">
-                    d${hd.dieSides}
+            ${hd.pools.length > 1 ? `
+              <div class="flex items-center gap-1.5 flex-wrap pb-1">
+                <span class="text-[11px] font-bold text-slate-400">Spend Die Size:</span>
+                ${hd.pools.map(p => `
+                  <button type="button" onclick="state.shortRestDieSides=${p.dieSides}; state.shortRestDiceCount=Math.min(${p.remaining}, Math.max(1, state.shortRestDiceCount || 0)); renderApp();" ${p.remaining <= 0 ? 'disabled' : ''} aria-pressed="${selectedPoolDie === p.dieSides}" class="px-2.5 py-1 rounded-lg border text-[11px] font-extrabold ui-num ${p.remaining <= 0 ? 'bg-[#111318] border-[#252a34] text-slate-500 cursor-not-allowed' : (selectedPoolDie === p.dieSides ? 'bg-amber-500 text-slate-950 border-amber-300' : 'bg-[#14171f] border-[#323949] text-amber-300 hover:border-amber-400')}">
+                    d${p.dieSides} (${p.remaining}/${p.max})
                   </button>
-                `;
-              }).join('')}
-            </div>
+                `).join('')}
+              </div>
+            ` : ''}
+            ${(() => {
+              const activePool = hd.pools.find(p => p.dieSides === selectedPoolDie) || { dieSides: hd.dieSides, max: hd.max, remaining: hd.remaining };
+              const qCount = Math.max(0, Math.min(activePool.remaining, selectedDice));
+              return `
+                <div class="flex items-center gap-1.5 flex-wrap">
+                  <span class="text-[11px] font-extrabold uppercase tracking-wider text-slate-300">Hit Dice Pool (${activePool.remaining}/${activePool.max} d${activePool.dieSides}):</span>
+                  ${Array.from({ length: activePool.max }, (_, idx) => {
+                    const isAvailable = idx < activePool.remaining;
+                    const isQueued = isAvailable && idx < qCount;
+                    return `
+                      <button type="button" onclick="setShortRestDiceCount('${safeId}', ${isAvailable ? (idx + 1 === qCount ? idx : idx + 1) : qCount})" ${!isAvailable ? 'disabled' : ''} class="px-2 py-1 rounded-lg border text-[11px] font-extrabold transition-all ${!isAvailable ? 'bg-[#111318] border-[#252a34] text-slate-600 line-through cursor-not-allowed' : (isQueued ? 'bg-amber-500 text-slate-950 border-amber-300 shadow' : 'bg-[#14171f] border-[#323949] text-amber-300 hover:border-amber-400')}" title="${!isAvailable ? 'Spent Hit Die (Recovers on Long Rest)' : (isQueued ? `Queued to roll (${idx + 1}d${activePool.dieSides})` : `Click to select ${idx + 1} Hit ${idx === 0 ? 'Die' : 'Dice'}`)}">
+                        d${activePool.dieSides}
+                      </button>
+                    `;
+                  }).join('')}
+                </div>
+              `;
+            })()}
+            ${hasWarlock ? `<div class="text-[11px] text-purple-300 font-semibold">&bull; Pact Magic: Recharges <strong>${pactUsedCount}</strong>/${slotDetails.pactSlotCount} Level ${slotDetails.pactSlotLevel} slot${slotDetails.pactSlotCount === 1 ? '' : 's'} on Short Rest${!isSingleWarlock ? ' (shared Spellcasting slots recharge on Long Rest)' : ''}.</div>` : ''}
 
             <div class="pt-2 border-t border-[#2a303c] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
               <div class="flex items-center gap-2 flex-wrap">
@@ -8204,10 +8665,10 @@ function renderInlineSheetTopDrawer(ch, cls, sc, advEngine) {
           <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-1">
             <div class="text-[11px] text-slate-300">
               <span class="font-bold text-slate-400">Recharges on Short Rest:</span>
-              ${usedShortTrackers.length > 0 || warlockSlotsUsed > 0 ? `
+              ${usedShortTrackers.length > 0 || pactUsedCount > 0 ? `
                 <span class="text-amber-300 font-semibold">
                   ${[
-                    ...(warlockSlotsUsed > 0 ? [`Warlock Pact Slots (${warlockSlotsUsed} spent)`] : []),
+                    ...(pactUsedCount > 0 ? [`Warlock Pact Slots (${pactUsedCount} spent)`] : []),
                     ...usedShortTrackers.map(t => t.name)
                   ].join(', ')}
                 </span>
@@ -8216,10 +8677,10 @@ function renderInlineSheetTopDrawer(ch, cls, sc, advEngine) {
 
             <div class="flex items-center gap-2 shrink-0 flex-wrap">
               <button type="button" onclick="spendSingleHitDieNow('${safeId}')" ${hd.remaining <= 0 ? 'disabled' : ''} class="px-3 py-2 rounded-xl bg-[#232833] hover:bg-[#2e3543] border border-amber-500/50 disabled:opacity-40 text-xs font-extrabold text-amber-300" title="Roll 1 Hit Die right now and stay in this drawer">
-                Roll 1d${hd.dieSides} Now
+                Roll 1d${selectedPoolDie} Now
               </button>
-              <button type="button" onclick="completeShortRest('${safeId}')" class="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-xs font-extrabold text-black shadow-lg">
-                Complete Short Rest ${selectedDice > 0 ? `(Spend ${selectedDice}d${hd.dieSides} & Heal)` : '(No Hit Dice)'}
+              <button type="button" onclick="completeShortRest('${safeId}')" class="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-xs font-extrabold text-slate-950 shadow-lg">
+                Complete Short Rest ${selectedDice > 0 ? `(Spend ${selectedDice}d${selectedPoolDie} & Heal)` : '(No Hit Dice)'}
               </button>
             </div>
           </div>
@@ -8354,7 +8815,8 @@ function renderInlineSheetTopDrawer(ch, cls, sc, advEngine) {
   }
 
   if (drawer === 'fightingStyle') {
-    const fsOptions = getClassFightingStyleOptions(ch.classKey, ch.level, ch.subclassKey);
+    const primaryEnt = getCharacterAllClassEntries(ch)[0] || { classKey: ch.classKey, level: ch.level, subclassKey: ch.subclassKey };
+    const fsOptions = getClassFightingStyleOptions(primaryEnt.classKey, primaryEnt.level, primaryEnt.subclassKey);
     return `
       <div class="inline-drawer-panel p-3.5 space-y-3 text-xs">
         <div class="flex items-center justify-between border-b border-[#2a303c] pb-2">
@@ -9483,19 +9945,225 @@ function sheetModalToggleDefense(charId, kind, dmgType) {
   });
 }
 
+function getLevelUpPreviewData(ch, targetClassKey, isNewClass) {
+  const entries = getCharacterAllClassEntries(ch);
+  const totals = computeTotalAbilities(ch);
+  const conMod = getMod(totals.CON);
+  const cls = getClassObj(targetClassKey);
+  const hd = cls ? Number(cls.hitDie) || 8 : 8;
+  const avgDie = Math.floor(hd / 2) + 1;
+  const curTotal = Number(ch.level) || 1;
+  const nextTotal = Math.min(20, curTotal + 1);
+  const existingEntry = isNewClass ? null : entries.find(e => e.classKey === targetClassKey);
+  const prevClassLvl = existingEntry ? Number(existingEntry.level) || 1 : 0;
+  const nextClassLvl = prevClassLvl + 1;
+  const dwarfBonus = ch.subraceKey === 'hill-dwarf' ? 1 : 0;
+  const toughBonus = getAllEffectiveFeats(ch).includes('tough') ? 2 : 0;
+  const dracBonus = (existingEntry && existingEntry.classKey === 'sorcerer' && existingEntry.subclassKey === 'draconic-bloodline') ? 1 : 0;
+  const avgHpGain = Math.max(1, avgDie + conMod + dwarfBonus + toughBonus + dracBonus);
+  const profChanged = getProfBonus(nextTotal) > getProfBonus(curTotal);
+  const asiLevels = CLASS_ASI_LEVELS[targetClassKey] || CLASS_ASI_LEVELS.default;
+  const unlocksAsi = asiLevels.includes(nextClassLvl);
+  const scMinLvl = (cls && cls.subclassLevel) ? cls.subclassLevel : 1;
+  const unlocksSubclass = nextClassLvl === scMinLvl;
+  const newFeatures = cls ? (cls.features || []).filter(f => Number(f.level) === nextClassLvl) : [];
+  const scObj = existingEntry ? getSubclassObj(cls, existingEntry.subclassKey) : null;
+  const newScFeatures = scObj ? (scObj.features || []).filter(f => Number(f.level) === nextClassLvl) : [];
+  const prereq = isNewClass ? checkMulticlassPrerequisites(ch, targetClassKey) : { ok: true, missing: [], label: '' };
+  const primPrereq = isNewClass ? checkMulticlassPrerequisites(ch, entries[0]?.classKey) : { ok: true, missing: [], label: '' };
+  const prevSlots = getCharacterSpellSlotDetails(ch);
+  const simClasses = entries.map(e => ({ classKey: e.classKey, subclassKey: e.subclassKey, level: e.level, fightingStyle: e.fightingStyle }));
+  if (isNewClass) {
+    simClasses.push({ classKey: targetClassKey, subclassKey: '', level: 1, fightingStyle: '' });
+  } else {
+    const idx = simClasses.findIndex(e => e.classKey === targetClassKey);
+    if (idx >= 0) simClasses[idx].level += 1;
+  }
+  const simChar = Object.assign({}, ch, { classes: simClasses, level: nextTotal });
+  const nextSlots = getCharacterSpellSlotDetails(simChar);
+  const spellSlotChanges = [];
+  for (let i = 0; i < 9; i++) {
+    const diff = (nextSlots.sharedSlots[i] || 0) - (prevSlots.sharedSlots[i] || 0);
+    if (diff > 0) spellSlotChanges.push(`+${diff} Lvl ${i + 1} slot${diff > 1 ? 's' : ''}`);
+  }
+  if (nextSlots.pactSlotCount > prevSlots.pactSlotCount || nextSlots.pactSlotLevel > prevSlots.pactSlotLevel) {
+    spellSlotChanges.push(`Pact Magic: ${nextSlots.pactSlotCount}× Lvl ${nextSlots.pactSlotLevel}`);
+  }
+  return {
+    cls, hd, avgDie, conMod, curTotal, nextTotal, prevClassLvl, nextClassLvl,
+    avgHpGain, profChanged, oldProf: getProfBonus(curTotal), newProf: getProfBonus(nextTotal),
+    unlocksAsi, unlocksSubclass, scMinLvl, newFeatures, newScFeatures,
+    prereq, primPrereq, spellSlotChanges,
+    multiProfs: isNewClass ? (MULTICLASS_PROFS[targetClassKey] || null) : null
+  };
+}
+
 function sheetModalSetLevel(charId, lvl) {
   updateSheetModalCharacter(charId, ch => {
+    const entries = getCharacterAllClassEntries(ch).map(e => ({
+      classKey: e.classKey, subclassKey: e.subclassKey, level: e.level, fightingStyle: e.fightingStyle
+    }));
     const nextLvl = Math.max(1, Math.min(20, parseInt(lvl, 10) || 1));
-    ch.level = nextLvl;
-    if (!ch.multiclassEnabled) ch.primaryClassLevel = nextLvl;
-    else syncCharacterTotalLevel(ch);
+    if (entries.length <= 1) {
+      entries[0].level = nextLvl;
+      applyCharacterClassesArray(ch, entries);
+    } else {
+      const otherSum = entries.slice(1).reduce((s, e) => s + e.level, 0);
+      entries[0].level = Math.max(1, Math.min(20 - otherSum, nextLvl));
+      applyCharacterClassesArray(ch, entries);
+    }
   });
 }
 
-function sheetModalSetSubclass(charId, scKey) {
+function sheetModalAdjustClassLevel(charId, classIdx, delta) {
   updateSheetModalCharacter(charId, ch => {
-    ch.subclassKey = scKey || '';
+    const entries = getCharacterAllClassEntries(ch).map(e => ({
+      classKey: e.classKey, subclassKey: e.subclassKey, level: e.level, fightingStyle: e.fightingStyle
+    }));
+    const idx = Number(classIdx) || 0;
+    if (!entries[idx]) return;
+    const otherSum = entries.reduce((s, e, i) => (i === idx ? s : s + e.level), 0);
+    const maxForEntry = Math.max(1, 20 - otherSum);
+    const prevLvl = entries[idx].level;
+    entries[idx].level = Math.max(1, Math.min(maxForEntry, prevLvl + (Number(delta) || 0)));
+    if (entries[idx].level === prevLvl) return;
+    const missingHp = Math.max(0, (Number(ch.maxHp) || 0) - (Number(ch.currentHp) || 0));
+    applyCharacterClassesArray(ch, entries);
+    if (ch.hpMode !== 'manual') {
+      const cls = getClassObj(entries[idx].classKey);
+      const hd = cls ? Number(cls.hitDie) || 8 : 8;
+      const gain = (entries[idx].level - prevLvl) * (Math.floor(hd / 2) + 1 + getMod(computeTotalAbilities(ch).CON));
+      ch.maxHp = Math.max(1, (Number(ch.maxHp) || 1) + gain);
+      ch.currentHp = Math.max(0, Math.min(ch.maxHp, ch.maxHp - missingHp));
+    }
   });
+}
+
+function sheetModalSetClassSubclass(charId, classIdx, scKey) {
+  updateSheetModalCharacter(charId, ch => {
+    const entries = getCharacterAllClassEntries(ch).map(e => ({
+      classKey: e.classKey, subclassKey: e.subclassKey, level: e.level, fightingStyle: e.fightingStyle
+    }));
+    const idx = Number(classIdx) || 0;
+    if (!entries[idx]) return;
+    entries[idx].subclassKey = scKey || '';
+    applyCharacterClassesArray(ch, entries);
+  });
+}
+
+function sheetModalAddClass(charId, newClassKey) {
+  updateSheetModalCharacter(charId, ch => {
+    const entries = getCharacterAllClassEntries(ch).map(e => ({
+      classKey: e.classKey, subclassKey: e.subclassKey, level: e.level, fightingStyle: e.fightingStyle
+    }));
+    const total = entries.reduce((s, e) => s + e.level, 0);
+    if (total >= 20) {
+      showStatusToast('Total character level is already 20. Lower a class level first.', { isError: true });
+      return;
+    }
+    const used = new Set(entries.map(e => e.classKey));
+    let pickKey = newClassKey;
+    if (!pickKey) {
+      const alt = DB.classes.find(c => !used.has(c.key));
+      pickKey = alt ? alt.key : (ch.multiclassOverride && DB.classes[0] ? DB.classes[0].key : '');
+    }
+    if (!pickKey) {
+      showStatusToast('All available classes are already added. Enable Homebrew Override to duplicate a class.');
+      return;
+    }
+    if (!ch.multiclassOverride && used.has(pickKey)) {
+      showStatusToast('That class is already on this character. Enable Homebrew Override to duplicate it.', { isError: true });
+      return;
+    }
+    const cObj = getClassObj(pickKey);
+    const missingHp = Math.max(0, (Number(ch.maxHp) || 0) - (Number(ch.currentHp) || 0));
+    entries.push({
+      classKey: pickKey,
+      subclassKey: (cObj && cObj.subclasses && cObj.subclasses[0] && (cObj.subclassLevel || 1) <= 1) ? cObj.subclasses[0].key : '',
+      level: 1,
+      fightingStyle: ''
+    });
+    applyCharacterClassesArray(ch, entries);
+    if (ch.hpMode !== 'manual') {
+      const hd = cObj ? Number(cObj.hitDie) || 8 : 8;
+      const gain = Math.max(1, Math.floor(hd / 2) + 1 + getMod(computeTotalAbilities(ch).CON));
+      ch.maxHp = Math.max(1, (Number(ch.maxHp) || 1) + gain);
+      ch.currentHp = Math.max(0, Math.min(ch.maxHp, ch.maxHp - missingHp));
+    }
+    showStatusToast(`Added ${cObj ? cObj.name : pickKey} (Level 1)!`);
+  });
+}
+
+function sheetModalRemoveClass(charId, classIdx) {
+  updateSheetModalCharacter(charId, ch => {
+    const entries = getCharacterAllClassEntries(ch).map(e => ({
+      classKey: e.classKey, subclassKey: e.subclassKey, level: e.level, fightingStyle: e.fightingStyle
+    }));
+    const idx = Number(classIdx);
+    if (entries.length <= 1 || idx < 1 || idx >= entries.length) return;
+    const [removed] = entries.splice(idx, 1);
+    applyCharacterClassesArray(ch, entries);
+    flagInvalidSelectionsForReview(ch);
+    const rObj = getClassObj(removed.classKey);
+    showStatusToast(`Removed ${rObj ? rObj.name : removed.classKey}. Any affected spells/items are marked Needs Review.`);
+  });
+}
+
+function sheetModalToggleMulticlassOverride(charId) {
+  updateSheetModalCharacter(charId, ch => {
+    ch.multiclassOverride = !ch.multiclassOverride;
+    showStatusToast(ch.multiclassOverride ? 'Homebrew multiclass override enabled.' : 'Standard 5e multiclass rules restored.');
+  });
+}
+
+function sheetModalApplyGuidedLevelUp(charId) {
+  const ch = state.characters.find(x => x.id === charId);
+  if (!ch || !state.sheetEditModal) return;
+  const entries = getCharacterAllClassEntries(ch).map(e => ({
+    classKey: e.classKey, subclassKey: e.subclassKey, level: e.level, fightingStyle: e.fightingStyle
+  }));
+  const total = entries.reduce((s, e) => s + e.level, 0);
+  if (total >= 20) {
+    showStatusToast('Character is already Level 20!', { isError: true });
+    return;
+  }
+  const targetVal = state.sheetEditModal.levelUpTarget || entries[0].classKey;
+  const isNew = targetVal.startsWith('new:');
+  const targetKey = isNew ? targetVal.slice(4) : targetVal;
+  const preview = getLevelUpPreviewData(ch, targetKey, isNew);
+  const hpInputEl = document.getElementById('guided-lvlup-hp-gain');
+  const hpGainMode = state.sheetEditModal.levelUpHpMode || 'avg';
+  const hpGain = hpGainMode === 'manual'
+    ? Math.max(1, parseInt(hpInputEl ? hpInputEl.value : state.sheetEditModal.levelUpManualHp, 10) || preview.avgHpGain)
+    : preview.avgHpGain;
+  const missingHp = Math.max(0, (Number(ch.maxHp) || 0) - (Number(ch.currentHp) || 0));
+
+  if (isNew) {
+    const cObj = getClassObj(targetKey);
+    entries.push({
+      classKey: targetKey,
+      subclassKey: (cObj && cObj.subclasses && cObj.subclasses[0] && (cObj.subclassLevel || 1) <= 1) ? cObj.subclasses[0].key : '',
+      level: 1,
+      fightingStyle: ''
+    });
+  } else {
+    const idx = entries.findIndex(e => e.classKey === targetKey);
+    if (idx < 0) return;
+    entries[idx].level += 1;
+  }
+  if (hpGainMode === 'manual') ch.hpMode = 'manual';
+  applyCharacterClassesArray(ch, entries);
+  ch.maxHp = Math.max(1, (Number(ch.maxHp) || 1) + hpGain);
+  ch.currentHp = Math.max(0, Math.min(ch.maxHp, ch.maxHp - missingHp));
+  state.sheetEditModal.mode = 'manage';
+  state.sheetEditModal.levelUpTarget = '';
+  saveCharacters();
+  showStatusToast(`Leveled up to Lvl ${ch.level} (${preview.cls ? preview.cls.name : targetKey} ${preview.nextClassLvl}, +${hpGain} HP)!${preview.unlocksAsi ? ' New ASI/Feat available.' : ''}`);
+  renderApp();
+}
+
+function sheetModalSetSubclass(charId, scKey) {
+  sheetModalSetClassSubclass(charId, 0, scKey);
 }
 
 function sheetModalSetRace(charId, raceKey) {
@@ -9777,30 +10445,148 @@ function renderSheetEditModal() {
       </div>
     `;
   } else if (sec === 'class_subclass') {
-    title = 'Level & Subclass';
-    subtitle = `${cls.name} progression options`;
-    const subclasses = cls.subclasses || [];
+    const entries = getCharacterAllClassEntries(ch);
+    const totalLvl = entries.reduce((s, e) => s + e.level, 0);
+    const modalMode = (state.sheetEditModal && state.sheetEditModal.mode === 'levelup') ? 'levelup' : 'manage';
+    const usedKeys = new Set(entries.map(e => e.classKey));
+    const availNewClasses = ch.multiclassOverride ? DB.classes : DB.classes.filter(c => !usedKeys.has(c.key));
+    title = modalMode === 'levelup' ? 'Guided Level Up' : 'Manage Classes & Levels';
+    subtitle = `Total Level ${totalLvl} / 20 • ${formatCharacterClassSummary(ch)}`;
+    const targetVal = (state.sheetEditModal && state.sheetEditModal.levelUpTarget) || entries[0].classKey;
+    const isNewTarget = targetVal.startsWith('new:');
+    const targetClassKey = isNewTarget ? targetVal.slice(4) : targetVal;
+    const preview = totalLvl < 20 ? getLevelUpPreviewData(ch, targetClassKey, isNewTarget) : null;
+    const hpMode = (state.sheetEditModal && state.sheetEditModal.levelUpHpMode) || 'avg';
+    const prereqWarnings = getAllMulticlassPrereqWarnings(ch);
+
     bodyHtml = `
-      <div class="space-y-2">
-        <div class="text-[11px] font-extrabold uppercase tracking-wider text-amber-400">Character Level</div>
-        <div class="inline-flex items-center gap-1.5">
-          <button type="button" onclick="sheetModalSetLevel('${safeId}', ${Math.max(1, Number(ch.level) - 1)})" ${Number(ch.level) <= 1 ? 'disabled' : ''} class="w-8 h-8 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-sm font-bold text-white ${Number(ch.level) <= 1 ? 'opacity-40 cursor-not-allowed' : ''}" aria-label="Decrease level">&minus;</button>
-          <select onchange="sheetModalSetLevel('${safeId}', Number(this.value))" class="ddb-input rounded-lg px-3 py-1.5 text-xs font-extrabold ui-num" aria-label="Character Level">
-            ${Array.from({ length: 20 }, (_, i) => i + 1).map(lvl => `<option value="${lvl}" ${Number(ch.level) === lvl ? 'selected' : ''}>Level ${lvl}</option>`).join('')}
-          </select>
-          <button type="button" onclick="sheetModalSetLevel('${safeId}', ${Math.min(20, Number(ch.level) + 1)})" ${Number(ch.level) >= 20 ? 'disabled' : ''} class="w-8 h-8 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-sm font-bold text-white ${Number(ch.level) >= 20 ? 'opacity-40 cursor-not-allowed' : ''}" aria-label="Increase level">+</button>
+      <div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#2a303c]">
+        <div class="ui-seg" role="tablist" aria-label="Level management mode">
+          <button type="button" role="tab" aria-selected="${modalMode === 'manage'}" onclick="state.sheetEditModal.mode='manage'; renderApp();" class="ui-seg-btn ${modalMode === 'manage' ? 'active' : ''}">Manage Levels</button>
+          <button type="button" role="tab" aria-selected="${modalMode === 'levelup'}" onclick="state.sheetEditModal.mode='levelup'; renderApp();" ${totalLvl >= 20 ? 'disabled' : ''} class="ui-seg-btn ${modalMode === 'levelup' ? 'active' : ''} ${totalLvl >= 20 ? 'opacity-40 cursor-not-allowed' : ''}">+1 Guided Level Up</button>
+        </div>
+        <div class="flex items-center gap-2">
+          <span class="px-2 py-0.5 rounded bg-[#14171f] border border-[#2e3543] text-[11px] font-bold text-amber-400 ui-num">Total ${totalLvl}/20</span>
+          <button type="button" onclick="state.sheetEditModal=null; openCharacterBuilder('${safeId}');" class="px-2.5 py-1 rounded bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-[11px] font-bold text-slate-200">Full Builder &rarr;</button>
         </div>
       </div>
-      <div class="space-y-2">
-        <div class="text-[11px] font-extrabold uppercase tracking-wider text-amber-400">${escHtml(cls.subclassTitle || 'Subclass')}</div>
-        <div class="flex flex-wrap gap-1.5">
-          <button type="button" onclick="sheetModalSetSubclass('${safeId}', '')" class="ui-opt-chip ${!ch.subclassKey ? 'is-selected' : ''}">None</button>
-          ${subclasses.map(scItem => {
-            const active = ch.subclassKey === scItem.key;
-            return `<button type="button" onclick="sheetModalSetSubclass('${safeId}', '${escJsAttr(scItem.key)}')" class="ui-opt-chip ${active ? 'is-selected' : ''}">${active ? '&check; ' : ''}${escHtml(formatCleanName(scItem.name))}</button>`;
+
+      ${modalMode === 'levelup' && preview ? `
+        <div class="space-y-3">
+          <div>
+            <label for="guided-lvlup-target" class="text-[11px] font-extrabold uppercase tracking-wider text-amber-400">Choose Class for Level ${preview.nextTotal}</label>
+            <select id="guided-lvlup-target" onchange="state.sheetEditModal.levelUpTarget=this.value; renderApp();" class="w-full mt-1 ddb-input rounded-lg px-3 py-2 text-xs font-bold">
+              <optgroup label="Current Classes">
+                ${entries.map(e => {
+                  const eCls = getClassObj(e.classKey);
+                  return `<option value="${e.classKey}" ${!isNewTarget && targetClassKey === e.classKey ? 'selected' : ''}>${escHtml(eCls ? eCls.name : e.classKey)} (Level ${e.level} &rarr; ${e.level + 1})</option>`;
+                }).join('')}
+              </optgroup>
+              ${availNewClasses.length > 0 ? `
+                <optgroup label="Multiclass Into New Class (Level 1)">
+                  ${availNewClasses.map(c => {
+                    const pr = checkMulticlassPrerequisites(ch, c.key);
+                    return `<option value="new:${c.key}" ${isNewTarget && targetClassKey === c.key ? 'selected' : ''}>+ ${escHtml(formatCleanName(c.name))} (New Class — ${pr.ok ? 'Meets ' + pr.label : 'Needs ' + pr.label})</option>`;
+                  }).join('')}
+                </optgroup>
+              ` : ''}
+            </select>
+          </div>
+
+          ${isNewTarget && (!preview.prereq.ok || !preview.primPrereq.ok) ? `
+            <div class="p-2.5 rounded-lg border ${ch.multiclassOverride ? 'bg-slate-800/60 border-slate-600 text-slate-300' : 'bg-amber-950/50 border-amber-500/50 text-amber-200'} text-[11px] space-y-1">
+              <div class="font-bold">${ch.multiclassOverride ? 'Homebrew Override Active' : '5e Multiclass Prerequisite Warning'}</div>
+              ${!preview.primPrereq.ok ? `<div>Starting class (${escHtml(getClassObj(entries[0].classKey)?.name || entries[0].classKey)}) needs: ${escHtml(preview.primPrereq.missing.join(', '))}</div>` : ''}
+              ${!preview.prereq.ok ? `<div>${escHtml(preview.cls ? preview.cls.name : targetClassKey)} needs: ${escHtml(preview.prereq.missing.join(', '))}</div>` : ''}
+              <button type="button" onclick="sheetModalToggleMulticlassOverride('${safeId}')" class="mt-1 px-2 py-0.5 rounded bg-[#232833] border border-[#384152] text-[10px] font-bold text-amber-300">${ch.multiclassOverride ? 'Enforce 5e Rules' : 'Enable Homebrew Override'}</button>
+            </div>
+          ` : ''}
+
+          <div class="p-3 rounded-xl bg-[#14171f] border border-[#2e3543] space-y-2 text-xs">
+            <div class="font-extrabold text-white">Hit Points Gain (d${preview.hd} + ${fmtMod(preview.conMod)} CON)</div>
+            <div class="flex flex-wrap items-center gap-2">
+              <button type="button" onclick="state.sheetEditModal.levelUpHpMode='avg'; renderApp();" aria-pressed="${hpMode === 'avg'}" class="px-2.5 py-1.5 rounded-lg border text-[11px] font-bold ${hpMode === 'avg' ? 'bg-emerald-700 border-emerald-400 text-white' : 'bg-[#232833] border-[#384152] text-slate-300'}">Fixed Average (+${preview.avgHpGain} HP)</button>
+              <button type="button" onclick="state.sheetEditModal.levelUpHpMode='manual'; renderApp();" aria-pressed="${hpMode === 'manual'}" class="px-2.5 py-1.5 rounded-lg border text-[11px] font-bold ${hpMode === 'manual' ? 'bg-amber-500 border-amber-300 text-slate-950' : 'bg-[#232833] border-[#384152] text-slate-300'}">Manual / Rolled HP</button>
+              ${hpMode === 'manual' ? `<input id="guided-lvlup-hp-gain" type="number" min="1" max="40" value="${Number(state.sheetEditModal.levelUpManualHp) || preview.avgHpGain}" oninput="state.sheetEditModal.levelUpManualHp=this.value" aria-label="HP gained this level" class="w-16 px-2 py-1 rounded bg-[#1b1f27] border border-amber-400/60 text-xs font-bold text-white text-center" />` : ''}
+            </div>
+            <div class="text-[11px] text-slate-400">Existing damage taken is preserved (never heals wounds automatically).</div>
+          </div>
+
+          <div class="p-3 rounded-xl bg-[#14171f] border border-[#2e3543] space-y-1.5 text-xs">
+            <div class="font-extrabold text-amber-400 uppercase tracking-wider text-[11px]">What You Gain at ${escHtml(preview.cls ? preview.cls.name : targetClassKey)} ${preview.nextClassLvl}</div>
+            ${preview.profChanged ? `<div class="text-emerald-300 font-bold">&bull; Proficiency Bonus increases: +${preview.oldProf} &rarr; +${preview.newProf}</div>` : ''}
+            ${preview.unlocksAsi ? `<div class="text-emerald-300 font-bold">&bull; New Ability Score Improvement / Feat slot unlocked!</div>` : ''}
+            ${preview.unlocksSubclass ? `<div class="text-amber-300 font-bold">&bull; Choose your ${escHtml((preview.cls && preview.cls.subclassTitle) || 'Subclass')}!</div>` : ''}
+            ${preview.spellSlotChanges.length > 0 ? `<div class="text-sky-300">&bull; Magic: ${escHtml(preview.spellSlotChanges.join(', '))}</div>` : ''}
+            ${preview.multiProfs && (preview.multiProfs.armor.length || preview.multiProfs.weapons.length || preview.multiProfs.tools.length || preview.multiProfs.skills) ? `<div class="text-slate-300">&bull; Multiclass Proficiencies: ${escHtml([...preview.multiProfs.armor, ...preview.multiProfs.weapons, ...preview.multiProfs.tools, ...(preview.multiProfs.skills ? [preview.multiProfs.skills + ' skill choice'] : [])].join(', '))}</div>` : ''}
+            ${preview.newFeatures.map(f => `<div class="text-slate-200">&bull; <strong>${escHtml(f.name)}</strong>${f.description ? `: <span class="text-slate-400">${escHtml(String(f.description).slice(0, 140))}${String(f.description).length > 140 ? '…' : ''}</span>` : ''}</div>`).join('')}
+            ${preview.newScFeatures.map(f => `<div class="text-amber-200">&bull; <strong>[${escHtml(f.name)}]</strong>${f.description ? `: <span class="text-slate-400">${escHtml(String(f.description).slice(0, 120))}${String(f.description).length > 120 ? '…' : ''}</span>` : ''}</div>`).join('')}
+            ${!preview.profChanged && !preview.unlocksAsi && !preview.unlocksSubclass && preview.spellSlotChanges.length === 0 && preview.newFeatures.length === 0 && preview.newScFeatures.length === 0 ? `<div class="text-slate-400 italic">HP and Hit Die increase. Check class table for optional spell swaps.</div>` : ''}
+          </div>
+
+          <button type="button" onclick="sheetModalApplyGuidedLevelUp('${safeId}')" class="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-extrabold text-white shadow">
+            Confirm Level Up to Total Level ${preview.nextTotal}
+          </button>
+        </div>
+      ` : `
+        ${prereqWarnings.length > 0 && !ch.multiclassOverride ? `
+          <div class="p-2.5 rounded-lg bg-amber-950/50 border border-amber-500/50 text-[11px] text-amber-200 flex flex-wrap items-center justify-between gap-2">
+            <span><strong>Prereq warning:</strong> ${prereqWarnings.map(w => `${escHtml(w.className)} (${escHtml(w.missing.join(', '))})`).join(' • ')}</span>
+            <button type="button" onclick="sheetModalToggleMulticlassOverride('${safeId}')" class="px-2 py-0.5 rounded bg-[#232833] border border-[#384152] text-[10px] font-bold text-amber-300 shrink-0">Homebrew Override</button>
+          </div>
+        ` : ''}
+        <div class="space-y-2.5">
+          ${entries.map((ent, idx) => {
+            const eCls = getClassObj(ent.classKey) || cls;
+            const eSubs = (eCls && eCls.subclasses) || [];
+            const otherSum = entries.reduce((s, e, i) => (i === idx ? s : s + e.level), 0);
+            const maxForEnt = Math.max(1, 20 - otherSum);
+            return `
+              <div class="p-3 rounded-xl bg-[#14171f] border border-[#2e3543] border-l-2 ${idx === 0 ? 'border-l-[#c53131]' : 'border-l-amber-400'} space-y-2">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <div class="flex items-center gap-1.5 flex-wrap">
+                    <span class="text-xs font-extrabold text-white">${escHtml(eCls ? eCls.name : ent.classKey)}</span>
+                    <span class="px-1.5 py-0.5 rounded text-[10px] font-bold ${idx === 0 ? 'bg-[#c53131]/25 text-rose-200 border border-[#c53131]/50' : 'bg-slate-800 text-slate-300 border border-slate-600'}">${idx === 0 ? 'Starting Class' : 'Multiclass'}</span>
+                  </div>
+                  <div class="flex items-center gap-1.5">
+                    <button type="button" onclick="sheetModalAdjustClassLevel('${safeId}', ${idx}, -1)" ${ent.level <= 1 ? 'disabled' : ''} class="w-8 h-8 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-sm font-bold text-white ${ent.level <= 1 ? 'opacity-40 cursor-not-allowed' : ''}" aria-label="Decrease ${escHtml(eCls ? eCls.name : ent.classKey)} level">&minus;</button>
+                    <span class="min-w-[3.2rem] text-center text-xs font-extrabold text-amber-400 ui-num">Lvl ${ent.level}</span>
+                    <button type="button" onclick="sheetModalAdjustClassLevel('${safeId}', ${idx}, 1)" ${ent.level >= maxForEnt ? 'disabled' : ''} class="w-8 h-8 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-sm font-bold text-white ${ent.level >= maxForEnt ? 'opacity-40 cursor-not-allowed' : ''}" aria-label="Increase ${escHtml(eCls ? eCls.name : ent.classKey)} level">+</button>
+                    ${idx > 0 ? `<button type="button" onclick="if(!armInlineConfirm(this, 'Remove?')) return; sheetModalRemoveClass('${safeId}', ${idx})" class="px-2 py-1 rounded bg-[#232833] hover:bg-rose-950 border border-[#384152] text-[10px] font-bold text-rose-300 whitespace-nowrap">&times;</button>` : ''}
+                  </div>
+                </div>
+                <div class="space-y-1">
+                  <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400">${escHtml((eCls && eCls.subclassTitle) || 'Subclass')}${ent.level < ((eCls && eCls.subclassLevel) || 1) ? ` (unlocks Lvl ${eCls.subclassLevel})` : ''}</div>
+                  <div class="flex flex-wrap gap-1.5">
+                    <button type="button" onclick="sheetModalSetClassSubclass('${safeId}', ${idx}, '')" class="ui-opt-chip ${!ent.subclassKey ? 'is-selected' : ''}">None</button>
+                    ${eSubs.map(scItem => {
+                      const active = ent.subclassKey === scItem.key;
+                      return `<button type="button" onclick="sheetModalSetClassSubclass('${safeId}', ${idx}, '${escJsAttr(scItem.key)}')" class="ui-opt-chip ${active ? 'is-selected' : ''}">${active ? '&check; ' : ''}${escHtml(formatCleanName(scItem.name))}</button>`;
+                    }).join('')}
+                  </div>
+                </div>
+              </div>
+            `;
           }).join('')}
         </div>
-      </div>
+        ${totalLvl < 20 ? `
+          <div class="pt-2 border-t border-[#2a303c] flex flex-wrap items-center gap-2">
+            <select id="sheet-modal-add-class-select" aria-label="Select class to multiclass into" class="flex-1 min-w-[160px] ddb-input rounded-lg px-2.5 py-1.5 text-xs font-bold">
+              ${availNewClasses.map(c => {
+                const pr = checkMulticlassPrerequisites(ch, c.key);
+                return `<option value="${c.key}">${escHtml(formatCleanName(c.name))} (${pr.ok ? 'Meets ' + pr.label : 'Needs ' + pr.label})</option>`;
+              }).join('')}
+            </select>
+            <button type="button" onclick="sheetModalAddClass('${safeId}', document.getElementById('sheet-modal-add-class-select')?.value)" class="px-3 py-1.5 rounded-lg ddb-btn-primary text-xs font-extrabold whitespace-nowrap">+ Add Class</button>
+          </div>
+        ` : `<div class="text-[11px] text-slate-400 italic">Total Level 20 reached — lower a class level to add another class.</div>`}
+        <div class="flex items-center justify-between gap-2 pt-1 text-[11px]">
+          <label class="inline-flex items-center gap-1.5 text-slate-300 cursor-pointer">
+            <input type="checkbox" ${ch.multiclassOverride ? 'checked' : ''} onchange="sheetModalToggleMulticlassOverride('${safeId}')" class="accent-amber-500" />
+            <span>Homebrew Override (allow unmet prerequisites &amp; duplicate classes)</span>
+          </label>
+        </div>
+      `}
     `;
   } else if (sec === 'race') {
     title = 'Species / Race';
@@ -15283,8 +16069,9 @@ function openCharacterBuilder(editCharId) {
   renderApp();
 }
 
-function recalcBuilderDefaultHp(ch) {
+function recalcBuilderDefaultHp(ch, forceAuto) {
   syncCharacterTotalLevel(ch);
+  if (ch.hpMode === 'manual' && !forceAuto) return;
   const entries = getCharacterAllClassEntries(ch);
   const totals = computeTotalAbilities(ch);
   const conMod = getMod(totals.CON);
@@ -15309,9 +16096,14 @@ function recalcBuilderDefaultHp(ch) {
 
   const dwarfBonus = ch.subraceKey === 'hill-dwarf' ? totalLvl : 0;
   const toughBonus = getAllEffectiveFeats(ch).includes('tough') ? (totalLvl * 2) : 0;
+  const prevMax = Number(ch.maxHp) || 0;
+  const prevCur = Number(ch.currentHp);
+  const isEditingExisting = Boolean(state.builder && state.builder.isEdit && prevMax > 0 && !Number.isNaN(prevCur));
+  const missingHp = isEditingExisting ? Math.max(0, prevMax - prevCur) : 0;
   const calcMax = Math.max(1, hpSum + dwarfBonus + draconicBonus + toughBonus);
   ch.maxHp = calcMax;
-  ch.currentHp = calcMax;
+  ch.currentHp = isEditingExisting ? Math.max(0, Math.min(calcMax, calcMax - missingHp)) : calcMax;
+  if (forceAuto) ch.hpMode = 'auto';
 }
 
 function renderBuilderView() {
@@ -15363,12 +16155,21 @@ function renderBuilderView() {
             ${showNameErr ? `<p class="text-[11px] text-rose-400 font-semibold mt-1">Please enter a character name.</p>` : ''}
           </div>
           <div>
-            <label for="builder-char-level-select" class="text-xs font-semibold text-slate-300">Character Level (1–20)</label>
-            <select id="builder-char-level-select" name="characterLevel" onchange="onBuilderLevelChange(parseInt(this.value,10))" class="w-full mt-1 px-3 py-2 rounded-lg bg-[#14171f] border border-[#323949] text-sm text-white">
-              ${Array.from({length: 20}, (_, i) => i + 1).map(lvl => `
-                <option value="${lvl}" ${Number(ch.level) === lvl ? 'selected' : ''}>Level ${lvl} (Proficiency +${getProfBonus(lvl)})</option>
-              `).join('')}
-            </select>
+            ${ch.multiclassEnabled ? `
+              <div class="text-xs font-semibold text-slate-300">Total Character Level</div>
+              <div class="mt-1 px-3 py-2 rounded-lg bg-[#14171f] border border-[#323949] text-sm text-white flex items-center justify-between gap-2">
+                <span class="font-extrabold text-amber-400 ui-num">Level ${ch.level} (Prof. +${getProfBonus(ch.level)})</span>
+                <button type="button" onclick="state.builder.step=3; renderApp();" class="text-[11px] font-bold text-sky-400 hover:underline whitespace-nowrap">Edit Split &rarr;</button>
+              </div>
+              <p class="text-[11px] text-slate-400 mt-1">${escHtml(formatCharacterClassSummary(ch))}</p>
+            ` : `
+              <label for="builder-char-level-select" class="text-xs font-semibold text-slate-300">Character Level (1–20)</label>
+              <select id="builder-char-level-select" name="characterLevel" onchange="onBuilderLevelChange(parseInt(this.value,10))" class="w-full mt-1 px-3 py-2 rounded-lg bg-[#14171f] border border-[#323949] text-sm text-white">
+                ${Array.from({length: 20}, (_, i) => i + 1).map(lvl => `
+                  <option value="${lvl}" ${Number(ch.level) === lvl ? 'selected' : ''}>Level ${lvl} (Proficiency +${getProfBonus(lvl)})</option>
+                `).join('')}
+              </select>
+            `}
           </div>
           <div>
             <label for="builder-char-campaign-input" class="text-xs font-semibold text-slate-300">Campaign / Party Name (Optional)</label>
@@ -15397,16 +16198,16 @@ function renderBuilderView() {
         <h2 class="text-sm font-bold text-white uppercase tracking-wider">Step 2: Choose Race &amp; Subrace (${DB.races.length} Races Available)</h2>
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
-            <label class="text-xs font-semibold text-slate-300">Race</label>
-            <select onchange="onBuilderRaceChange(this.value)" class="w-full mt-1 px-3 py-2 rounded-lg bg-[#14171f] border border-[#323949] text-sm text-white">
+            <label for="builder-race-select" class="text-xs font-semibold text-slate-300">Race</label>
+            <select id="builder-race-select" onchange="onBuilderRaceChange(this.value)" class="w-full mt-1 px-3 py-2 rounded-lg bg-[#14171f] border border-[#323949] text-sm text-white">
               ${DB.races.map(r => `
                 <option value="${r.key}" ${ch.raceKey === r.key ? 'selected' : ''}>${escHtml(formatCleanName(r.name))}</option>
               `).join('')}
             </select>
           </div>
           <div>
-            <label class="text-xs font-semibold text-slate-300">Subrace / Variant (${(race.subraces || []).length})</label>
-            <select onchange="state.builder.char.subraceKey=this.value; recalcBuilderDefaultHp(state.builder.char); pruneBuilderInvalidSelections(state.builder.char); renderApp();" class="w-full mt-1 px-3 py-2 rounded-lg bg-[#14171f] border border-[#323949] text-sm text-white" ${(race.subraces || []).length === 0 ? 'disabled' : ''}>
+            <label for="builder-subrace-select" class="text-xs font-semibold text-slate-300">Subrace / Variant (${(race.subraces || []).length})</label>
+            <select id="builder-subrace-select" onchange="state.builder.char.subraceKey=this.value; recalcBuilderDefaultHp(state.builder.char); pruneBuilderInvalidSelections(state.builder.char); renderApp();" class="w-full mt-1 px-3 py-2 rounded-lg bg-[#14171f] border border-[#323949] text-sm text-white" ${(race.subraces || []).length === 0 ? 'disabled' : ''}>
               ${(race.subraces || []).length === 0 ? '<option value="">No subrace required</option>' : race.subraces.map(sr => `
                 <option value="${sr.key}" ${ch.subraceKey === sr.key ? 'selected' : ''}>${escHtml(formatCleanName(sr.name))}</option>
               `).join('')}
@@ -15457,179 +16258,152 @@ function renderBuilderView() {
     `;
   } else if (b.step === 3) {
     syncCharacterTotalLevel(ch);
-    const cls = getClassObj(ch.classKey);
-    const sc = getSubclassObj(cls, ch.subclassKey);
-    const scMinLevel = cls.subclassLevel || 1;
-    const primLvl = ch.multiclassEnabled ? (Number(ch.primaryClassLevel) || 1) : (Number(ch.level) || 1);
-    const isScUnlocked = primLvl >= scMinLevel;
-    const fsOptions = getClassFightingStyleOptions(ch.classKey, primLvl, ch.subclassKey);
-    const activeFsObj = FIGHTING_STYLES.find(f => f.key === ch.fightingStyle) || null;
     const allClassEntries = getCharacterAllClassEntries(ch);
+    const isMulti = allClassEntries.length > 1;
+    const totalLvl = allClassEntries.reduce((s, e) => s + e.level, 0);
+    const primCls = getClassObj(allClassEntries[0].classKey);
+    const usedKeys = new Set(allClassEntries.map(e => e.classKey));
+    const slotDetails = getCharacterSpellSlotDetails(ch);
+    const prereqWarnings = getAllMulticlassPrereqWarnings(ch);
+    const profProfile = getCharacterItemProficiencyProfile(ch);
+    const canAddMore = totalLvl < 20 && (ch.multiclassOverride || DB.classes.some(c => !usedKeys.has(c.key)));
+    const activeSlotsText = slotDetails.sharedSlots.map((n, i) => n > 0 ? `L${i + 1}:${n}` : '').filter(Boolean).join(' ');
 
     stepContent = `
       <div class="ddb-card p-4 space-y-4">
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div>
-            <h2 class="text-sm font-bold text-white uppercase tracking-wider">Step 3: Choose Class, Subclass &amp; Fighting Style</h2>
-            <p class="text-[11px] text-slate-400 mt-0.5">Total Character Level: <strong class="text-amber-400">Level ${ch.level}</strong> (Proficiency +${getProfBonus(ch.level)}) &bull; ${escHtml(formatCharacterClassSummary(ch))}</p>
+            <h2 class="text-sm font-bold text-white uppercase tracking-wider">Step 3: Choose Class, Subclass &amp; Multiclassing</h2>
+            <p class="text-[11px] text-slate-400 mt-0.5">Total Level: <strong class="text-amber-400 ui-num">${totalLvl} / 20</strong> (Proficiency +${getProfBonus(totalLvl)}) &bull; ${escHtml(formatCharacterClassSummary(ch))}</p>
           </div>
-          <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold inline-flex items-center justify-center text-center leading-tight ${isScUnlocked ? 'bg-emerald-950/80 border border-emerald-600/60 text-emerald-300' : 'bg-amber-950/80 border border-amber-600/60 text-amber-300'}">
-            ${isScUnlocked ? `Subclass Active (Lvl ${scMinLevel}+)` : `Subclass Unlocks at Lvl ${scMinLevel} (Previewing)`}
-          </span>
-        </div>
-
-        <!-- Multiclassing Toggle Bar -->
-        <div class="ddb-card-alt p-3 border border-[#323949] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-          <div>
-            <div class="flex items-center gap-2">
-              <span class="text-xs font-extrabold uppercase tracking-wider text-white">Multiclassing</span>
-              <span class="px-2 py-0.2 rounded-full text-[10px] font-bold ${ch.multiclassEnabled ? 'bg-emerald-500/20 border border-emerald-500/50 text-emerald-300' : 'bg-slate-800 border border-slate-600 text-slate-400'}">${ch.multiclassEnabled ? 'Enabled' : 'Single Class'}</span>
-            </div>
-            <p class="text-[11px] text-slate-400 mt-0.5">Activate to add and manage levels in one or more additional classes within this character (up to Total Level 20).</p>
-          </div>
-          <div class="flex items-center gap-2 shrink-0">
-            <button type="button" onclick="toggleBuilderMulticlass()" class="px-3 py-1.5 rounded-lg border text-xs font-extrabold transition-colors ${ch.multiclassEnabled ? 'bg-[#232833] hover:bg-rose-950 border-rose-500/50 text-rose-300' : 'ddb-btn-primary text-white shadow'}">
-              ${ch.multiclassEnabled ? 'Disable Multiclassing' : 'Enable Multiclassing'}
+          <div class="flex flex-wrap items-center gap-2 shrink-0">
+            <button type="button" onclick="addBuilderSecondaryClass()" ${canAddMore ? '' : 'disabled'} class="px-3 py-1.5 rounded-lg text-xs font-extrabold whitespace-nowrap shadow ${canAddMore ? 'ddb-btn-primary text-white' : 'bg-[#1a1e26] border border-[#2e3543] text-slate-500 cursor-not-allowed'}">
+              + Add Class
             </button>
-            ${ch.multiclassEnabled && ch.level < 20 ? `
-              <button type="button" onclick="addBuilderSecondaryClass()" class="px-3 py-1.5 rounded-lg ddb-btn-primary text-xs font-extrabold shadow">
-                + Add Class
-              </button>
-            ` : ''}
           </div>
         </div>
 
-        <!-- Primary Class Configuration -->
-        <div class="ddb-card-alt p-3.5 space-y-3 border-l-2 border-l-[#c53131]">
-          <div class="flex items-center justify-between">
-            <span class="text-xs font-extrabold uppercase tracking-wider text-amber-400">${ch.multiclassEnabled ? 'Primary Class' : 'Character Class & Subclass'}</span>
-            ${ch.multiclassEnabled ? `<span class="text-[11px] font-bold text-slate-300">Class Level: ${primLvl}</span>` : ''}
-          </div>
-          <div class="grid grid-cols-1 ${ch.multiclassEnabled ? 'sm:grid-cols-3' : 'sm:grid-cols-2'} gap-3">
-            <div>
-              <label class="text-xs font-semibold text-slate-300">Class</label>
-              <select onchange="onBuilderClassChange(this.value)" class="w-full mt-1 px-3 py-2 rounded-lg bg-[#14171f] border border-[#323949] text-sm text-white">
-                ${DB.classes.map(c => `
-                  <option value="${c.key}" ${ch.classKey === c.key ? 'selected' : ''}>${escHtml(formatCleanName(c.name))}</option>
-                `).join('')}
-              </select>
-            </div>
-            ${ch.multiclassEnabled ? `
-              <div>
-                <label class="text-xs font-semibold text-slate-300">Primary Class Level</label>
-                <select onchange="setBuilderPrimaryClassLevel(parseInt(this.value,10))" class="w-full mt-1 px-3 py-2 rounded-lg bg-[#14171f] border border-[#323949] text-sm text-white">
-                  ${Array.from({length: 19}, (_, i) => i + 1).map(lvl => `
-                    <option value="${lvl}" ${primLvl === lvl ? 'selected' : ''}>Level ${lvl}</option>
-                  `).join('')}
-                </select>
-              </div>
-            ` : ''}
-            <div>
-              <div class="flex items-center justify-between">
-                <label class="text-xs font-semibold text-slate-300">Subclass (${(cls.subclasses || []).length} Option${(cls.subclasses || []).length === 1 ? '' : 's'})</label>
-                ${sc ? `<button type="button" onclick="showSubclassModal('${cls.key}', '${sc.key}')" class="text-[11px] font-bold text-amber-400 hover:underline">Inspect All Features &rarr;</button>` : ''}
-              </div>
-              <select onchange="state.builder.char.subclassKey=this.value; pruneBuilderInvalidSelections(state.builder.char); renderApp();" class="w-full mt-1 px-3 py-2 rounded-lg bg-[#14171f] border border-[#323949] text-sm text-white">
-                ${(cls.subclasses || []).map(s => `
-                  <option value="${s.key}" ${ch.subclassKey === s.key ? 'selected' : ''}>${escHtml(formatCleanName(s.name))}</option>
-                `).join('')}
-              </select>
-            </div>
-          </div>
-
-          ${fsOptions.length > 0 ? `
-            <div class="pt-2 border-t border-[#2a303c] space-y-2">
-              <div class="flex items-center justify-between">
-                <label class="text-xs font-extrabold text-white uppercase tracking-wider">Fighting Style (${escHtml(cls.name)})</label>
-                <span class="text-[11px] text-slate-400">Applies automatic AC / Attack / Damage bonuses</span>
-              </div>
-              <select onchange="state.builder.char.fightingStyle=this.value; pruneBuilderInvalidSelections(state.builder.char); renderApp();" class="w-full px-3 py-2 rounded-lg bg-[#14171f] border border-[#323949] text-xs font-semibold text-white">
-                <option value="" ${!ch.fightingStyle ? 'selected' : ''}>-- Select a Fighting Style --</option>
-                ${fsOptions.map(fs => `
-                  <option value="${fs.key}" ${ch.fightingStyle === fs.key ? 'selected' : ''}>${escHtml(formatCleanName(fs.name))}</option>
-                `).join('')}
-              </select>
-              ${activeFsObj ? `<div class="text-xs text-slate-200 bg-[#14171f] p-2 rounded border border-[#2a303c]"><strong class="text-amber-400">${escHtml(activeFsObj.name)}:</strong> ${escHtml(activeFsObj.description)}</div>` : ''}
-            </div>
-          ` : ''}
+        <!-- Homebrew Override & Rules Strip -->
+        <div class="ddb-card-alt px-3 py-2 border border-[#323949] flex flex-wrap items-center justify-between gap-2 text-[11px]">
+          <label class="inline-flex items-center gap-2 text-slate-200 cursor-pointer">
+            <input type="checkbox" ${ch.multiclassOverride ? 'checked' : ''} onchange="state.builder.char.multiclassOverride=!state.builder.char.multiclassOverride; renderApp();" class="accent-amber-500" />
+            <span><strong>Homebrew Override</strong> <span class="text-slate-400">(allow unmet 13+ prerequisites &amp; duplicate classes)</span></span>
+          </label>
+          ${totalLvl >= 20 ? `<span class="text-amber-400 font-bold">Level 20 cap reached — lower a class to add another.</span>` : `<span class="text-slate-400 ui-num">${20 - totalLvl} level${20 - totalLvl === 1 ? '' : 's'} remaining to 20</span>`}
         </div>
 
-        <!-- Secondary Multiclass Classes -->
-        ${ch.multiclassEnabled ? `
-          <div class="space-y-3">
-            ${(ch.secondaryClasses || []).map((sec, sIdx) => {
-              const sCls = getClassObj(sec.classKey);
-              const sSc = getSubclassObj(sCls, sec.subclassKey);
-              const sMinLvl = (sCls && sCls.subclassLevel) ? sCls.subclassLevel : 1;
-              const sUnlocked = Number(sec.level) >= sMinLvl;
-              const sFsOpts = getClassFightingStyleOptions(sec.classKey, sec.level, sec.subclassKey);
-              return `
-                <div class="ddb-card-alt p-3.5 space-y-3 border-l-2 border-l-amber-400">
-                  <div class="flex items-center justify-between gap-2">
-                    <div class="flex items-center gap-2 flex-wrap">
-                      <span class="text-xs font-extrabold uppercase tracking-wider text-amber-300">Multiclass #${sIdx + 2}: ${escHtml(sCls ? sCls.name : sec.classKey)} (Lvl ${sec.level})</span>
-                      <span class="px-2 py-0.2 rounded-full text-[10px] font-bold ${sUnlocked ? 'bg-emerald-950 text-emerald-300 border border-emerald-600/50' : 'bg-slate-800 text-slate-400 border border-slate-600'}">
-                        ${sUnlocked ? `Subclass Active (Lvl ${sMinLvl}+)` : `Subclass Unlocks at Lvl ${sMinLvl}`}
-                      </span>
-                    </div>
-                    <button type="button" onclick="removeBuilderSecondaryClass(${sIdx})" class="px-2.5 py-1 rounded bg-[#14171f] hover:bg-rose-950 border border-[#323949] text-[11px] font-bold text-rose-300">
-                      &times; Remove Class
-                    </button>
-                  </div>
+        ${prereqWarnings.length > 0 ? `
+          <div class="p-3 rounded-xl border ${ch.multiclassOverride ? 'bg-slate-800/50 border-slate-600 text-slate-300' : 'bg-amber-950/50 border-amber-500/60 text-amber-200'} text-xs space-y-1">
+            <div class="font-extrabold">${ch.multiclassOverride ? 'Homebrew Override Active (Prerequisites Bypassed)' : '5e Multiclass Prerequisite Warning'}</div>
+            <div class="text-[11px]">To multiclass by standard 5e rules, meet each class's minimum ability score (adjust on Step 4 or enable Homebrew Override above):</div>
+            <ul class="list-disc pl-5 text-[11px] space-y-0.5">
+              ${prereqWarnings.map(w => `<li><strong>${escHtml(w.className)}</strong> requires ${escHtml(w.label)} — missing ${escHtml(w.missing.join(', '))}</li>`).join('')}
+            </ul>
+          </div>
+        ` : ''}
 
-                  <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <div>
-                      <label class="text-xs font-semibold text-slate-300">Class</label>
-                      <select onchange="updateBuilderSecondaryClass(${sIdx}, 'classKey', this.value)" class="w-full mt-1 px-3 py-2 rounded-lg bg-[#14171f] border border-[#323949] text-sm text-white">
-                        ${DB.classes.map(c => `
-                          <option value="${c.key}" ${sec.classKey === c.key ? 'selected' : ''}>${escHtml(formatCleanName(c.name))}</option>
-                        `).join('')}
-                      </select>
-                    </div>
-                    <div>
-                      <label class="text-xs font-semibold text-slate-300">Class Level</label>
-                      <select onchange="updateBuilderSecondaryClass(${sIdx}, 'level', parseInt(this.value,10))" class="w-full mt-1 px-3 py-2 rounded-lg bg-[#14171f] border border-[#323949] text-sm text-white">
-                        ${Array.from({length: 19}, (_, i) => i + 1).map(lvl => `
-                          <option value="${lvl}" ${Number(sec.level) === lvl ? 'selected' : ''}>Level ${lvl}</option>
-                        `).join('')}
-                      </select>
-                    </div>
-                    <div>
-                      <div class="flex items-center justify-between">
-                        <label class="text-xs font-semibold text-slate-300">Subclass (${(sCls && sCls.subclasses || []).length} Option${(sCls && sCls.subclasses || []).length === 1 ? '' : 's'})</label>
-                        ${sSc ? `<button type="button" onclick="showSubclassModal('${sCls.key}', '${sSc.key}')" class="text-[11px] font-bold text-amber-400 hover:underline">Inspect &rarr;</button>` : ''}
-                      </div>
-                      <select onchange="updateBuilderSecondaryClass(${sIdx}, 'subclassKey', this.value)" class="w-full mt-1 px-3 py-2 rounded-lg bg-[#14171f] border border-[#323949] text-sm text-white">
-                        ${(sCls && sCls.subclasses || []).map(s => `
-                          <option value="${s.key}" ${sec.subclassKey === s.key ? 'selected' : ''}>${escHtml(formatCleanName(s.name))}</option>
-                        `).join('')}
-                      </select>
-                    </div>
+        <!-- Unified Class Cards (Class #0 = Starting Class) -->
+        <div class="space-y-3">
+          ${allClassEntries.map((ent, cIdx) => {
+            const cObj = getClassObj(ent.classKey) || primCls;
+            const sObj = getSubclassObj(cObj, ent.subclassKey);
+            const cMinLvl = (cObj && cObj.subclassLevel) ? cObj.subclassLevel : 1;
+            const sUnlocked = Number(ent.level) >= cMinLvl;
+            const maxForCard = getCharacterClassBudget(ch, cIdx);
+            const fsOpts = getClassFightingStyleOptions(ent.classKey, ent.level, ent.subclassKey);
+            const activeFs = FIGHTING_STYLES.find(f => f.key === ent.fightingStyle) || null;
+            const otherUsed = new Set(allClassEntries.filter((_, i) => i !== cIdx).map(x => x.classKey));
+            const availClassOpts = ch.multiclassOverride ? DB.classes : DB.classes.filter(c => !otherUsed.has(c.key));
+            const pr = isMulti ? checkMulticlassPrerequisites(ch, ent.classKey) : { ok: true, label: '' };
+            const mcProfs = cIdx > 0 ? MULTICLASS_PROFS[ent.classKey] : null;
+            return `
+              <div class="ddb-card-alt p-3.5 space-y-3 border-l-2 ${cIdx === 0 ? 'border-l-[#c53131]' : 'border-l-amber-400'}">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <div class="flex items-center gap-2 flex-wrap">
+                    <span class="text-xs font-extrabold uppercase tracking-wider ${cIdx === 0 ? 'text-amber-400' : 'text-amber-300'}">${cIdx === 0 ? 'Starting Class' : `Multiclass #${cIdx + 1}`}: ${escHtml(cObj ? cObj.name : ent.classKey)}</span>
+                    <span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${sUnlocked ? 'bg-emerald-950 text-emerald-300 border border-emerald-600/50' : 'bg-slate-800 text-slate-300 border border-slate-600'}">
+                      ${sUnlocked ? `Subclass Active (Lvl ${cMinLvl}+)` : `Subclass Unlocks Lvl ${cMinLvl}`}
+                    </span>
+                    ${isMulti && !pr.ok ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${ch.multiclassOverride ? 'bg-slate-800 text-slate-300 border border-slate-600' : 'bg-amber-950 text-amber-300 border border-amber-500/60'}">Needs ${escHtml(pr.label)}</span>` : ''}
                   </div>
+                  ${cIdx > 0 ? `
+                    <div class="flex items-center gap-1.5 shrink-0">
+                      <button type="button" onclick="if(!armInlineConfirm(this, 'Swap Starting?')) return; makeBuilderStartingClass(${cIdx})" class="px-2.5 py-1 rounded bg-[#14171f] hover:bg-[#232833] border border-[#323949] text-[11px] font-bold text-slate-200 whitespace-nowrap" title="Make Starting Class (sets saving throw proficiencies &amp; max 1st Hit Die)">Make Starting</button>
+                      <button type="button" onclick="if(!armInlineConfirm(this, 'Remove?')) return; removeBuilderSecondaryClass(${cIdx - 1})" class="px-2.5 py-1 rounded bg-[#14171f] hover:bg-rose-950 border border-[#323949] text-[11px] font-bold text-rose-300 whitespace-nowrap">&times; Remove</button>
+                    </div>
+                  ` : `<span class="text-[10px] font-semibold text-slate-400">Grants Saving Throws &amp; Max 1st Hit Die</span>`}
+                </div>
 
-                  ${sFsOpts.length > 0 ? `
-                    <div class="pt-2 border-t border-[#2a303c]">
-                      <label class="text-xs font-semibold text-slate-300">Fighting Style (${escHtml(sCls ? sCls.name : '')})</label>
-                      <select onchange="updateBuilderSecondaryClass(${sIdx}, 'fightingStyle', this.value)" class="w-full mt-1 px-3 py-2 rounded-lg bg-[#14171f] border border-[#323949] text-xs text-white">
-                        <option value="" ${!sec.fightingStyle ? 'selected' : ''}>-- Select a Fighting Style --</option>
-                        ${sFsOpts.map(fs => `
-                          <option value="${fs.key}" ${sec.fightingStyle === fs.key ? 'selected' : ''}>${escHtml(formatCleanName(fs.name))}</option>
+                <div class="grid grid-cols-1 ${isMulti ? 'sm:grid-cols-3' : 'sm:grid-cols-2'} gap-3 items-end">
+                  <div>
+                    <label for="builder-cls-${cIdx}" class="text-xs font-semibold text-slate-300 block min-h-[1.25rem]">Class</label>
+                    <select id="builder-cls-${cIdx}" onchange="${cIdx === 0 ? 'onBuilderClassChange(this.value)' : `updateBuilderSecondaryClass(${cIdx - 1}, 'classKey', this.value)`}" class="w-full mt-1 px-3 py-2 rounded-lg bg-[#14171f] border border-[#323949] text-sm text-white">
+                      ${availClassOpts.map(c => {
+                        const optPr = isMulti ? checkMulticlassPrerequisites(ch, c.key) : null;
+                        const tag = (optPr && !optPr.ok) ? ` [Needs ${optPr.label}]` : '';
+                        return `<option value="${c.key}" ${ent.classKey === c.key ? 'selected' : ''}>${escHtml(formatCleanName(c.name))}${escHtml(tag)}</option>`;
+                      }).join('')}
+                    </select>
+                  </div>
+                  ${isMulti ? `
+                    <div>
+                      <label for="builder-cls-lvl-${cIdx}" class="text-xs font-semibold text-slate-300 block min-h-[1.25rem]">Class Level (max ${maxForCard})</label>
+                      <select id="builder-cls-lvl-${cIdx}" onchange="${cIdx === 0 ? 'setBuilderPrimaryClassLevel(parseInt(this.value,10))' : `updateBuilderSecondaryClass(${cIdx - 1}, 'level', parseInt(this.value,10))`}" class="w-full mt-1 px-3 py-2 rounded-lg bg-[#14171f] border border-[#323949] text-sm text-white ui-num">
+                        ${Array.from({ length: maxForCard }, (_, i) => i + 1).map(lvl => `
+                          <option value="${lvl}" ${Number(ent.level) === lvl ? 'selected' : ''}>Level ${lvl}</option>
                         `).join('')}
                       </select>
                     </div>
                   ` : ''}
+                  <div>
+                    <div class="flex items-center justify-between gap-2 min-h-[1.25rem]">
+                      <label for="builder-subcls-${cIdx}" class="text-xs font-semibold text-slate-300">Subclass (${(cObj && cObj.subclasses || []).length})</label>
+                      ${sObj ? `<button type="button" onclick="showSubclassModal('${cObj.key}', '${sObj.key}')" class="text-[11px] font-bold text-amber-400 hover:underline whitespace-nowrap">Inspect &rarr;</button>` : ''}
+                    </div>
+                    <select id="builder-subcls-${cIdx}" onchange="${cIdx === 0 ? `state.builder.char.subclassKey=this.value; if(Array.isArray(state.builder.char.classes)&&state.builder.char.classes[0])state.builder.char.classes[0].subclassKey=this.value; pruneBuilderInvalidSelections(state.builder.char); renderApp();` : `updateBuilderSecondaryClass(${cIdx - 1}, 'subclassKey', this.value)`}" class="w-full mt-1 px-3 py-2 rounded-lg bg-[#14171f] border border-[#323949] text-sm text-white">
+                      ${(cObj && cObj.subclasses || []).map(s => `
+                        <option value="${s.key}" ${ent.subclassKey === s.key ? 'selected' : ''}>${escHtml(formatCleanName(s.name))}</option>
+                      `).join('')}
+                    </select>
+                  </div>
                 </div>
-              `;
-            }).join('')}
-          </div>
-        ` : ''}
 
-        <div class="ddb-card-alt p-3 text-xs space-y-1.5">
-          <div class="flex flex-wrap gap-3">
-            <span><strong class="text-amber-400">Hit Die:</strong> ${allClassEntries.map(e => { const c = getClassObj(e.classKey); return `${e.level}d${c ? c.hitDie : 8}`; }).join(' + ')}</span>
-            <span><strong class="text-amber-400">Primary Saving Throws:</strong> ${cls.saves.join(', ')}</span>
-            <span><strong class="text-amber-400">Armor:</strong> ${escHtml((cls.armorProfs || []).join(', ') || 'None')}</span>
-            <span><strong class="text-amber-400">Weapons:</strong> ${escHtml((cls.weaponProfs || []).join(', ') || 'None')}</span>
+                ${mcProfs && (mcProfs.armor.length || mcProfs.weapons.length || mcProfs.tools.length || mcProfs.skills) ? `
+                  <div class="text-[11px] text-slate-400 bg-[#14171f]/70 border border-[#2a303c] rounded-lg px-2.5 py-1.5">
+                    <strong class="text-slate-300">Multiclass Proficiencies (PHB):</strong> ${escHtml([...mcProfs.armor, ...mcProfs.weapons, ...mcProfs.tools, ...(mcProfs.skills ? [mcProfs.skills + ' class skill'] : [])].join(', '))}
+                  </div>
+                ` : ''}
+
+                ${fsOpts.length > 0 ? `
+                  <div class="pt-2 border-t border-[#2a303c] space-y-2">
+                    <div class="flex flex-wrap items-center justify-between gap-1">
+                      <label for="builder-fs-${cIdx}" class="text-xs font-extrabold text-white uppercase tracking-wider">Fighting Style (${escHtml(cObj ? cObj.name : '')})</label>
+                      <span class="text-[11px] text-slate-400">Applies automatic AC / Attack / Damage bonuses</span>
+                    </div>
+                    <select id="builder-fs-${cIdx}" onchange="setCharClassEntryFightingStyle('builder', ${cIdx}, this.value)" class="w-full px-3 py-2 rounded-lg bg-[#14171f] border border-[#323949] text-xs font-semibold text-white">
+                      <option value="" ${!ent.fightingStyle ? 'selected' : ''}>-- Select a Fighting Style --</option>
+                      ${fsOpts.map(fs => `
+                        <option value="${fs.key}" ${ent.fightingStyle === fs.key ? 'selected' : ''}>${escHtml(formatCleanName(fs.name))}</option>
+                      `).join('')}
+                    </select>
+                    ${activeFs ? `<div class="text-xs text-slate-200 bg-[#14171f] p-2 rounded border border-[#2a303c]"><strong class="text-amber-400">${escHtml(activeFs.name)}:</strong> ${escHtml(activeFs.description)}</div>` : ''}
+                  </div>
+                ` : ''}
+              </div>
+            `;
+          }).join('')}
+        </div>
+
+        <!-- Live Multiclass Summary Strip -->
+        <div class="ddb-card-alt p-3 text-xs space-y-1.5 border border-[#323949]">
+          <div class="text-[10px] font-extrabold uppercase tracking-wider text-amber-400">${isMulti ? 'Combined Multiclass Summary' : 'Class Summary'}</div>
+          <div class="flex flex-wrap gap-x-4 gap-y-1">
+            <span><strong class="text-amber-400">Hit Dice:</strong> ${allClassEntries.map(e => { const c = getClassObj(e.classKey); return `${e.level}d${c ? c.hitDie : 8}`; }).join(' + ')}</span>
+            <span><strong class="text-amber-400">Saves:</strong> ${primCls ? primCls.saves.join(', ') : '—'}</span>
+            <span><strong class="text-amber-400">Armor:</strong> ${escHtml(profProfile.armorSummary || 'None')}</span>
+            <span><strong class="text-amber-400">Weapons:</strong> ${escHtml(profProfile.weaponSummary || 'None')}</span>
+            ${slotDetails.casterLevel > 0 ? `<span><strong class="text-sky-400">Caster Lvl ${slotDetails.casterLevel}:</strong> ${escHtml(activeSlotsText || 'None')}</span>` : ''}
+            ${slotDetails.pactSlotCount > 0 ? `<span><strong class="text-purple-300">Pact Magic:</strong> ${slotDetails.pactSlotCount}&times; L${slotDetails.pactSlotLevel} (Short Rest)</span>` : ''}
           </div>
         </div>
         ${renderSelectableFeaturesEditorBlock('builder')}
@@ -15640,7 +16414,7 @@ function renderBuilderView() {
             ${uiChevronSvg(!isContainerCollapsed('builder_class_features'))}
           </button>
           ${isContainerCollapsed('builder_class_features') ? '' : `
-          <div class="px-3 pb-3 space-y-2 max-h-64 overflow-y-auto border-t border-[#2e3543] pt-2">
+          <div class="px-3 pb-3 space-y-2 border-t border-[#2e3543] pt-2">
           ${allClassEntries.map(ent => {
             const cObj = getClassObj(ent.classKey);
             const sObj = getSubclassObj(cObj, ent.subclassKey);
@@ -15657,7 +16431,7 @@ function renderBuilderView() {
                 <div class="ddb-card-alt p-2.5 text-xs border-l-2 ${unlocked ? 'border-l-[#c53131]' : 'border-l-slate-600 opacity-60'}">
                   <div class="flex items-center justify-between gap-2">
                     <span class="font-bold ${unlocked ? 'text-amber-400' : 'text-slate-400'}">[${escHtml(sObj.name)}] Lvl ${f.level} &bull; ${escHtml(f.name)}</span>
-                    <span class="text-[10px] font-bold px-1.5 py-0.5 rounded ${unlocked ? 'bg-emerald-950 text-emerald-300' : 'bg-slate-800 text-slate-400'}">${unlocked ? 'Active' : 'Unlocks Lvl ' + f.level}</span>
+                    <span class="text-[10px] font-bold px-1.5 py-0.5 rounded ${unlocked ? 'bg-emerald-950 text-emerald-300' : 'bg-slate-800 text-slate-300'}">${unlocked ? 'Active' : 'Unlocks Lvl ' + f.level}</span>
                   </div>
                   <div class="text-slate-300 mt-0.5 line-clamp-3">${escHtml(f.description)}</div>
                 </div>
@@ -15675,6 +16449,21 @@ function renderBuilderView() {
     const isLocked = b.standardArrayLocked !== false;
     const racial = computeRacialBonuses(ch); const asiBon = computeAsiBonuses(ch);
     const totals = computeTotalAbilities(ch);
+    const allEnts = getCharacterAllClassEntries(ch);
+    const isMulti = allEnts.length > 1;
+    const prereqByAb = {};
+    if (isMulti) {
+      allEnts.forEach(e => {
+        const rule = MULTICLASS_PREREQS[e.classKey];
+        if (!rule) return;
+        const cObj = getClassObj(e.classKey);
+        const res = checkMulticlassPrerequisites(ch, e.classKey);
+        rule.stats.forEach(st => {
+          prereqByAb[st.key] = prereqByAb[st.key] || [];
+          prereqByAb[st.key].push({ name: cObj ? cObj.name : e.classKey, min: st.min, ok: res.ok });
+        });
+      });
+    }
     stepContent = `
       <div class="ddb-card p-4 space-y-4">
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
@@ -15702,14 +16491,16 @@ function renderBuilderView() {
             const rBon = racial[ab.key] || 0;
             const tot = totals[ab.key];
             const mod = getMod(tot);
+            const pReqs = prereqByAb[ab.key] || [];
+            const hasUnmet = pReqs.some(p => !p.ok && tot < p.min);
             return `
-              <div class="ddb-card-alt p-3 text-center space-y-1.5">
+              <div class="ddb-card-alt p-3 text-center space-y-1.5 ${hasUnmet && !ch.multiclassOverride ? 'border-amber-500/70' : ''}">
                 <div class="text-xs font-extrabold text-slate-300 uppercase">${ab.key}</div>
-                <div class="text-2xl font-extrabold text-amber-400">${fmtMod(mod)}</div>
-                <div class="text-xs font-bold text-white">Total: ${tot}</div>
+                <div class="text-2xl font-extrabold text-amber-400 ui-num">${fmtMod(mod)}</div>
+                <div class="text-xs font-bold text-white ui-num">Total: ${tot}</div>
                 ${isLocked ? `
                   <div class="pt-1">
-                    <select onchange="assignStandardArrayScore('${ab.key}', parseInt(this.value, 10))" class="w-full px-2 py-1 rounded-lg bg-[#14171f] border border-amber-400/50 text-xs font-extrabold text-amber-300 text-center focus:outline-none cursor-pointer">
+                    <select aria-label="Standard Array score for ${ab.name}" onchange="assignStandardArrayScore('${ab.key}', parseInt(this.value, 10))" class="w-full px-2 py-1 rounded-lg bg-[#14171f] border border-amber-400/50 text-xs font-extrabold text-amber-300 text-center focus:outline-none cursor-pointer">
                       ${STANDARD_ARRAY_VALS.map(sv => {
                         const holder = ABILITIES.find(a => Number(ch.baseAbilities[a.key]) === sv);
                         const holderTag = holder && holder.key !== ab.key ? ` (${holder.key})` : '';
@@ -15719,12 +16510,13 @@ function renderBuilderView() {
                   </div>
                 ` : `
                   <div class="flex items-center justify-center gap-1 pt-1">
-                    <button type="button" onclick="adjustBuilderAbility('${ab.key}', -1)" class="w-6 h-6 rounded bg-[#14171f] hover:bg-[#2e3543] text-white font-bold">-</button>
-                    <input type="number" min="3" max="20" value="${base}" onchange="setBuilderAbility('${ab.key}', this.value)" class="w-11 text-center py-0.5 rounded bg-[#14171f] border border-[#323949] text-xs font-bold text-white" />
-                    <button type="button" onclick="adjustBuilderAbility('${ab.key}', 1)" class="w-6 h-6 rounded bg-[#14171f] hover:bg-[#2e3543] text-white font-bold">+</button>
+                    <button type="button" aria-label="Decrease ${ab.name}" onclick="adjustBuilderAbility('${ab.key}', -1)" class="w-7 h-7 rounded bg-[#14171f] hover:bg-[#2e3543] text-white font-bold">-</button>
+                    <input type="number" aria-label="Base ${ab.name}" min="3" max="20" value="${base}" onchange="setBuilderAbility('${ab.key}', this.value)" class="w-11 text-center py-0.5 rounded bg-[#14171f] border border-[#323949] text-xs font-bold text-white" />
+                    <button type="button" aria-label="Increase ${ab.name}" onclick="adjustBuilderAbility('${ab.key}', 1)" class="w-7 h-7 rounded bg-[#14171f] hover:bg-[#2e3543] text-white font-bold">+</button>
                   </div>
                 `}
                 <div class="text-[10px] text-slate-400">Base ${base}${rBon ? ` +${rBon} Race` : ''}${asiBon[ab.key] ? ` +${asiBon[ab.key]} ASI` : ''}</div>
+                ${pReqs.length > 0 ? `<div class="text-[10px] font-bold px-1.5 py-0.5 rounded ${hasUnmet && !ch.multiclassOverride ? 'bg-amber-950 text-amber-300 border border-amber-500/40' : 'bg-emerald-950/60 text-emerald-300'}">${hasUnmet ? `MC Needs 13` : `MC 13+ OK`}</div>` : ''}
               </div>
             `;
           }).join('')}
@@ -15732,12 +16524,12 @@ function renderBuilderView() {
 
         <div class="ddb-card-alt p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <div class="text-xs font-bold text-white">Maximum Hit Points (Total Level ${ch.level})</div>
-            <div class="text-[11px] text-slate-400">Auto-calculated using Hit Dice + CON modifier (${fmtMod(getMod(totals.CON))}), or enter custom rolled HP:</div>
+            <div class="text-xs font-bold text-white">Maximum Hit Points (Total Level ${ch.level}) ${ch.hpMode === 'manual' ? '<span class="ml-1 px-1.5 py-0.5 rounded bg-amber-950 border border-amber-500/40 text-[10px] text-amber-300">Manual HP Locked</span>' : ''}</div>
+            <div class="text-[11px] text-slate-400">${ch.hpMode === 'manual' ? 'Manual/rolled HP is preserved when changing classes or levels. Click Auto Avg to recalculate.' : `Auto-calculated using Hit Dice + CON modifier (${fmtMod(getMod(totals.CON))}), or enter custom rolled HP:`}</div>
           </div>
           <div class="flex items-center gap-2">
-            <input type="number" min="1" max="999" value="${ch.maxHp}" onchange="state.builder.char.maxHp=parseInt(this.value,10)||1; state.builder.char.currentHp=state.builder.char.maxHp; renderApp();" class="w-24 px-3 py-1.5 rounded bg-[#14171f] border border-[#323949] text-sm font-bold text-emerald-400 text-center" />
-            <button type="button" onclick="recalcBuilderDefaultHp(state.builder.char); renderApp();" class="px-2.5 py-1.5 rounded bg-[#232833] text-xs text-slate-300 hover:text-white">Auto Avg</button>
+            <input type="number" aria-label="Maximum Hit Points" min="1" max="999" value="${ch.maxHp}" onchange="const nextMax=Math.max(1,parseInt(this.value,10)||1); const prevMax=Number(state.builder.char.maxHp)||nextMax; const miss=state.builder.isEdit?Math.max(0,prevMax-(Number(state.builder.char.currentHp)||0)):0; state.builder.char.maxHp=nextMax; state.builder.char.currentHp=Math.max(0,Math.min(nextMax,nextMax-miss)); state.builder.char.hpMode='manual'; renderApp();" class="w-24 px-3 py-1.5 rounded bg-[#14171f] border border-[#323949] text-sm font-bold text-emerald-400 text-center ui-num" />
+            <button type="button" onclick="recalcBuilderDefaultHp(state.builder.char, true); renderApp();" class="px-2.5 py-1.5 rounded bg-[#232833] text-xs text-slate-200 hover:text-white">Auto Avg</button>
           </div>
         </div>
 
@@ -15746,17 +16538,36 @@ function renderBuilderView() {
     `;
   } else if (b.step === 5) {
     const bg = getBackgroundObj(ch.backgroundKey);
-    const cls = getClassObj(ch.classKey);
+    const allEnts = getCharacterAllClassEntries(ch);
     const bgSkillSet = new Set((bg && bg.skills) || []);
-    const clsSkillArr = (cls && cls.skillChoices && cls.skillChoices.options) || [];
-    const clsAllSkills = clsSkillArr.includes('any');
-    const clsSkillSet = new Set(clsSkillArr);
+    const classSkillOwners = {};
+    const classSkillRecs = [];
+    allEnts.forEach((ent, idx) => {
+      const cObj = getClassObj(ent.classKey);
+      if (!cObj) return;
+      const scArr = (cObj.skillChoices && cObj.skillChoices.options) || [];
+      const isAny = scArr.includes('any');
+      const mcSkillCount = idx === 0 ? (cObj.skillChoices ? cObj.skillChoices.choose : 2) : ((MULTICLASS_PROFS[ent.classKey] && MULTICLASS_PROFS[ent.classKey].skills) || 0);
+      if (mcSkillCount > 0) classSkillRecs.push(`${cObj.name}: ${mcSkillCount}`);
+      if (idx === 0 || mcSkillCount > 0) {
+        SKILLS_LIST.forEach(sk => {
+          if (isAny || scArr.includes(sk.name)) {
+            classSkillOwners[sk.name] = classSkillOwners[sk.name] || [];
+            if (!classSkillOwners[sk.name].includes(cObj.name)) classSkillOwners[sk.name].push(cObj.name);
+          }
+        });
+      }
+    });
+    const bFeatFilter = (state.builderFeatSearch || '').toLowerCase().trim();
+    const filteredBuilderFeats = bFeatFilter
+      ? DB.feats.filter(f => (f.name || '').toLowerCase().includes(bFeatFilter) || (f.description || '').toLowerCase().includes(bFeatFilter))
+      : DB.feats;
     stepContent = `
       <div class="ddb-card p-4 space-y-4">
         <h2 class="text-sm font-bold text-white uppercase tracking-wider">Step 5: Background, Skill Proficiencies &amp; Feats</h2>
         <div>
-          <label class="text-xs font-semibold text-slate-300">Background (${DB.backgrounds.length} Available)</label>
-          <select onchange="onBuilderBackgroundChange(this.value)" class="w-full mt-1 px-3 py-2 rounded-lg bg-[#14171f] border border-[#323949] text-sm text-white">
+          <label for="builder-bg-select" class="text-xs font-semibold text-slate-300">Background (${DB.backgrounds.length} Available)</label>
+          <select id="builder-bg-select" onchange="onBuilderBackgroundChange(this.value)" class="w-full mt-1 px-3 py-2 rounded-lg bg-[#14171f] border border-[#323949] text-sm text-white">
             ${DB.backgrounds.map(bgItem => `
               <option value="${bgItem.key}" ${ch.backgroundKey === bgItem.key ? 'selected' : ''}>${escHtml(formatCleanName(bgItem.name))}</option>
             `).join('')}
@@ -15767,14 +16578,14 @@ function renderBuilderView() {
         <div>
           <div class="flex items-center justify-between gap-2 flex-wrap mb-1.5">
             <span class="text-xs font-extrabold uppercase tracking-wider text-white">Skill Proficiencies (Selected: ${(ch.skillProfs || []).length})</span>
-            <span class="text-[11px] text-slate-400">${escHtml(cls.name)} recommends ${cls.skillChoices ? cls.skillChoices.choose : 2} class skills + background skills</span>
+            <span class="text-[11px] text-slate-400">${escHtml(classSkillRecs.join(' + ') || 'Class skills')} + background skills</span>
           </div>
           <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
             ${SKILLS_LIST.map(sk => {
               const isProf = (ch.skillProfs || []).includes(sk.name);
               const isExp = (ch.skillExpertise || []).includes(sk.name);
               const fromBg = bgSkillSet.has(sk.name);
-              const fromCls = clsAllSkills || clsSkillSet.has(sk.name);
+              const owners = classSkillOwners[sk.name] || [];
               return `
                 <div class="ddb-card-alt p-2 flex items-center justify-between gap-1.5">
                   <label class="flex items-center gap-2 text-xs text-white cursor-pointer min-w-0 flex-1">
@@ -15782,10 +16593,10 @@ function renderBuilderView() {
                     <span class="truncate">${escHtml(sk.name)} <span class="text-[11px] text-slate-400">(${sk.ability})</span></span>
                   </label>
                   <div class="flex items-center gap-1 shrink-0">
-                    ${fromBg ? `<span class="px-1 rounded bg-emerald-950 border border-emerald-500/40 text-[11px] font-bold text-emerald-300" title="Background skill">BG</span>` : ''}
-                    ${fromCls ? `<span class="px-1 rounded bg-amber-950 border border-amber-500/40 text-[11px] font-bold text-amber-300" title="Class option">Class</span>` : ''}
+                    ${fromBg ? `<span class="px-1 rounded bg-emerald-950 border border-emerald-500/40 text-[10px] font-bold text-emerald-300" title="Background skill">BG</span>` : ''}
+                    ${owners.length > 0 ? `<span class="px-1 rounded bg-amber-950 border border-amber-500/40 text-[10px] font-bold text-amber-300" title="Class option: ${escHtml(owners.join(', '))}">${allEnts.length > 1 && owners.length === 1 ? escHtml(owners[0].slice(0, 3)) : 'Class'}</span>` : ''}
                     ${isProf ? `
-                      <button type="button" onclick="toggleBuilderExpertise('${sk.name}')" class="px-1.5 py-0.5 rounded text-[11px] font-bold ${isExp ? 'bg-amber-500 text-black' : 'bg-[#14171f] text-slate-400'}" title="Toggle Expertise (2x Proficiency)">Exp</button>
+                      <button type="button" onclick="toggleBuilderExpertise('${sk.name}')" aria-pressed="${isExp}" class="px-1.5 py-0.5 rounded text-[10px] font-bold ${isExp ? 'bg-amber-500 text-slate-950' : 'bg-[#14171f] text-slate-300'}" title="Toggle Expertise (2x Proficiency)">Exp</button>
                     ` : ''}
                   </div>
                 </div>
@@ -15794,11 +16605,12 @@ function renderBuilderView() {
           </div>
         </div>
 
-        <div>
-          <label class="text-xs font-extrabold uppercase tracking-wider text-white">Feats (${(ch.feats || []).length} Selected)</label>
-          <div class="flex items-center gap-2 mt-1 max-w-xl">
+        <div class="space-y-1.5">
+          <label for="builder-feat-select" class="text-xs font-extrabold uppercase tracking-wider text-white">Feats (${(ch.feats || []).length} Selected)</label>
+          <input type="text" value="${escHtml(state.builderFeatSearch || '')}" oninput="state.builderFeatSearch=this.value; renderApp();" aria-label="Filter feats" placeholder="Filter feats by name or keyword..." class="w-full max-w-xl px-2.5 py-1.5 rounded-lg bg-[#14171f] border border-[#323949] text-xs text-white focus:border-[#c53131] focus:outline-none" />
+          <div class="flex items-center gap-2 max-w-xl">
             <select id="builder-feat-select" class="flex-1 min-w-0 px-2.5 py-2 rounded-lg bg-[#14171f] border border-[#323949] text-xs text-white truncate">
-              ${DB.feats.map(f => `<option value="${f.key}">${escHtml(formatCleanName(f.name))}</option>`).join('')}
+              ${filteredBuilderFeats.map(f => `<option value="${f.key}">${escHtml(formatCleanName(f.name))}</option>`).join('')}
             </select>
             <button type="button" onclick="addBuilderFeat()" class="px-3 sm:px-3.5 py-2 rounded-lg ddb-btn-primary text-xs font-bold shrink-0 whitespace-nowrap">+ Add Feat</button>
           </div>
@@ -15860,21 +16672,25 @@ function renderBuilderView() {
           ${state.openBuilderCustomItem ? renderInlineCustomItemFormHtml() : ''}
           ${(ch.inventory || []).length > 0 ? `
             <div class="flex flex-wrap gap-1.5">
-              ${(ch.inventory || []).map((inv, idx) => `
-                <span class="px-2.5 py-1 rounded-lg bg-[#232833] border ${inv.isCustom ? 'border-amber-500/60' : 'border-[#384152]'} text-xs text-white flex items-center gap-1.5">
-                  ${inv.isCustom ? '<span class="text-[9px] font-extrabold uppercase px-1 py-0.2 rounded bg-amber-500/20 text-amber-300">Custom</span>' : ''}
-                  <span>${escHtml(inv.name)}${inv.qty > 1 ? ` x${inv.qty}` : ''}</span>
-                  <button type="button" onclick="openCustomItemModal('builder', ${idx})" class="text-slate-300 hover:text-amber-400 text-[10px] font-bold underline" title="Edit Item">Edit</button>
-                  <button type="button" onclick="state.builder.char.inventory.splice(${idx},1); renderApp();" class="text-rose-400 font-bold" title="Remove">&times;</button>
-                </span>
-              `).join('')}
+              ${(ch.inventory || []).map((inv, idx) => {
+                const needsRev = Boolean(ch.reviewFlags && Array.isArray(ch.reviewFlags.items) && ch.reviewFlags.items.includes(String(inv.name || '').toLowerCase()));
+                return `
+                  <span class="px-2.5 py-1 rounded-lg bg-[#232833] border ${needsRev ? 'border-amber-500/80 bg-amber-950/30' : (inv.isCustom ? 'border-amber-500/60' : 'border-[#384152]')} text-xs text-white flex items-center gap-1.5">
+                    ${needsRev ? '<span class="text-[9px] font-extrabold uppercase px-1 py-0.5 rounded bg-amber-500 text-slate-950">Needs Review</span>' : ''}
+                    ${inv.isCustom ? '<span class="text-[9px] font-extrabold uppercase px-1 py-0.5 rounded bg-amber-500/20 text-amber-300">Custom</span>' : ''}
+                    <span>${escHtml(inv.name)}${inv.qty > 1 ? ` x${inv.qty}` : ''}</span>
+                    <button type="button" onclick="openCustomItemModal('builder', ${idx})" class="text-slate-300 hover:text-amber-400 text-[10px] font-bold underline" title="Edit Item">Edit</button>
+                    <button type="button" onclick="state.builder.char.inventory.splice(${idx},1); renderApp();" class="text-rose-400 font-bold" aria-label="Remove ${escHtml(inv.name)}">&times;</button>
+                  </span>
+                `;
+              }).join('')}
             </div>
           ` : `<div class="text-[11px] text-slate-400 italic">No items selected yet. Search or click any proficient item below to add it to your character.</div>`}
 
           <div class="flex items-center justify-between gap-2 bg-[#14171f] border border-[#2a303c] rounded-lg px-2.5 py-1.5">
-            <label class="text-[10px] font-extrabold uppercase tracking-wider text-white shrink-0">Item Category</label>
+            <label for="builder-item-cat-select" class="text-[10px] font-extrabold uppercase tracking-wider text-white shrink-0">Item Category</label>
             <div class="flex items-center gap-1.5 flex-1 sm:flex-initial justify-end">
-              <select onchange="state.builder.itemCategoryFilter=this.value; renderApp();" class="w-full sm:w-auto h-8 px-2.5 rounded-lg bg-[#1b1f27] border ${(b.itemCategoryFilter || 'all') !== 'all' ? 'border-[#c53131] text-white' : 'border-[#323949] text-slate-200'} text-xs font-bold focus:outline-none">
+              <select id="builder-item-cat-select" onchange="state.builder.itemCategoryFilter=this.value; renderApp();" class="w-full sm:w-auto h-8 px-2.5 rounded-lg bg-[#1b1f27] border ${(b.itemCategoryFilter || 'all') !== 'all' ? 'border-[#c53131] text-white' : 'border-[#323949] text-slate-200'} text-xs font-bold focus:outline-none">
                 ${[
                   { id: 'all', label: b.showAllItems ? 'All Item Categories' : 'All Proficient Categories' },
                   { id: 'Weapon', label: 'Weapons' },
@@ -15915,25 +16731,45 @@ function renderBuilderView() {
             ` : ''}
           </div>
 
+          <!-- Per-Class Spell Limits Summary Bar -->
+          <div class="bg-[#14171f]/80 border border-[#262c3a] rounded-lg px-3 py-2 text-[11px] space-y-1">
+            ${renderBuilderSpellLimitsSummaryHtml(ch, spellLimits)}
+          </div>
+
+          ${(ch.reviewFlags && ch.reviewFlags.spells && ch.reviewFlags.spells.length > 0) ? `
+            <div class="p-2.5 rounded-lg bg-amber-950/50 border border-amber-500/60 text-[11px] text-amber-200 flex flex-wrap items-center justify-between gap-2">
+              <span><strong>${ch.reviewFlags.spells.length} spell${ch.reviewFlags.spells.length === 1 ? '' : 's'} marked Needs Review</strong> after class/level changes (kept so you can revert or remove manually).</span>
+              <div class="flex items-center gap-1.5 shrink-0">
+                <button type="button" onclick="clearBuilderReviewFlags('dismiss')" class="px-2 py-0.5 rounded bg-[#232833] border border-[#384152] text-[10px] font-bold text-slate-200">Keep All</button>
+                <button type="button" onclick="if(!armInlineConfirm(this, 'Remove?')) return; clearBuilderReviewFlags('remove')" class="px-2 py-0.5 rounded bg-rose-950 border border-rose-500/50 text-[10px] font-bold text-rose-200">Remove Flagged</button>
+              </div>
+            </div>
+          ` : ''}
+
           ${(ch.spells || []).length > 0 ? `
             <div class="flex flex-wrap gap-1.5">
               ${(ch.spells || []).map(sk => {
                 const sp = DB.spells.find(x => x.key === sk);
-                return sp ? `
-                  <span class="px-2.5 py-1 rounded-lg bg-[#232833] border border-[#384152] text-xs text-white flex items-center gap-1.5">
-                    <span>${escHtml(sp.name)} <span class="text-[11px] text-amber-400">(${sp.level === 0 ? 'C' : 'L'+sp.level})</span></span>
-                    <button type="button" onclick="builderToggleSpell('${sk}')" class="text-rose-400 font-bold" title="Remove spell">&times;</button>
+                if (!sp) return '';
+                const needsRev = Boolean(ch.reviewFlags && Array.isArray(ch.reviewFlags.spells) && ch.reviewFlags.spells.includes(sk));
+                const ownerKey = ch.spellSources && ch.spellSources[sk];
+                const ownerCls = ownerKey ? getClassObj(ownerKey) : null;
+                return `
+                  <span class="px-2.5 py-1 rounded-lg ${needsRev ? 'bg-amber-950/40 border-amber-500/80' : 'bg-[#232833] border-[#384152]'} border text-xs text-white flex items-center gap-1.5">
+                    ${needsRev ? '<span class="text-[9px] font-extrabold uppercase px-1 py-0.5 rounded bg-amber-500 text-slate-950">Needs Review</span>' : ''}
+                    <span>${escHtml(sp.name)} <span class="text-[11px] text-amber-400">(${sp.level === 0 ? 'C' : 'L'+sp.level})</span>${ownerCls && charSpellClasses.length > 1 ? ` <span class="text-[9px] text-sky-300">[${escHtml(ownerCls.name)}]</span>` : ''}</span>
+                    <button type="button" onclick="builderToggleSpell('${sk}')" class="text-rose-400 font-bold" aria-label="Remove ${escHtml(sp.name)}">&times;</button>
                   </span>
-                ` : '';
+                `;
               }).join('')}
             </div>
           ` : `<div class="text-[11px] text-slate-400 italic">${spellLimits.canCast ? 'No spells selected yet. Select spells below up to your level limits.' : escHtml(spellLimits.unlockNote)}</div>`}
 
           ${spellLimits.canCast ? `
             <div class="flex items-center justify-between gap-2 bg-[#14171f] border border-[#2a303c] rounded-lg px-2.5 py-1.5">
-              <label class="text-[11px] font-extrabold uppercase tracking-wider text-white shrink-0">Spell Level</label>
+              <label for="builder-spell-lvl-select" class="text-[11px] font-extrabold uppercase tracking-wider text-white shrink-0">Spell Level</label>
               <div class="flex items-center gap-1.5 flex-1 sm:flex-initial justify-end">
-                <select onchange="state.builder.spellLevelFilter=this.value; renderApp();" class="w-full sm:w-auto h-8 px-2.5 rounded-lg bg-[#1b1f27] border ${bSpellLvl !== 'all' ? 'border-[#c53131] text-white' : 'border-[#323949] text-slate-200'} text-xs font-bold focus:outline-none">
+                <select id="builder-spell-lvl-select" onchange="state.builder.spellLevelFilter=this.value; renderApp();" class="w-full sm:w-auto h-8 px-2.5 rounded-lg bg-[#1b1f27] border ${bSpellLvl !== 'all' ? 'border-[#c53131] text-white' : 'border-[#323949] text-slate-200'} text-xs font-bold focus:outline-none">
                   <option value="all" ${bSpellLvl === 'all' ? 'selected' : ''}>All Unlocked (${(ch.spells || []).length}/${spellLimits.maxCantrips + spellLimits.maxLeveledTotal})</option>
                   ${spellLimits.unlockedLevels.map(l => {
                     const n = Number(l);
@@ -15962,7 +16798,7 @@ function renderBuilderView() {
         <h1 class="font-fantasy-title text-lg sm:text-2xl font-black text-white">${b.isEdit ? `Edit: ${escHtml(ch.name || 'Character')}` : 'Character Creator'}</h1>
         <span class="ui-chip-muted ui-num">Step ${b.step} of 6</span>
       </div>
-      <div class="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
+      <div id="builder-step-tabs" class="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
         ${steps.map(s => `
           <button type="button" onclick="state.builder.step=${s.n}; renderApp();" class="h-9 px-2 sm:px-3 rounded-lg text-xs font-bold inline-flex items-center justify-center truncate ${b.step === s.n ? 'bg-[#c53131] text-white shadow' : 'bg-[#1b1f27] border border-[#2e3543] text-slate-300 hover:text-white'}">
             <span class="sm:hidden">${escHtml(s.short)}</span>
@@ -16053,9 +16889,16 @@ function getCharacterItemProficiencyProfile(char) {
     }
   };
 
-  // 1. Class Proficiencies
-  if (cls) {
-    (cls.armorProfs || []).forEach(ap => {
+  // 1. Class Proficiencies (Starting Class = full; Secondary Classes = PHB Multiclass Proficiencies)
+  const allEntries = getCharacterAllClassEntries(char);
+  allEntries.forEach((ent, entIdx) => {
+    const eCls = getClassObj(ent.classKey);
+    if (!eCls) return;
+    const mc = entIdx > 0 ? MULTICLASS_PROFS[ent.classKey] : null;
+    const armorSrc = mc ? mc.armor : (eCls.armorProfs || []);
+    const weaponSrc = mc ? mc.weapons : (eCls.weaponProfs || []);
+    const toolSrc = mc ? mc.tools : (eCls.toolProfs || []);
+    armorSrc.forEach(ap => {
       const low = ap.toLowerCase();
       if (low.includes('light')) addArmor('light armor', 'Light Armor');
       if (low.includes('medium')) addArmor('medium armor', 'Medium Armor');
@@ -16063,7 +16906,7 @@ function getCharacterItemProficiencyProfile(char) {
       if (low.includes('shield')) addArmor('shields', low.includes('nonmetal') ? 'Shields (Nonmetal)' : 'Shields');
     });
 
-    (cls.weaponProfs || []).forEach(wp => {
+    weaponSrc.forEach(wp => {
       const low = wp.toLowerCase();
       if (low.includes('simple')) addWeaponCat('simple', 'Simple Weapons');
       else if (low.includes('martial')) addWeaponCat('martial', 'Martial Weapons');
@@ -16088,7 +16931,7 @@ function getCharacterItemProficiencyProfile(char) {
       }
     });
 
-    (cls.toolProfs || []).forEach(tp => {
+    toolSrc.forEach(tp => {
       const low = tp.toLowerCase();
       if (low.includes('musical instrument')) addTool('musical instrument', 'Musical Instruments');
       if (low.includes('herbalism')) addTool('herbalism kit', 'Herbalism Kit');
@@ -16096,56 +16939,58 @@ function getCharacterItemProficiencyProfile(char) {
       if (low.includes('tinker')) addTool("tinker's tools", "Tinker's Tools");
       if (low.includes('artisan')) addTool("artisan's tools", "Artisan's Tools");
     });
-  }
+  });
 
-  // 2. Subclass Proficiencies
-  if (scActive && scKey) {
-    if (scKey === 'college-of-valor') {
+  // 2. Subclass Proficiencies (across all class entries)
+  allEntries.forEach(ent => {
+    const eSc = ent.subclassKey || '';
+    if (!eSc) return;
+    if (eSc === 'college-of-valor') {
       addArmor('medium armor', 'Medium Armor (Valor)');
       addArmor('shields', 'Shields (Valor)');
       addWeaponCat('martial', 'Martial Weapons (Valor)');
     }
-    if (scKey === 'college-of-swords') {
+    if (eSc === 'college-of-swords') {
       addArmor('medium armor', 'Medium Armor (Swords)');
       addSpecificWeapon('scimitar', 'Scimitar (Swords)');
     }
-    if (scKey === 'the-hexblade') {
+    if (eSc === 'the-hexblade') {
       addArmor('medium armor', 'Medium Armor (Hexblade)');
       addArmor('shields', 'Shields (Hexblade)');
       addWeaponCat('martial', 'Martial Weapons (Hexblade)');
     }
-    if (scKey === 'bladesinging') {
+    if (eSc === 'bladesinging') {
       addArmor('light armor', 'Light Armor (Bladesinging)');
       ['rapier', 'longsword', 'shortsword', 'scimitar', 'whip', 'warhammer', 'battleaxe', 'flail', 'morningstar', 'war pick'].forEach(w => addSpecificWeapon(w));
       weaponLabels.push('1H Melee Weapon (Bladesinging)');
     }
-    if (['life-domain', 'forge-domain', 'nature-domain', 'order-domain', 'tempest-domain', 'twilight-domain', 'war-domain', 'armorer'].includes(scKey)) {
+    if (['life-domain', 'forge-domain', 'nature-domain', 'order-domain', 'tempest-domain', 'twilight-domain', 'war-domain', 'armorer'].includes(eSc)) {
       addArmor('heavy armor', 'Heavy Armor (Subclass)');
     }
-    if (['death-domain', 'tempest-domain', 'twilight-domain', 'war-domain', 'battle-smith'].includes(scKey)) {
+    if (['death-domain', 'tempest-domain', 'twilight-domain', 'war-domain', 'battle-smith'].includes(eSc)) {
       addWeaponCat('martial', 'Martial Weapons (Subclass)');
     }
-    if (['forge-domain', 'rune-knight', 'armorer', 'battle-smith'].includes(scKey)) {
+    if (['forge-domain', 'rune-knight', 'armorer', 'battle-smith'].includes(eSc)) {
       addTool("smith's tools", "Smith's Tools");
     }
-    if (scKey === 'alchemist') addTool("alchemist's supplies", "Alchemist's Supplies");
-    if (scKey === 'artillerist') addTool("carpenter's tools", "Woodcarver's/Artisan's Tools");
-    if (scKey === 'way-of-mercy') addTool('herbalism kit', 'Herbalism Kit');
-    if (scKey === 'way-of-the-drunken-master') addTool("brewer's supplies", "Brewer's Supplies");
-    if (scKey === 'way-of-the-kensei') {
+    if (eSc === 'alchemist') addTool("alchemist's supplies", "Alchemist's Supplies");
+    if (eSc === 'artillerist') addTool("carpenter's tools", "Woodcarver's/Artisan's Tools");
+    if (eSc === 'way-of-mercy') addTool('herbalism kit', 'Herbalism Kit');
+    if (eSc === 'way-of-the-drunken-master') addTool("brewer's supplies", "Brewer's Supplies");
+    if (eSc === 'way-of-the-kensei') {
       addWeaponCat('martial', 'Kensei Weapons');
       addTool("artisan's tools", "Calligrapher's/Painter's Supplies");
     }
-    if (scKey === 'battle-master') addTool("artisan's tools", "Artisan's Tools (Student of War)");
-    if (scKey === 'assassin') {
+    if (eSc === 'battle-master') addTool("artisan's tools", "Artisan's Tools (Student of War)");
+    if (eSc === 'assassin') {
       addTool('disguise kit', 'Disguise Kit');
       addTool("poisoner's kit", "Poisoner's Kit");
     }
-    if (scKey === 'mastermind') {
+    if (eSc === 'mastermind') {
       addTool('disguise kit', 'Disguise Kit');
       addTool('forgery kit', 'Forgery Kit');
     }
-  }
+  });
 
   // 3. Race & Subrace Proficiencies
   const rKey = char.raceKey || '';
@@ -16235,25 +17080,25 @@ function getCharacterItemProficiencyProfile(char) {
     addTool("navigator's tools", "Navigator's Tools (Background)");
   }
 
-  // 5. Spellcasting Focuses
+  // 5. Spellcasting Focuses (across all class entries)
   const spellClasses = getCharacterSpellClasses(char);
-  const isSpellcaster = spellClasses.length > 0 || ['paladin', 'ranger'].includes(char.classKey) || ['eldritch-knight', 'arcane-trickster'].includes(scKey);
+  const isSpellcaster = spellClasses.length > 0 || allEntries.some(e => ['paladin', 'ranger'].includes(e.classKey) || ['eldritch-knight', 'arcane-trickster'].includes(e.subclassKey));
   if (isSpellcaster) {
     focusTypes.add('component pouch');
   }
-  if (['wizard', 'sorcerer', 'warlock', 'artificer', 'bard'].includes(char.classKey) || ['eldritch-knight', 'arcane-trickster'].includes(scKey)) {
+  if (allEntries.some(e => ['wizard', 'sorcerer', 'warlock', 'artificer', 'bard'].includes(e.classKey) || ['eldritch-knight', 'arcane-trickster'].includes(e.subclassKey))) {
     focusTypes.add('arcane focus');
     toolLabels.push('Arcane Focus');
   }
-  if (['druid', 'ranger'].includes(char.classKey) || scKey === 'nature-domain') {
+  if (allEntries.some(e => ['druid', 'ranger'].includes(e.classKey) || e.subclassKey === 'nature-domain')) {
     focusTypes.add('druidic focus');
     toolLabels.push('Druidic Focus');
   }
-  if (['cleric', 'paladin'].includes(char.classKey) || scKey === 'divine-soul' || scKey === 'the-celestial') {
+  if (allEntries.some(e => ['cleric', 'paladin'].includes(e.classKey) || e.subclassKey === 'divine-soul' || e.subclassKey === 'the-celestial')) {
     focusTypes.add('holy symbol');
     toolLabels.push('Holy Symbol');
   }
-  if (char.classKey === 'wizard' || scKey === 'eldritch-knight' || scKey === 'arcane-trickster' || feats.includes('ritual-caster')) {
+  if (allEntries.some(e => e.classKey === 'wizard' || e.subclassKey === 'eldritch-knight' || e.subclassKey === 'arcane-trickster') || feats.includes('ritual-caster')) {
     focusTypes.add('spellbook');
   }
 
@@ -16284,7 +17129,8 @@ function isItemProficientForCharacter(item, char) {
   const cat = (item.category || '').trim();
   const sub = (item.subType || '').toLowerCase().trim();
   const desc = (item.description || '').toLowerCase();
-  const cKey = (char.classKey || '').toLowerCase();
+  const allClassKeys = new Set(getCharacterAllClassEntries(char).map(e => String(e.classKey || '').toLowerCase()).filter(Boolean));
+  const hasClass = (k) => allClassKeys.has(k);
 
   // 1. Check Mundane & Magic Armor / Shields
   if (cat === 'Armor' || (cat === 'Magic Item' && sub === 'armor')) {
@@ -16296,13 +17142,13 @@ function isItemProficientForCharacter(item, char) {
       return prof.armorTypes.has('light armor');
     }
     if (sub === 'medium armor' || nm.includes('scale mail') || nm.includes('spiked armor') || nm.includes('chain shirt') || nm.includes('breastplate') || nm.includes('halfplate') || nm.includes('hide')) {
-      if (cKey === 'druid' && (nm.includes('chain shirt') || nm.includes('breastplate') || nm.includes('halfplate') || nm.includes('scale mail') && !nm.includes('dragon'))) {
+      if (hasClass('druid') && (nm.includes('chain shirt') || nm.includes('breastplate') || nm.includes('halfplate') || nm.includes('scale mail') && !nm.includes('dragon'))) {
         return false; // Druids do not wear metal medium armor
       }
       return prof.armorTypes.has('medium armor');
     }
     if (sub === 'heavy armor' || nm.includes('plate') || nm.includes('splint') || nm.includes('chain mail') || nm.includes('ring mail') || nm.includes('efreeti chain') || nm.includes('demon armor') || nm.includes('armor of invulnerability')) {
-      if (cKey === 'druid') return false;
+      if (hasClass('druid')) return false;
       return prof.armorTypes.has('heavy armor');
     }
     // Generic magic armor (Armor +1/+2/+3, Adamantine armor, Mithral armor, Mariner's armor, Armor of resistance/vulnerability)
@@ -16323,7 +17169,7 @@ function isItemProficientForCharacter(item, char) {
     }
     // Magic Weapons
     if (nm.includes('holy avenger')) {
-      return cKey === 'paladin' && (hasMartial || hasSpec('longsword') || hasSpec('shortsword') || hasSpec('greatsword'));
+      return hasClass('paladin') && (hasMartial || hasSpec('longsword') || hasSpec('shortsword') || hasSpec('greatsword'));
     }
     if (nm.includes('dwarven thrower')) {
       return char.raceKey === 'dwarf' && (hasMartial || hasSpec('warhammer'));
@@ -16389,22 +17235,22 @@ function isItemProficientForCharacter(item, char) {
         const charSpellClasses = getCharacterSpellClasses(char).map(x => x.toLowerCase());
         const allowedClasses = ['bard', 'cleric', 'druid', 'paladin', 'ranger', 'sorcerer', 'warlock', 'wizard', 'artificer'].filter(cn => restr.includes(cn));
         if (allowedClasses.length > 0) {
-          const matchesClass = allowedClasses.includes(cKey) || allowedClasses.some(ac => charSpellClasses.includes(ac));
+          const matchesClass = allowedClasses.some(ac => hasClass(ac) || charSpellClasses.includes(ac));
           if (!matchesClass) return false;
         }
       }
     }
     if (nm.startsWith('instrument of the bard')) {
-      return cKey === 'bard';
+      return hasClass('bard');
     }
     if (nm.startsWith('rod of the pact keeper')) {
-      return cKey === 'warlock';
+      return hasClass('warlock');
     }
     if (nm === 'robe of the archmagi') {
-      return ['sorcerer', 'warlock', 'wizard'].includes(cKey);
+      return hasClass('sorcerer') || hasClass('warlock') || hasClass('wizard');
     }
     if (nm === 'necklace of prayer beads' || nm === 'candle of invocation' || nm === 'rod of resurrection') {
-      return ['cleric', 'druid', 'paladin'].includes(cKey);
+      return hasClass('cleric') || hasClass('druid') || hasClass('paladin');
     }
     if (nm === 'pipes of haunting' || nm === 'pipes of the sewers') {
       return prof.toolKeywords.has('musical instrument');
@@ -16447,74 +17293,56 @@ const KNOWN_SPELLS_BY_CLASS_TABLE = {
   third:     [0, 0, 3, 4, 4, 4, 5, 6, 6, 7, 8, 8, 9, 10, 10, 11, 11, 11, 12, 13]
 };
 
-function getCharacterSpellLearningLimits(char) {
-  if (!char) {
-    return {
-      canCast: false,
-      maxSpellLevel: 0,
-      maxCantrips: 0,
-      maxLeveledTotal: 0,
-      baseMaxByLevel: { 0: 0, 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0, 7: 0, 8: 0, 9: 0 },
-      maxByLevel: { 0: 0, 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0, 7: 0, 8: 0, 9: 0 },
-      countsByLevel: { 0: 0, 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0, 7: 0, 8: 0, 9: 0 },
-      currentCantrips: 0,
-      currentLeveled: 0,
-      unlockedLevels: [],
-      modeLabel: 'Spells',
-      unlockNote: 'No spellcasting features at this level.'
-    };
-  }
-
-  const cls = getClassObj(char.classKey);
-  const cKey = (char.classKey || '').toLowerCase();
-  const scKey = (char.subclassKey || '').toLowerCase();
-  const lvl = Math.max(1, Math.min(20, Number(char.level) || 1));
-  const totals = computeTotalAbilities(char);
-  const scAbility = getCharacterSpellcastingAbility(char);
+function getSingleClassSpellLimits(char, ent, totals, feats, includeGlobals) {
+  const cKey = (ent.classKey || '').toLowerCase();
+  const scKey = (ent.subclassKey || '').toLowerCase();
+  const lvl = Math.max(1, Math.min(20, Number(ent.level) || 1));
+  const cls = getClassObj(ent.classKey);
+  const scAbility = getSpellcastingAbilityForClassEntry(ent) || 'CHA';
   const scMod = Math.max(1, getMod(totals[scAbility] || 10));
-  const feats = typeof getAllEffectiveFeats === 'function' ? getAllEffectiveFeats(char) : (char.feats || []);
+  const prof = getProfBonus(Number(char.level) || 1);
 
-  // 1. Base Cantrips by Class & Level
   let maxCantrips = 0;
-  if (['bard', 'druid', 'warlock'].includes(cKey)) {
-    maxCantrips = lvl < 4 ? 2 : (lvl < 10 ? 3 : 4);
-  } else if (['cleric', 'wizard'].includes(cKey)) {
-    maxCantrips = lvl < 4 ? 3 : (lvl < 10 ? 4 : 5);
-  } else if (cKey === 'sorcerer') {
-    maxCantrips = lvl < 4 ? 4 : (lvl < 10 ? 5 : 6);
-  } else if (cKey === 'artificer') {
-    maxCantrips = lvl < 10 ? 2 : (lvl < 14 ? 3 : 4);
-  } else if (cKey === 'fighter' && scKey === 'eldritch-knight' && lvl >= 3) {
-    maxCantrips = lvl < 10 ? 2 : 3;
-  } else if (cKey === 'rogue' && scKey === 'arcane-trickster' && lvl >= 3) {
-    maxCantrips = lvl < 10 ? 3 : 4;
-  }
+  if (['bard', 'druid', 'warlock'].includes(cKey)) maxCantrips = lvl < 4 ? 2 : (lvl < 10 ? 3 : 4);
+  else if (['cleric', 'wizard'].includes(cKey)) maxCantrips = lvl < 4 ? 3 : (lvl < 10 ? 4 : 5);
+  else if (cKey === 'sorcerer') maxCantrips = lvl < 4 ? 4 : (lvl < 10 ? 5 : 6);
+  else if (cKey === 'artificer') maxCantrips = lvl < 10 ? 2 : (lvl < 14 ? 3 : 4);
+  else if (cKey === 'fighter' && scKey === 'eldritch-knight' && lvl >= 3) maxCantrips = lvl < 10 ? 2 : 3;
+  else if (cKey === 'rogue' && scKey === 'arcane-trickster' && lvl >= 3) maxCantrips = lvl < 10 ? 3 : 4;
 
-  // Bonus cantrips from Fighting Style, Subclass, Race, and Feats
-  if (char.fightingStyle === 'blessed-warrior' || char.fightingStyle === 'druidic-warrior') maxCantrips += 2;
+  if (ent.fightingStyle === 'blessed-warrior' || ent.fightingStyle === 'druidic-warrior') maxCantrips += 2;
   if (scKey === 'arcana-domain' || scKey === 'the-celestial') maxCantrips += 2;
   if (['death-domain', 'grave-domain', 'light-domain', 'nature-domain', 'the-undying', 'aberrant-mind', 'clockwork-soul', 'circle-of-the-land', 'circle-of-spores', 'circle-of-stars'].includes(scKey)) {
     maxCantrips += 1;
   }
-  if ((char.raceKey === 'elf' && (char.subraceKey === 'high-elf' || char.subraceKey === 'drow')) ||
-      (char.raceKey === 'half-elf' && char.subraceKey === 'high-elf-descent-cantrip') ||
-      ['tiefling', 'aasimar', 'kobold', 'yuan-ti-pureblood', 'gith'].includes(char.raceKey) ||
-      (char.raceKey === 'gnome' && char.subraceKey === 'forest-gnome')) {
-    maxCantrips += 1;
+  if (includeGlobals) {
+    if ((char.raceKey === 'elf' && (char.subraceKey === 'high-elf' || char.subraceKey === 'drow')) ||
+        (char.raceKey === 'half-elf' && char.subraceKey === 'high-elf-descent-cantrip') ||
+        ['tiefling', 'aasimar', 'kobold', 'yuan-ti-pureblood', 'gith'].includes(char.raceKey) ||
+        (char.raceKey === 'gnome' && char.subraceKey === 'forest-gnome')) {
+      maxCantrips += 1;
+    }
+    if (feats.includes('magic-initiate')) maxCantrips += 2;
+    if (feats.includes('spell-sniper') || feats.includes('artificer-initiate') || feats.includes('telekinetic') || feats.includes('aberrant-dragonmark')) maxCantrips += 1;
   }
-  if (feats.includes('magic-initiate')) maxCantrips += 2;
-  if (feats.includes('spell-sniper') || feats.includes('artificer-initiate') || feats.includes('telekinetic') || feats.includes('aberrant-dragonmark')) maxCantrips += 1;
 
-  // 2. Spell Slots & Maximum Available Spell Level
-  const slots = computeSpellSlotsForChar(char);
   let maxSlotLvl = 0;
-  for (let i = 0; i < 9; i++) {
-    if ((slots[i] || 0) > 0) maxSlotLvl = i + 1;
-  }
-  // Third casters only unlock spellcasting at Level 3
-  if ((cKey === 'fighter' && scKey === 'eldritch-knight' && lvl < 3) ||
-      (cKey === 'rogue' && scKey === 'arcane-trickster' && lvl < 3)) {
-    maxSlotLvl = 0;
+  const isThird = (cKey === 'fighter' && scKey === 'eldritch-knight') || (cKey === 'rogue' && scKey === 'arcane-trickster');
+  if (cls && cls.spellcasting) {
+    const prog = cls.spellcasting.progression;
+    const eff = prog === 'full' ? lvl
+      : (prog === 'half' ? (lvl >= 2 ? Math.ceil(lvl / 2) : 0)
+      : (prog === 'artificer' ? Math.ceil(lvl / 2) : 0));
+    if (prog === 'pact') {
+      maxSlotLvl = Math.min(5, Math.ceil(lvl / 2));
+    } else if (eff > 0) {
+      const s = FULL_CASTER_SLOTS[Math.min(20, eff)] || [0,0,0,0,0,0,0,0,0];
+      for (let i = 0; i < 9; i++) if ((s[i] || 0) > 0) maxSlotLvl = i + 1;
+    }
+  } else if (isThird && lvl >= 3) {
+    const eff = Math.ceil(lvl / 3);
+    const s = FULL_CASTER_SLOTS[Math.max(1, eff)] || [0,0,0,0,0,0,0,0,0];
+    for (let i = 0; i < 9; i++) if ((s[i] || 0) > 0) maxSlotLvl = i + 1;
   }
 
   let mysticArcanumMax = 0;
@@ -16524,53 +17352,84 @@ function getCharacterSpellLearningLimits(char) {
     else if (lvl >= 13) mysticArcanumMax = 7;
     else if (lvl >= 11) mysticArcanumMax = 6;
   }
+  const maxSpellLevel = Math.max(maxSlotLvl, mysticArcanumMax);
 
-  let maxSpellLevel = Math.max(maxSlotLvl, mysticArcanumMax);
-  if (maxSpellLevel === 0 && (feats.includes('magic-initiate') || feats.includes('fey-touched') || feats.includes('shadow-touched') || feats.includes('artificer-initiate') || feats.includes('aberrant-dragonmark'))) {
-    maxSpellLevel = (feats.includes('fey-touched') || feats.includes('shadow-touched')) ? 2 : 1;
-  }
-
-  // 3. Total Leveled Spells Known / Prepared Limit
-  let maxLeveledTotal = 0;
+  let maxLeveled = 0;
   let modeLabel = 'Known Spells';
-  if (cKey === 'bard') {
-    maxLeveledTotal = KNOWN_SPELLS_BY_CLASS_TABLE.bard[lvl - 1] + (scKey === 'college-of-lore' && lvl >= 6 ? 2 : 0);
-    modeLabel = 'Spells Known';
-  } else if (cKey === 'sorcerer') {
-    maxLeveledTotal = KNOWN_SPELLS_BY_CLASS_TABLE.sorcerer[lvl - 1];
-    modeLabel = 'Spells Known';
-  } else if (cKey === 'warlock') {
-    const pactKnown = KNOWN_SPELLS_BY_CLASS_TABLE.warlock[lvl - 1];
-    const arcanumCount = (lvl >= 11 ? 1 : 0) + (lvl >= 13 ? 1 : 0) + (lvl >= 15 ? 1 : 0) + (lvl >= 17 ? 1 : 0);
-    maxLeveledTotal = pactKnown + arcanumCount;
-    modeLabel = 'Pact & Arcanum Spells';
-  } else if (cKey === 'ranger') {
-    maxLeveledTotal = lvl >= 2 ? KNOWN_SPELLS_BY_CLASS_TABLE.ranger[lvl - 1] : 0;
-    modeLabel = 'Spells Known';
-  } else if ((cKey === 'fighter' && scKey === 'eldritch-knight') || (cKey === 'rogue' && scKey === 'arcane-trickster')) {
-    maxLeveledTotal = lvl >= 3 ? KNOWN_SPELLS_BY_CLASS_TABLE.third[lvl - 1] : 0;
-    modeLabel = 'Spells Known';
-  } else if (cKey === 'cleric' || cKey === 'druid') {
-    maxLeveledTotal = Math.max(1, lvl + scMod);
-    modeLabel = 'Prepared Spells';
-  } else if (cKey === 'paladin') {
-    maxLeveledTotal = lvl >= 2 ? Math.max(1, Math.floor(lvl / 2) + scMod) : 0;
-    modeLabel = 'Prepared Spells';
-  } else if (cKey === 'artificer') {
-    maxLeveledTotal = Math.max(1, Math.floor(lvl / 2) + scMod);
-    modeLabel = 'Prepared Spells';
-  } else if (cKey === 'wizard') {
-    maxLeveledTotal = Math.max(4, lvl + scMod);
-    modeLabel = 'Prepared Spells';
+  if (cKey === 'bard') { maxLeveled = KNOWN_SPELLS_BY_CLASS_TABLE.bard[lvl - 1] + (scKey === 'college-of-lore' && lvl >= 6 ? 2 : 0); modeLabel = 'Spells Known'; }
+  else if (cKey === 'sorcerer') { maxLeveled = KNOWN_SPELLS_BY_CLASS_TABLE.sorcerer[lvl - 1]; modeLabel = 'Spells Known'; }
+  else if (cKey === 'warlock') {
+    maxLeveled = KNOWN_SPELLS_BY_CLASS_TABLE.warlock[lvl - 1] + (lvl >= 11 ? 1 : 0) + (lvl >= 13 ? 1 : 0) + (lvl >= 15 ? 1 : 0) + (lvl >= 17 ? 1 : 0);
+    modeLabel = 'Pact & Arcanum';
   }
+  else if (cKey === 'ranger') { maxLeveled = lvl >= 2 ? KNOWN_SPELLS_BY_CLASS_TABLE.ranger[lvl - 1] : 0; modeLabel = 'Spells Known'; }
+  else if (isThird) { maxLeveled = lvl >= 3 ? KNOWN_SPELLS_BY_CLASS_TABLE.third[lvl - 1] : 0; modeLabel = 'Spells Known'; }
+  else if (cKey === 'cleric' || cKey === 'druid') { maxLeveled = Math.max(1, lvl + scMod); modeLabel = 'Prepared'; }
+  else if (cKey === 'paladin') { maxLeveled = lvl >= 2 ? Math.max(1, Math.floor(lvl / 2) + scMod) : 0; modeLabel = 'Prepared'; }
+  else if (cKey === 'artificer') { maxLeveled = Math.max(1, Math.floor(lvl / 2) + scMod); modeLabel = 'Prepared'; }
+  else if (cKey === 'wizard') { maxLeveled = Math.max(4, lvl + scMod); modeLabel = 'Prepared'; }
+
+  return {
+    classKey: ent.classKey,
+    name: cls ? cls.name : ent.classKey,
+    level: lvl,
+    ability: scAbility,
+    mod: getMod(totals[scAbility] || 10),
+    spellDc: 8 + prof + getMod(totals[scAbility] || 10),
+    spellAttack: prof + getMod(totals[scAbility] || 10),
+    maxSlotLvl,
+    maxSpellLevel,
+    maxCantrips,
+    maxLeveled,
+    modeLabel,
+    isPact: cKey === 'warlock',
+    listKey: isThird ? 'wizard' : cKey
+  };
+}
+
+function getCharacterSpellLearningLimits(char) {
+  const empty = {
+    canCast: false, maxSpellLevel: 0, maxCantrips: 0, maxLeveledTotal: 0,
+    baseMaxByLevel: { 0: 0, 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0, 7: 0, 8: 0, 9: 0 },
+    maxByLevel: { 0: 0, 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0, 7: 0, 8: 0, 9: 0 },
+    countsByLevel: { 0: 0, 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0, 7: 0, 8: 0, 9: 0 },
+    currentCantrips: 0, currentLeveled: 0, unlockedLevels: [],
+    modeLabel: 'Spells', unlockNote: 'No spellcasting features at this level.',
+    byClass: [], maxSpellLevelByClassName: {}
+  };
+  if (!char) return empty;
+
+  const entries = getCharacterAllClassEntries(char);
+  const totals = computeTotalAbilities(char);
+  const feats = typeof getAllEffectiveFeats === 'function' ? getAllEffectiveFeats(char) : (char.feats || []);
+  const byClass = entries
+    .map((ent, idx) => getSingleClassSpellLimits(char, ent, totals, feats, idx === 0))
+    .filter(bc => bc.maxCantrips > 0 || bc.maxLeveled > 0 || bc.maxSpellLevel > 0);
 
   let featLeveledBonus = 0;
   if (feats.includes('magic-initiate') || feats.includes('artificer-initiate') || feats.includes('aberrant-dragonmark')) featLeveledBonus += 1;
   if (feats.includes('fey-touched')) featLeveledBonus += 2;
   if (feats.includes('shadow-touched')) featLeveledBonus += 2;
-  maxLeveledTotal += featLeveledBonus;
+  const featCantrips = byClass.length === 0
+    ? ((feats.includes('magic-initiate') ? 2 : 0) + ((feats.includes('spell-sniper') || feats.includes('artificer-initiate') || feats.includes('telekinetic') || feats.includes('aberrant-dragonmark')) ? 1 : 0))
+    : 0;
 
-  // 4. Count currently selected spells by level first
+  let maxCantrips = byClass.reduce((s, bc) => s + bc.maxCantrips, 0) + featCantrips;
+  let maxLeveledTotal = byClass.reduce((s, bc) => s + bc.maxLeveled, 0) + featLeveledBonus;
+  let maxSpellLevel = byClass.reduce((m, bc) => Math.max(m, bc.maxSpellLevel), 0);
+  if (maxSpellLevel === 0 && featLeveledBonus > 0) {
+    maxSpellLevel = (feats.includes('fey-touched') || feats.includes('shadow-touched')) ? 2 : 1;
+  }
+
+  const maxSpellLevelByClassName = {};
+  byClass.forEach(bc => {
+    const nmLow = bc.listKey.toLowerCase();
+    maxSpellLevelByClassName[nmLow] = Math.max(maxSpellLevelByClassName[nmLow] || 0, bc.maxSpellLevel);
+    if (bc.classKey === 'sorcerer' && entries.some(e => e.classKey === 'sorcerer' && e.subclassKey === 'divine-soul')) {
+      maxSpellLevelByClassName['cleric'] = Math.max(maxSpellLevelByClassName['cleric'] || 0, bc.maxSpellLevel);
+    }
+  });
+
   const countsByLevel = { 0: 0, 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0, 7: 0, 8: 0, 9: 0 };
   (char.spells || []).forEach(sk => {
     const sp = DB.spells.find(x => x.key === sk);
@@ -16579,51 +17438,22 @@ function getCharacterSpellLearningLimits(char) {
       countsByLevel[sl] = (countsByLevel[sl] || 0) + 1;
     }
   });
-
   const currentCantrips = countsByLevel[0] || 0;
   let currentLeveled = 0;
   for (let i = 1; i <= 9; i++) currentLeveled += (countsByLevel[i] || 0);
 
-  // 5. Per-Spell-Level Selectable Spell Limits (Levels 0–9)
-  // Based strictly on the amount of spells that can be selected (Known / Prepared / Arcanum pool),
-  // NEVER on daily spell slots available at each spell level.
   const baseMaxByLevel = { 0: maxCantrips, 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0, 7: 0, 8: 0, 9: 0 };
   const maxByLevel = { 0: maxCantrips, 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0, 7: 0, 8: 0, 9: 0 };
-
+  const remainingLeveled = Math.max(0, maxLeveledTotal - currentLeveled);
   if (maxSpellLevel > 0 && maxLeveledTotal > 0) {
-    if (cKey === 'warlock') {
-      const pactSlotLvl = Math.min(5, Math.ceil(lvl / 2));
-      const pactPoolMax = KNOWN_SPELLS_BY_CLASS_TABLE.warlock[lvl - 1] + featLeveledBonus;
-      let currentPactLeveled = 0;
-      for (let sLvl = 1; sLvl <= pactSlotLvl; sLvl++) {
-        currentPactLeveled += (countsByLevel[sLvl] || 0);
-      }
-      const remainingPactSelectable = Math.max(0, pactPoolMax - currentPactLeveled);
-      for (let sLvl = 1; sLvl <= pactSlotLvl; sLvl++) {
-        baseMaxByLevel[sLvl] = pactPoolMax;
-        maxByLevel[sLvl] = Math.min(baseMaxByLevel[sLvl], (countsByLevel[sLvl] || 0) + remainingPactSelectable);
-      }
-      if (lvl >= 11) { baseMaxByLevel[6] = 1; maxByLevel[6] = 1; }
-      if (lvl >= 13) { baseMaxByLevel[7] = 1; maxByLevel[7] = 1; }
-      if (lvl >= 15) { baseMaxByLevel[8] = 1; maxByLevel[8] = 1; }
-      if (lvl >= 17) { baseMaxByLevel[9] = 1; maxByLevel[9] = 1; }
-    } else if (maxSlotLvl === 0) {
-      // Non-spellcaster class with spell-granting feats (Magic Initiate, Fey Touched, Shadow Touched, etc.)
-      const remainingLeveledSelectable = Math.max(0, maxLeveledTotal - currentLeveled);
-      const lvl2FeatCap = (feats.includes('fey-touched') ? 1 : 0) + (feats.includes('shadow-touched') ? 1 : 0);
-      baseMaxByLevel[1] = maxLeveledTotal;
-      maxByLevel[1] = Math.min(baseMaxByLevel[1], (countsByLevel[1] || 0) + remainingLeveledSelectable);
-      if (lvl2FeatCap > 0) {
-        baseMaxByLevel[2] = lvl2FeatCap;
-        maxByLevel[2] = Math.min(baseMaxByLevel[2], (countsByLevel[2] || 0) + remainingLeveledSelectable);
-      }
-    } else {
-      // Standard Full, Half, Artificer & Third Casters:
-      // Any unlocked spell level (1..maxSpellLevel) can select spells from the character's Known/Prepared allowance.
-      const remainingLeveledSelectable = Math.max(0, maxLeveledTotal - currentLeveled);
-      for (let sLvl = 1; sLvl <= maxSpellLevel; sLvl++) {
+    for (let sLvl = 1; sLvl <= maxSpellLevel; sLvl++) {
+      // Single-class Warlock keeps Mystic Arcanum 1/lvl cap for 6-9
+      if (byClass.length === 1 && byClass[0].isPact && sLvl >= 6) {
+        baseMaxByLevel[sLvl] = 1;
+        maxByLevel[sLvl] = 1;
+      } else {
         baseMaxByLevel[sLvl] = maxLeveledTotal;
-        maxByLevel[sLvl] = Math.min(baseMaxByLevel[sLvl], (countsByLevel[sLvl] || 0) + remainingLeveledSelectable);
+        maxByLevel[sLvl] = Math.min(maxLeveledTotal, (countsByLevel[sLvl] || 0) + remainingLeveled);
       }
     }
   }
@@ -16633,112 +17463,132 @@ function getCharacterSpellLearningLimits(char) {
   for (let i = 1; i <= maxSpellLevel; i++) {
     if ((baseMaxByLevel[i] || 0) > 0) unlockedLevels.push(String(i));
   }
-
   const canCast = maxCantrips > 0 || maxLeveledTotal > 0;
-  let unlockNote = 'No spellcasting features for this class/subclass at Level ' + lvl + '.';
-  if (!canCast) {
-    if (cKey === 'paladin' || cKey === 'ranger') {
-      unlockNote = `${cls ? cls.name : 'Half-caster'} Spellcasting unlocks at Level 2 (currently Level ${lvl}).`;
-    } else if (scKey === 'eldritch-knight' || scKey === 'arcane-trickster') {
-      unlockNote = `${scKey === 'eldritch-knight' ? 'Eldritch Knight' : 'Arcane Trickster'} Spellcasting unlocks at Level 3 (currently Level ${lvl}).`;
-    }
+  const modeLabel = byClass.length > 1
+    ? 'Known / Prepared'
+    : (byClass[0] ? byClass[0].modeLabel : 'Spells');
+  const cls = getClassObj(char.classKey);
+  let unlockNote = 'No spellcasting features for these classes at their current levels.';
+  if (!canCast && (char.classKey === 'paladin' || char.classKey === 'ranger')) {
+    unlockNote = `${cls ? cls.name : 'Half-caster'} Spellcasting unlocks at class Level 2.`;
   }
 
   return {
-    canCast,
-    maxSpellLevel,
-    maxCantrips,
-    maxLeveledTotal,
-    baseMaxByLevel,
-    maxByLevel,
-    countsByLevel,
-    currentCantrips,
-    currentLeveled,
-    unlockedLevels,
-    modeLabel,
-    unlockNote
+    canCast, maxSpellLevel, maxCantrips, maxLeveledTotal,
+    baseMaxByLevel, maxByLevel, countsByLevel,
+    currentCantrips, currentLeveled, unlockedLevels,
+    modeLabel, unlockNote, byClass, maxSpellLevelByClassName
   };
 }
 
 function renderBuilderSpellLimitsSummaryHtml(ch, spellLimits) {
   const lim = spellLimits || getCharacterSpellLearningLimits(ch);
-  const cls = getClassObj(ch.classKey);
-  const clsName = cls ? cls.name : 'Adventurer';
   if (!lim.canCast) {
     return `<span class="text-slate-400">${escHtml(lim.unlockNote)}</span>`;
   }
-  const parts = [];
-  if (lim.maxCantrips > 0) {
-    const cFull = lim.currentCantrips >= lim.maxCantrips;
-    parts.push(`<span class="${cFull ? 'text-emerald-400 font-bold' : 'text-slate-300'}">Cantrips: <strong>${lim.currentCantrips}/${lim.maxCantrips}</strong></span>`);
-  }
-  for (let sLvl = 1; sLvl <= lim.maxSpellLevel; sLvl++) {
-    const cap = lim.maxByLevel[sLvl] || 0;
-    if (cap <= 0) continue;
-    const cur = lim.countsByLevel[sLvl] || 0;
-    const full = cur >= cap;
-    parts.push(`<span class="${full ? 'text-emerald-400 font-bold' : 'text-slate-300'}">Lvl ${sLvl}: <strong>${cur}/${cap}</strong></span>`);
-  }
+  const classRows = (lim.byClass || []).map(bc => {
+    const ownedCount = (ch.spells || []).filter(sk => (ch.spellSources && ch.spellSources[sk] === bc.classKey)).length;
+    return `
+      <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#1b1f27] border border-[#2e3543]">
+        <strong class="text-amber-300">${escHtml(bc.name)} ${bc.level}</strong>
+        <span class="text-slate-400">(${bc.ability} • DC ${bc.spellDc} • Max L${bc.maxSpellLevel})</span>
+        <span class="text-slate-200 font-bold ui-num">${bc.maxCantrips}C / ${bc.maxLeveled} ${bc.isPact ? 'Pact' : bc.modeLabel}${ownedCount ? ` • ${ownedCount} tagged` : ''}</span>
+      </span>
+    `;
+  }).join(' ');
   const totFull = lim.currentLeveled >= lim.maxLeveledTotal;
   return `
-    <div class="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-      <span class="text-slate-400 font-semibold">Lvl ${ch.level} ${escHtml(clsName)} Limits:</span>
-      ${parts.join('<span class="text-slate-600">&bull;</span>')}
+    <div class="flex flex-wrap items-center gap-1.5">${classRows}</div>
+    <div class="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] pt-0.5">
+      <span class="${lim.currentCantrips >= lim.maxCantrips ? 'text-emerald-400 font-bold' : 'text-slate-300'} ui-num">Cantrips: ${lim.currentCantrips}/${lim.maxCantrips}</span>
+      <span class="${totFull ? 'text-emerald-400 font-bold' : 'text-amber-400/90 font-semibold'} ui-num">Total ${escHtml(lim.modeLabel)}: ${lim.currentLeveled}/${lim.maxLeveledTotal}</span>
     </div>
-    ${lim.maxLeveledTotal > 0 ? `
-      <div class="text-[11px] ${totFull ? 'text-emerald-400 font-bold' : 'text-amber-400/90 font-semibold'}">
-        Total ${escHtml(lim.modeLabel)}: ${lim.currentLeveled}/${lim.maxLeveledTotal}
-      </div>
-    ` : ''}
   `;
 }
 
-function pruneBuilderInvalidSelections(ch) {
-  if (!ch) return;
+// Non-destructive flagging: preserves spells/items with amber "Needs Review" badges so users can revert
+function flagInvalidSelectionsForReview(ch) {
+  if (!ch) return { flaggedSpells: [], flaggedItems: [] };
   const lim = getCharacterSpellLearningLimits(ch);
-  if (Array.isArray(ch.spells) && ch.spells.length > 0) {
-    const kept = [];
-    const runningCounts = { 0: 0, 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0, 7: 0, 8: 0, 9: 0 };
-    let runningLeveled = 0;
-    ch.spells.forEach(sk => {
-      const sp = DB.spells.find(x => x.key === sk);
-      if (!sp) return;
-      if (!isSpellForCharacterClass(sp, ch) && !(state.builder && state.builder.showAllClassSpells)) return;
-      const sl = Math.max(0, Math.min(9, Number(sp.level) || 0));
-      const lvlCap = (lim.baseMaxByLevel && lim.baseMaxByLevel[sl] !== undefined) ? lim.baseMaxByLevel[sl] : (lim.maxByLevel[sl] || 0);
-      if (runningCounts[sl] >= lvlCap) return;
-      if (sl > 0 && runningLeveled >= lim.maxLeveledTotal) return;
-      if ((ch.classKey || '').toLowerCase() === 'warlock' && sl >= 1 && sl <= 5) {
-        const runningPact = (runningCounts[1] || 0) + (runningCounts[2] || 0) + (runningCounts[3] || 0) + (runningCounts[4] || 0) + (runningCounts[5] || 0);
-        if (runningPact >= lvlCap) return;
-      }
+  const flaggedSpells = [];
+  const runningCounts = { 0: 0, 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0, 7: 0, 8: 0, 9: 0 };
+  let runningLeveled = 0;
+  (ch.spells || []).forEach(sk => {
+    const sp = DB.spells.find(x => x.key === sk);
+    if (!sp) return;
+    const sl = Math.max(0, Math.min(9, Number(sp.level) || 0));
+    const maxForSp = getMaxPreparableLevelForSpell(sp, ch, lim);
+    const overClassLvl = !(state.builder && state.builder.showAllClassSpells) && (!isSpellForCharacterClass(sp, ch) || sl > maxForSp);
+    const lvlCap = (lim.baseMaxByLevel && lim.baseMaxByLevel[sl] !== undefined) ? lim.baseMaxByLevel[sl] : (lim.maxByLevel[sl] || 0);
+    const overCap = (runningCounts[sl] >= lvlCap) || (sl > 0 && runningLeveled >= lim.maxLeveledTotal);
+    if (overClassLvl || overCap) {
+      flaggedSpells.push(sk);
+    } else {
       runningCounts[sl] += 1;
       if (sl > 0) runningLeveled += 1;
-      kept.push(sk);
-    });
-    ch.spells = kept;
+    }
+  });
+  const flaggedItems = [];
+  (ch.inventory || []).forEach(inv => {
+    if (inv.isCustom) return;
+    const comp = DB.items.find(i => i.name.toLowerCase() === (inv.name || '').toLowerCase());
+    if (comp && !isItemProficientForCharacter(comp, ch)) {
+      flaggedItems.push(String(inv.name || '').toLowerCase());
+    }
+  });
+  ch.reviewFlags = { spells: Array.from(new Set(flaggedSpells)), items: Array.from(new Set(flaggedItems)) };
+  return { flaggedSpells: ch.reviewFlags.spells, flaggedItems: ch.reviewFlags.items };
+}
+
+function getMaxPreparableLevelForSpell(sp, ch, spellLimits) {
+  const lim = spellLimits || getCharacterSpellLearningLimits(ch);
+  if (!sp || !lim.maxSpellLevelByClassName) return lim.maxSpellLevel || 0;
+  const spClasses = (sp.classes || []).map(c => String(c || '').toLowerCase());
+  let best = -1;
+  spClasses.forEach(cn => {
+    if (lim.maxSpellLevelByClassName[cn] !== undefined) {
+      best = Math.max(best, lim.maxSpellLevelByClassName[cn]);
+    }
+  });
+  return best >= 0 ? best : 0;
+}
+
+function pruneBuilderInvalidSelections(ch) {
+  const res = flagInvalidSelectionsForReview(ch);
+  const totalFlagged = res.flaggedSpells.length + res.flaggedItems.length;
+  if (totalFlagged > 0 && typeof showStatusToast === 'function' && state.builder) {
+    showStatusToast(`${res.flaggedSpells.length} spell(s) / ${res.flaggedItems.length} item(s) marked "Needs Review" (kept so you can revert or adjust).`);
   }
-  if (Array.isArray(ch.inventory) && ch.inventory.length > 0 && state.builder && !state.builder.isEdit) {
-    ch.inventory = ch.inventory.filter(inv => {
-      if (inv.isCustom) return true;
-      const comp = DB.items.find(i => i.name.toLowerCase() === (inv.name || '').toLowerCase());
-      return comp ? isItemProficientForCharacter(comp, ch) : true;
-    });
+  return res;
+}
+
+function clearBuilderReviewFlags(mode) {
+  if (!state.builder || !state.builder.char) return;
+  const ch = state.builder.char;
+  const flaggedSp = new Set((ch.reviewFlags && ch.reviewFlags.spells) || []);
+  if (mode === 'remove' && flaggedSp.size > 0) {
+    ch.spells = (ch.spells || []).filter(sk => !flaggedSp.has(sk));
+    if (ch.spellSources) flaggedSp.forEach(sk => { delete ch.spellSources[sk]; });
+    showStatusToast(`Removed ${flaggedSp.size} flagged spell(s).`);
   }
+  ch.reviewFlags = { spells: [], items: [] };
+  renderApp();
 }
 
 function onBuilderLevelChange(newLvl) {
   if (!state.builder || !state.builder.char) return;
   const ch = state.builder.char;
   const target = Math.max(1, Math.min(20, Number(newLvl) || 1));
-  if (!ch.multiclassEnabled || !Array.isArray(ch.secondaryClasses) || ch.secondaryClasses.length === 0) {
-    ch.level = target;
-    ch.primaryClassLevel = target;
+  const entries = getCharacterAllClassEntries(ch).map(e => ({
+    classKey: e.classKey, subclassKey: e.subclassKey, level: e.level, fightingStyle: e.fightingStyle
+  }));
+  if (entries.length <= 1) {
+    entries[0].level = target;
   } else {
-    const secSum = ch.secondaryClasses.reduce((acc, s) => acc + (Number(s.level) || 1), 0);
-    ch.primaryClassLevel = Math.max(1, Math.min(19, target - secSum));
-    syncCharacterTotalLevel(ch);
+    const secSum = entries.slice(1).reduce((acc, s) => acc + s.level, 0);
+    entries[0].level = Math.max(1, Math.min(20 - secSum, target - secSum));
   }
+  applyCharacterClassesArray(ch, entries);
   recalcBuilderDefaultHp(ch);
   pruneBuilderInvalidSelections(ch);
   renderApp();
@@ -16746,80 +17596,104 @@ function onBuilderLevelChange(newLvl) {
 
 function toggleBuilderMulticlass() {
   const ch = state.builder.char;
-  ch.multiclassEnabled = !ch.multiclassEnabled;
-  if (ch.multiclassEnabled) {
-    ch.primaryClassLevel = Math.max(1, Math.min(19, Number(ch.level) || 1));
-    if (!Array.isArray(ch.secondaryClasses) || ch.secondaryClasses.length === 0) {
-      const altCls = DB.classes.find(c => c.key !== ch.classKey) || DB.classes[0];
-      if (ch.primaryClassLevel >= 20) ch.primaryClassLevel = 19;
-      ch.secondaryClasses = [{
-        classKey: altCls ? altCls.key : 'fighter',
-        subclassKey: (altCls && altCls.subclasses && altCls.subclasses[0]) ? altCls.subclasses[0].key : '',
-        level: 1,
-        fightingStyle: ''
-      }];
-    }
-    syncCharacterTotalLevel(ch);
-    showStatusToast('Multiclassing enabled! Manage class levels below.');
+  const entries = getCharacterAllClassEntries(ch).map(e => ({
+    classKey: e.classKey, subclassKey: e.subclassKey, level: e.level, fightingStyle: e.fightingStyle
+  }));
+  if (entries.length <= 1) {
+    addBuilderSecondaryClass();
   } else {
-    ch.secondaryClasses = [];
-    ch.level = Math.max(1, Math.min(20, Number(ch.primaryClassLevel) || Number(ch.level) || 1));
-    ch.primaryClassLevel = ch.level;
+    applyCharacterClassesArray(ch, [entries[0]]);
+    recalcBuilderDefaultHp(ch);
+    pruneBuilderInvalidSelections(ch);
     showStatusToast('Switched back to single-class character.');
+    renderApp();
   }
+}
+
+function setBuilderPrimaryClassLevel(lvl) {
+  const ch = state.builder.char;
+  const entries = getCharacterAllClassEntries(ch).map(e => ({
+    classKey: e.classKey, subclassKey: e.subclassKey, level: e.level, fightingStyle: e.fightingStyle
+  }));
+  const maxAllowed = getCharacterClassBudget(ch, 0);
+  entries[0].level = Math.max(1, Math.min(maxAllowed, parseInt(lvl, 10) || 1));
+  applyCharacterClassesArray(ch, entries);
   recalcBuilderDefaultHp(ch);
   pruneBuilderInvalidSelections(ch);
   renderApp();
 }
 
-function setBuilderPrimaryClassLevel(lvl) {
+function makeBuilderStartingClass(classIdx) {
   const ch = state.builder.char;
-  ch.primaryClassLevel = Math.max(1, Math.min(19, parseInt(lvl, 10) || 1));
-  syncCharacterTotalLevel(ch);
+  const entries = getCharacterAllClassEntries(ch).map(e => ({
+    classKey: e.classKey, subclassKey: e.subclassKey, level: e.level, fightingStyle: e.fightingStyle
+  }));
+  const idx = Number(classIdx);
+  if (!entries[idx] || idx <= 0) return;
+  const [picked] = entries.splice(idx, 1);
+  entries.unshift(picked);
+  applyCharacterClassesArray(ch, entries);
   recalcBuilderDefaultHp(ch);
   pruneBuilderInvalidSelections(ch);
+  const cObj = getClassObj(picked.classKey);
+  showStatusToast(`${cObj ? cObj.name : picked.classKey} is now your Starting Class (saving throws & max 1st Hit Die updated).`);
   renderApp();
 }
 
 function addBuilderSecondaryClass() {
   const ch = state.builder.char;
-  if (!Array.isArray(ch.secondaryClasses)) ch.secondaryClasses = [];
-  syncCharacterTotalLevel(ch);
-  if (ch.level >= 20) {
+  const entries = getCharacterAllClassEntries(ch).map(e => ({
+    classKey: e.classKey, subclassKey: e.subclassKey, level: e.level, fightingStyle: e.fightingStyle
+  }));
+  const total = entries.reduce((s, e) => s + e.level, 0);
+  if (total >= 20) {
     showStatusToast('Total character level is already 20. Lower an existing class level first to add another class.');
     return;
   }
-  const usedKeys = new Set([ch.classKey, ...ch.secondaryClasses.map(s => s.classKey)]);
-  const nextCls = DB.classes.find(c => !usedKeys.has(c.key)) || DB.classes[0];
-  ch.secondaryClasses.push({
-    classKey: nextCls ? nextCls.key : 'fighter',
-    subclassKey: (nextCls && nextCls.subclasses && nextCls.subclasses[0]) ? nextCls.subclasses[0].key : '',
+  const usedKeys = new Set(entries.map(e => e.classKey));
+  const nextCls = DB.classes.find(c => !usedKeys.has(c.key)) || (ch.multiclassOverride ? DB.classes[0] : null);
+  if (!nextCls) {
+    showStatusToast('All available classes are already added. Enable Homebrew Override to duplicate a class.');
+    return;
+  }
+  entries.push({
+    classKey: nextCls.key,
+    subclassKey: (nextCls.subclasses && nextCls.subclasses[0]) ? nextCls.subclasses[0].key : '',
     level: 1,
     fightingStyle: ''
   });
-  syncCharacterTotalLevel(ch);
+  applyCharacterClassesArray(ch, entries);
   recalcBuilderDefaultHp(ch);
   pruneBuilderInvalidSelections(ch);
+  const pr = checkMulticlassPrerequisites(ch, nextCls.key);
+  showStatusToast(pr.ok
+    ? `Added ${nextCls.name} (Level 1) — Total Level ${ch.level}!`
+    : `Added ${nextCls.name} (Level 1) — note: requires ${pr.label} by standard 5e rules.`);
   renderApp();
 }
 
 function updateBuilderSecondaryClass(idx, field, val) {
   const ch = state.builder.char;
-  if (!Array.isArray(ch.secondaryClasses) || !ch.secondaryClasses[idx]) return;
-  const entry = ch.secondaryClasses[idx];
+  const entries = getCharacterAllClassEntries(ch).map(e => ({
+    classKey: e.classKey, subclassKey: e.subclassKey, level: e.level, fightingStyle: e.fightingStyle
+  }));
+  const cIdx = Number(idx) + 1;
+  if (!entries[cIdx]) return;
+  const entry = entries[cIdx];
   if (field === 'classKey') {
     entry.classKey = val;
     const cObj = getClassObj(val);
     entry.subclassKey = (cObj && cObj.subclasses && cObj.subclasses[0]) ? cObj.subclasses[0].key : '';
     entry.fightingStyle = '';
   } else if (field === 'level') {
-    entry.level = Math.max(1, Math.min(19, parseInt(val, 10) || 1));
+    const maxAllowed = getCharacterClassBudget(ch, cIdx);
+    entry.level = Math.max(1, Math.min(maxAllowed, parseInt(val, 10) || 1));
   } else if (field === 'subclassKey') {
     entry.subclassKey = val;
   } else if (field === 'fightingStyle') {
     entry.fightingStyle = val;
   }
-  syncCharacterTotalLevel(ch);
+  applyCharacterClassesArray(ch, entries);
   recalcBuilderDefaultHp(ch);
   pruneBuilderInvalidSelections(ch);
   renderApp();
@@ -16827,12 +17701,13 @@ function updateBuilderSecondaryClass(idx, field, val) {
 
 function removeBuilderSecondaryClass(idx) {
   const ch = state.builder.char;
-  if (!Array.isArray(ch.secondaryClasses)) return;
-  ch.secondaryClasses.splice(idx, 1);
-  if (ch.secondaryClasses.length === 0) {
-    ch.multiclassEnabled = false;
-  }
-  syncCharacterTotalLevel(ch);
+  const entries = getCharacterAllClassEntries(ch).map(e => ({
+    classKey: e.classKey, subclassKey: e.subclassKey, level: e.level, fightingStyle: e.fightingStyle
+  }));
+  const cIdx = Number(idx) + 1;
+  if (entries.length <= 1 || !entries[cIdx]) return;
+  entries.splice(cIdx, 1);
+  applyCharacterClassesArray(ch, entries);
   recalcBuilderDefaultHp(ch);
   pruneBuilderInvalidSelections(ch);
   renderApp();
@@ -16939,6 +17814,9 @@ function getBuilderMatchingSpells() {
         ? spellLimits.baseMaxByLevel[s.level]
         : (spellLimits.maxByLevel[s.level] || 0);
       if (baseCap <= 0) return false;
+      if (filterByClass && Number(s.level) > 0 && isSpellForCharacterClass(s, ch) && Number(s.level) > getMaxPreparableLevelForSpell(s, ch, spellLimits)) {
+        return false;
+      }
     }
     if (filterByClass && !isSpellForCharacterClass(s, ch) && !isAlreadySelected) return false;
     if (bSpellLvl !== 'all' && String(s.level) !== bSpellLvl) return false;
@@ -16982,22 +17860,30 @@ function renderBuilderSpellSearchResults(precomputedList) {
     const sLvl = Number(sp.level) || 0;
     const curForLvl = spellLimits.countsByLevel[sLvl] || 0;
     const capForLvl = spellLimits.maxByLevel[sLvl] || 0;
+    const maxForSp = getMaxPreparableLevelForSpell(sp, ch, spellLimits);
+    const classLvlBlocked = filterByClass && sLvl > 0 && isClassSp && sLvl > maxForSp;
     const lvlFull = curForLvl >= capForLvl;
     const totalFull = sLvl > 0 && spellLimits.currentLeveled >= spellLimits.maxLeveledTotal;
-    const isBlocked = !has && (lvlFull || totalFull);
+    const isBlocked = !has && (classLvlBlocked || lvlFull || totalFull);
+    const blockedReason = classLvlBlocked
+      ? `Max Lvl ${maxForSp} for class`
+      : (totalFull
+        ? `${spellLimits.modeLabel} full (${spellLimits.currentLeveled}/${spellLimits.maxLeveledTotal})`
+        : (lvlFull ? `${sLvl === 0 ? 'Cantrips' : 'Lvl ' + sLvl} full (${curForLvl}/${capForLvl})` : ''));
 
     return `
       <div class="ddb-card-alt p-2.5 text-left hover:border-[#c53131] text-xs transition-all ${expanded ? 'col-span-1 sm:col-span-2 border-[#c53131]/70 bg-[#1f242d]' : ''} ${has ? 'border-emerald-500/60 bg-emerald-950/20' : ''}">
         <div class="flex items-center justify-between gap-2">
-          <div onclick="toggleSpellExpand('${sp.key}', 'builder')" class="min-w-0 flex-1 cursor-pointer">
+          <button type="button" aria-expanded="${expanded}" onclick="toggleSpellExpand('${escJsAttr(sp.key)}', 'builder')" class="min-w-0 flex-1 text-left cursor-pointer bg-transparent border-0 p-0">
             <div class="flex items-center gap-1.5">
-              <span class="text-amber-400 font-bold">${expanded ? '&#x25B4;' : '&#x25BE;'}</span>
+              <span class="text-amber-400 font-bold" aria-hidden="true">${expanded ? '&#x25B4;' : '&#x25BE;'}</span>
               <span class="truncate font-bold text-white">${escHtml(sp.name)}</span>
               <span class="text-[10px] text-amber-400 shrink-0">(${sp.level === 0 ? 'Cantrip' : 'Lvl '+sp.level})</span>
             </div>
             <div class="text-[10px] text-slate-400 truncate mt-0.5">${escHtml(sp.school)} &bull; ${escHtml(sp.castingTime)} &bull; ${isClassSp ? `<span class="text-emerald-400">${escHtml((sp.classes || []).join(', '))}</span>` : escHtml((sp.classes || []).join(', '))}</div>
-          </div>
-          <button type="button" onclick="event.stopPropagation(); builderToggleSpell('${sp.key}')" class="px-2.5 py-1 rounded font-bold shrink-0 ${has ? 'bg-emerald-700 hover:bg-emerald-600 text-white' : (isBlocked ? 'bg-[#1a1e26] border border-[#2e3543] text-slate-500 cursor-not-allowed' : 'ddb-btn-primary')}" title="${has ? 'Click to remove spell' : (isBlocked ? (totalFull ? `Total ${spellLimits.modeLabel} limit reached (${spellLimits.currentLeveled}/${spellLimits.maxLeveledTotal})` : `${sLvl === 0 ? 'Cantrip' : 'Level ' + sLvl} limit reached (${curForLvl}/${capForLvl})`) : 'Add spell')}">${has ? 'Added' : (isBlocked ? (curForLvl > 0 ? `Max (${curForLvl}/${capForLvl})` : `Max (${spellLimits.currentLeveled}/${spellLimits.maxLeveledTotal})`) : '+ Add')}</button>
+            ${isBlocked && blockedReason ? `<div class="text-[10px] text-amber-300 font-semibold mt-0.5">${escHtml(blockedReason)}</div>` : ''}
+          </button>
+          <button type="button" onclick="event.stopPropagation(); builderToggleSpell('${escJsAttr(sp.key)}')" class="px-2.5 py-1 rounded font-bold shrink-0 ${has ? 'bg-emerald-700 hover:bg-emerald-600 text-white' : (isBlocked ? 'bg-[#1a1e26] border border-[#2e3543] text-slate-400 cursor-not-allowed' : 'ddb-btn-primary')}" title="${has ? 'Click to remove spell' : (isBlocked ? escHtml(blockedReason) : 'Add spell')}">${has ? 'Added' : (isBlocked ? (classLvlBlocked ? `Max L${maxForSp}` : (curForLvl > 0 ? `Max (${curForLvl}/${capForLvl})` : `Max (${spellLimits.currentLeveled}/${spellLimits.maxLeveledTotal})`)) : '+ Add')}</button>
         </div>
         ${expanded ? renderInlineSpellDetails(sp, { ctx: 'builder' }) : ''}
       </div>
@@ -17034,13 +17920,17 @@ function onBuilderRaceChange(newRaceKey) {
 
 function onBuilderClassChange(newClassKey) {
   const ch = state.builder.char;
-  ch.classKey = newClassKey;
+  const entries = getCharacterAllClassEntries(ch).map(e => ({
+    classKey: e.classKey, subclassKey: e.subclassKey, level: e.level, fightingStyle: e.fightingStyle
+  }));
   const cls = getClassObj(newClassKey);
-  ch.subclassKey = (cls && cls.subclasses && cls.subclasses[0]) ? cls.subclasses[0].key : '';
-  const validFs = getClassFightingStyleOptions(ch.classKey, ch.level, ch.subclassKey);
-  if (!validFs.some(f => f.key === ch.fightingStyle)) {
-    ch.fightingStyle = '';
+  entries[0].classKey = newClassKey;
+  entries[0].subclassKey = (cls && cls.subclasses && cls.subclasses[0]) ? cls.subclasses[0].key : '';
+  const validFs = getClassFightingStyleOptions(entries[0].classKey, entries[0].level, entries[0].subclassKey);
+  if (!validFs.some(f => f.key === entries[0].fightingStyle)) {
+    entries[0].fightingStyle = '';
   }
+  applyCharacterClassesArray(ch, entries);
   if (!state.builder.isEdit && cls) {
     ch.currency.gp = cls.startingGold || 100;
   }
@@ -17193,9 +18083,14 @@ function builderAddItem(itemName) {
 function builderToggleSpell(spellKey) {
   const ch = state.builder.char;
   ch.spells = ch.spells || [];
+  ch.spellSources = (ch.spellSources && typeof ch.spellSources === 'object') ? ch.spellSources : {};
   const idx = ch.spells.indexOf(spellKey);
   if (idx >= 0) {
     ch.spells.splice(idx, 1);
+    delete ch.spellSources[spellKey];
+    if (ch.reviewFlags && Array.isArray(ch.reviewFlags.spells)) {
+      ch.reviewFlags.spells = ch.reviewFlags.spells.filter(k => k !== spellKey);
+    }
     renderApp();
     return;
   }
@@ -17206,9 +18101,16 @@ function builderToggleSpell(spellKey) {
   const baseCapForLvl = (lim.baseMaxByLevel && lim.baseMaxByLevel[sLvl] !== undefined) ? lim.baseMaxByLevel[sLvl] : (lim.maxByLevel[sLvl] || 0);
   const capForLvl = lim.maxByLevel[sLvl] || 0;
   const curForLvl = lim.countsByLevel[sLvl] || 0;
+  const showAll = Boolean(state.builder && state.builder.showAllClassSpells);
+  const maxForSp = getMaxPreparableLevelForSpell(sp, ch, lim);
 
   if (!lim.canCast || baseCapForLvl <= 0) {
     showStatusToast(sLvl === 0 ? `Cannot learn cantrips at Level ${ch.level}.` : `Level ${sLvl} spells are not unlocked at Character Level ${ch.level}.`);
+    return;
+  }
+  if (!showAll && sLvl > 0 && isSpellForCharacterClass(sp, ch) && sLvl > maxForSp) {
+    const spClsLabel = (sp.classes || []).join(' / ') || 'your class';
+    showStatusToast(`Level ${sLvl} ${sp.name} exceeds your preparable spell level for ${spClsLabel} (max Level ${maxForSp}).`);
     return;
   }
   if (sLvl > 0 && lim.currentLeveled >= lim.maxLeveledTotal) {
@@ -17221,6 +18123,17 @@ function builderToggleSpell(spellKey) {
   }
 
   ch.spells.push(spellKey);
+  const spClasses = (sp.classes || []).map(c => String(c || '').toLowerCase());
+  const ownerEntry = getCharacterAllClassEntries(ch).find(e => {
+    const cName = String((getClassObj(e.classKey) || {}).name || e.classKey).toLowerCase();
+    const maxForEnt = (lim.maxSpellLevelByClassName && lim.maxSpellLevelByClassName[cName] !== undefined)
+      ? lim.maxSpellLevelByClassName[cName]
+      : -1;
+    return spClasses.includes(cName) && sLvl <= maxForEnt;
+  });
+  if (ownerEntry) {
+    ch.spellSources[spellKey] = ownerEntry.classKey;
+  }
   renderApp();
 }
 
@@ -18510,7 +19423,20 @@ function renderCharacterSheetView(ch, opts) {
       </div>
     `;
   } else if (secId === 'actions') {
-    const baseAttacksPerAction = (cls.attacksPerAction && (Number(ch.level) >= 20 && cls.attacksPerAction['20'] ? 4 : (Number(ch.level) >= 11 && cls.attacksPerAction['11'] ? 3 : (Number(ch.level) >= 5 && cls.attacksPerAction['5'] ? 2 : 1)))) || (ch.subclassKey === 'college-of-valor' && ch.level >= 6 ? 2 : (ch.subclassKey === 'college-of-swords' && ch.level >= 6 ? 2 : (ch.subclassKey === 'bladesinging' && ch.level >= 6 ? 2 : 1)));
+    const baseAttacksPerAction = getCharacterAllClassEntries(ch).reduce((best, ent) => {
+      const eCls = getClassObj(ent.classKey);
+      const eLvl = Number(ent.level) || 1;
+      let n = 1;
+      if (eCls && eCls.attacksPerAction) {
+        if (eLvl >= 20 && eCls.attacksPerAction['20']) n = 4;
+        else if (eLvl >= 11 && eCls.attacksPerAction['11']) n = 3;
+        else if (eLvl >= 5 && eCls.attacksPerAction['5']) n = 2;
+      }
+      if ((ent.subclassKey === 'college-of-valor' || ent.subclassKey === 'college-of-swords' || ent.subclassKey === 'bladesinging') && eLvl >= 6) {
+        n = Math.max(n, 2);
+      }
+      return Math.max(best, n);
+    }, 1);
     const hasteExtraAttacks = getActiveSpellCombatEffects(ch).reduce((acc, e) => acc + (Number(e.extraAttack) || 0), 0);
     const attacksPerAction = (ch.customExtraAttacks !== null && ch.customExtraAttacks !== undefined) ? (Number(ch.customExtraAttacks) + hasteExtraAttacks) : (baseAttacksPerAction + hasteExtraAttacks);
     const equippedWeapons = (ch.inventory || []).filter(i => {
@@ -18783,8 +19709,8 @@ function renderCharacterSheetView(ch, opts) {
               const dmgMagic = (wActive ? wMech.weaponDamageBonus : 0) + bowBonus;
               const extraMagicDice = wActive ? (wMech.extraDamageDice || '') : '';
               const isTwoHanded = props.some(p => p.toLowerCase().includes('two-handed'));
-              const fsHitBonus = (ch.fightingStyle === 'archery' && isRanged) ? 2 : 0;
-              const fsDmgBonus = (ch.fightingStyle === 'dueling' && !isRanged && !isTwoHanded && equippedWeapons.length === 1) ? 2 : 0;
+              const fsHitBonus = (hasCharacterFightingStyle(ch, 'archery') && isRanged) ? 2 : 0;
+              const fsDmgBonus = (hasCharacterFightingStyle(ch, 'dueling') && !isRanged && !isTwoHanded && equippedWeapons.length === 1) ? 2 : 0;
               const wSpellInfo = getWeaponApplicableSpellEffects(ch, w, isRanged);
               const toHit = abMod + prof + hitMagic + fsHitBonus + wSpellInfo.flatHitBonus;
               const dmgDie = w.damage || comp.damage || '1d8';
@@ -19332,7 +20258,7 @@ function renderCharacterSheetView(ch, opts) {
               <button type="button" onclick="openSubclassPickerModal('${ch.id}')" class="px-2 py-0.5 rounded bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-[10px] font-bold text-emerald-300" title="Choose ${escHtml(cls.subclassTitle)}">
                 ${sc ? escHtml(formatCleanName(sc.name)) : 'Choose ' + escHtml(cls.subclassTitle)}
               </button>
-              ${getClassFightingStyleOptions(ch.classKey, ch.level, ch.subclassKey).length > 0 ? `
+              ${getClassFightingStyleOptions(ch.classKey, (getCharacterAllClassEntries(ch)[0] || {}).level || ch.level, ch.subclassKey).length > 0 ? `
                 <button type="button" onclick="openFightingStyleModal('${ch.id}')" class="px-2 py-0.5 rounded bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-[10px] font-bold text-amber-300" title="Choose Fighting Style">
                   ${activeFsObj ? escHtml(formatCleanName(activeFsObj.name)) : 'Fighting Style'}
                 </button>
@@ -19857,13 +20783,17 @@ function openSubclassPickerModal(charId) {
 function setCharSubclass(charId, subclassKey) {
   const ch = state.characters.find(x => x.id === charId);
   if (!ch) return;
-  ch.subclassKey = subclassKey;
+  const entries = getCharacterAllClassEntries(ch).map((e, i) => (
+    i === 0 ? { classKey: e.classKey, subclassKey, level: e.level, fightingStyle: e.fightingStyle } : { classKey: e.classKey, subclassKey: e.subclassKey, level: e.level, fightingStyle: e.fightingStyle }
+  ));
+  const primaryLvl = entries[0].level;
   const cls = getClassObj(ch.classKey);
   const sc = getSubclassObj(cls, subclassKey);
-  const validFs = getClassFightingStyleOptions(ch.classKey, ch.level, ch.subclassKey);
-  if (!validFs.some(f => f.key === ch.fightingStyle)) {
-    ch.fightingStyle = '';
+  const validFs = getClassFightingStyleOptions(entries[0].classKey, primaryLvl, subclassKey);
+  if (!validFs.some(f => f.key === entries[0].fightingStyle)) {
+    entries[0].fightingStyle = '';
   }
+  applyCharacterClassesArray(ch, entries);
   state.openSheetDrawer = null;
   saveCharacters();
   showStatusToast(`Updated ${cls.subclassTitle} to ${sc ? sc.name : subclassKey}!`);
@@ -19991,7 +20921,8 @@ function getHitDiceInfo(ch) {
   const hasPeriapt = (ch.inventory || []).some(i => i.equipped && i.attuned && String(i.name || '').toLowerCase().includes('periapt of wound closure'));
   const isVerdan = ch.raceKey === 'verdan';
   const lvl = Number(ch.level) || 1;
-  const songOfRestDie = (ch.classKey === 'bard' && lvl >= 2) ? (lvl >= 17 ? 12 : (lvl >= 13 ? 10 : (lvl >= 9 ? 8 : 6))) : 0;
+  const bardLvl = getCharClassLevel(ch, 'bard');
+  const songOfRestDie = bardLvl >= 2 ? (bardLvl >= 17 ? 12 : (bardLvl >= 13 ? 10 : (bardLvl >= 9 ? 8 : 6))) : 0;
   return {
     max,
     used,
@@ -20009,6 +20940,15 @@ function getHitDiceInfo(ch) {
   };
 }
 
+function syncHitDiceUsedMap(ch, hdInfo) {
+  const map = {};
+  (hdInfo.pools || []).forEach(p => {
+    map[String(p.dieSides)] = Math.max(0, Math.min(p.max, Number(p.used) || 0));
+  });
+  ch.hitDiceUsedByDie = map;
+  ch.hitDiceUsed = Object.values(map).reduce((s, v) => s + v, 0);
+}
+
 function openShortRestDrawer(charId) {
   const ch = state.characters.find(x => x.id === charId);
   if (!ch) return;
@@ -20019,6 +20959,8 @@ function openShortRestDrawer(charId) {
   }
   const hd = getHitDiceInfo(ch);
   const missingHp = Math.max(0, (Number(ch.maxHp) || 0) - (Number(ch.currentHp) || 0));
+  const firstPool = (hd.pools && hd.pools.find(p => p.remaining > 0)) || (hd.pools && hd.pools[0]);
+  if (firstPool) state.shortRestDieSides = firstPool.dieSides;
   state.shortRestDiceCount = (missingHp > 0 && hd.remaining > 0) ? 1 : 0;
   state.openSheetDrawer = 'shortRest';
   renderApp();
@@ -20028,38 +20970,54 @@ function setShortRestDiceCount(charId, val) {
   const ch = state.characters.find(x => x.id === charId);
   if (!ch) return;
   const hd = getHitDiceInfo(ch);
+  const targetSides = Number(state.shortRestDieSides);
+  const activePool = (hd.pools && hd.pools.find(p => p.dieSides === targetSides)) || { remaining: hd.remaining };
   const parsed = parseInt(val, 10);
-  state.shortRestDiceCount = Math.max(0, Math.min(hd.remaining, isNaN(parsed) ? 0 : parsed));
+  state.shortRestDiceCount = Math.max(0, Math.min(activePool.remaining, isNaN(parsed) ? 0 : parsed));
   renderApp();
 }
 
-function adjustHitDiceUsed(charId, deltaUsed) {
+function adjustHitDiceUsed(charId, deltaUsed, optDieSides) {
   const ch = state.characters.find(x => x.id === charId);
   if (!ch) return;
   const hd = getHitDiceInfo(ch);
-  ch.hitDiceUsed = Math.max(0, Math.min(hd.max, hd.used + (Number(deltaUsed) || 0)));
+  const delta = Number(deltaUsed) || 0;
+  const targetSides = Number(optDieSides || state.shortRestDieSides) || hd.dieSides;
+  const pool = hd.pools.find(p => p.dieSides === targetSides) || hd.pools[0];
+  if (pool) {
+    pool.used = Math.max(0, Math.min(pool.max, pool.used + delta));
+    pool.remaining = Math.max(0, pool.max - pool.used);
+    syncHitDiceUsedMap(ch, hd);
+  } else {
+    ch.hitDiceUsed = Math.max(0, Math.min(hd.max, hd.used + delta));
+  }
   const updated = getHitDiceInfo(ch);
   state.shortRestDiceCount = Math.max(0, Math.min(updated.remaining, Number(state.shortRestDiceCount) || 0));
   saveCharacters();
   renderApp();
 }
 
-function rollHitDiceForChar(ch, count, includeRestBonuses) {
+function rollHitDiceForChar(ch, count, includeRestBonuses, optDieSides) {
   const hd = getHitDiceInfo(ch);
-  const spendCount = Math.max(0, Math.min(hd.remaining, Number(count) || 0));
+  const targetSides = Number(optDieSides || state.shortRestDieSides);
+  const pool = (hd.pools && hd.pools.find(p => p.dieSides === targetSides && p.remaining > 0))
+    || (hd.pools && hd.pools.find(p => p.remaining > 0))
+    || { dieSides: hd.dieSides, max: hd.max, used: hd.used, remaining: hd.remaining };
+  const useDieSides = pool.dieSides;
+  const spendCount = Math.max(0, Math.min(pool.remaining, Number(count) || 0));
   if (spendCount <= 0) {
-    return { spent: 0, totalHealed: 0, actualHealed: 0, formula: '0 Hit Dice spent', rolls: [] };
+    return { spent: 0, dieSides: useDieSides, totalHealed: 0, actualHealed: 0, formula: '0 Hit Dice spent', rolls: [] };
   }
   const dieBreakdowns = [];
   const rawRolls = [];
   let totalHealed = 0;
 
   for (let i = 0; i < spendCount; i++) {
-    let r = Math.floor(Math.random() * hd.dieSides) + 1;
+    let r = Math.floor(Math.random() * useDieSides) + 1;
     let verdanRerollNote = '';
     if (hd.isVerdan && (r === 1 || r === 2)) {
       const firstR = r;
-      r = Math.floor(Math.random() * hd.dieSides) + 1;
+      r = Math.floor(Math.random() * useDieSides) + 1;
       verdanRerollNote = ` [Verdan ${firstR}->${r}]`;
     }
     rawRolls.push(r);
@@ -20089,15 +21047,17 @@ function rollHitDiceForChar(ch, count, includeRestBonuses) {
     }
   }
 
-  ch.hitDiceUsed = Math.min(hd.max, hd.used + spendCount);
+  pool.used = Math.min(pool.max, pool.used + spendCount);
+  pool.remaining = Math.max(0, pool.max - pool.used);
+  syncHitDiceUsedMap(ch, hd);
   const prevHp = Number(ch.currentHp) || 0;
   ch.currentHp = Math.min(ch.maxHp, prevHp + totalHealed);
   const actualHealed = ch.currentHp - prevHp;
 
-  const formula = `${spendCount}d${hd.dieSides} (${dieBreakdowns.join(', ')})${bonusNotes.length ? ' ' + bonusNotes.join(' ') : ''}`;
+  const formula = `${spendCount}d${useDieSides} (${dieBreakdowns.join(', ')})${bonusNotes.length ? ' ' + bonusNotes.join(' ') : ''}`;
   const toast = document.getElementById('roll-toast');
   if (toast) {
-    document.getElementById('roll-toast-label').textContent = `Hit Dice Healing (${ hd.max - ch.hitDiceUsed }/${hd.max}d${hd.dieSides} Left)`;
+    document.getElementById('roll-toast-label').textContent = `Hit Dice Healing (${pool.remaining}/${pool.max}d${useDieSides} Left)`;
     document.getElementById('roll-toast-title').textContent = `${ch.name} • Short Rest Hit Dice`;
     document.getElementById('roll-toast-Formula').textContent = formula;
     updateRollToastActionsHtml(`${ch.name} • Short Rest Hit Dice`, formula, `+${totalHealed} HP`);
@@ -20112,28 +21072,29 @@ function rollHitDiceForChar(ch, count, includeRestBonuses) {
   recordRollLogEntry({
     charName: ch.name || 'Hero',
     title: 'Short Rest Hit Dice',
-    label: `Hit Dice Healing (${hd.max - ch.hitDiceUsed}/${hd.max}d${hd.dieSides} Left)`,
+    label: `Hit Dice Healing (${pool.remaining}/${pool.max}d${useDieSides} Left)`,
     formula,
     total: `+${totalHealed} HP`,
     tone: 'crit'
   });
 
-  return { spent: spendCount, totalHealed, actualHealed, formula, rolls: rawRolls };
+  return { spent: spendCount, dieSides: useDieSides, totalHealed, actualHealed, formula, rolls: rawRolls };
 }
 
-function spendSingleHitDieNow(charId) {
+function spendSingleHitDieNow(charId, optDieSides) {
   const ch = state.characters.find(x => x.id === charId);
   if (!ch) return;
   const hd = getHitDiceInfo(ch);
   if (hd.remaining <= 0) {
-    showStatusToast(`No Hit Dice remaining (${hd.remaining}/${hd.max}d${hd.dieSides})! Take a Long Rest to recover Hit Dice.`);
+    showStatusToast(`No Hit Dice remaining! Take a Long Rest to recover Hit Dice.`);
     return;
   }
-  const res = rollHitDiceForChar(ch, 1, false);
+  const res = rollHitDiceForChar(ch, 1, false, optDieSides);
   const updated = getHitDiceInfo(ch);
   state.shortRestDiceCount = Math.min(state.shortRestDiceCount || 0, updated.remaining);
   saveCharacters();
-  showStatusToast(`Spent 1d${hd.dieSides} and healed +${res.totalHealed} HP (${ch.currentHp}/${ch.maxHp} HP • ${updated.remaining}/${updated.max}d${updated.dieSides} left)!`);
+  const usedPool = updated.pools.find(p => p.dieSides === res.dieSides) || updated;
+  showStatusToast(`Spent 1d${res.dieSides} and healed +${res.totalHealed} HP (${ch.currentHp}/${ch.maxHp} HP • ${usedPool.remaining}/${usedPool.max}d${res.dieSides} left)!`);
   renderApp();
 }
 
@@ -20146,15 +21107,20 @@ function completeShortRest(charId, explicitDiceCount) {
     : parseInt(state.shortRestDiceCount, 10);
   const diceToSpend = Math.max(0, Math.min(hd.remaining, isNaN(requestedDice) ? 0 : requestedDice));
 
-  let healResult = { spent: 0, totalHealed: 0, actualHealed: 0 };
+  let healResult = { spent: 0, dieSides: hd.dieSides, totalHealed: 0, actualHealed: 0 };
   if (diceToSpend > 0) {
-    healResult = rollHitDiceForChar(ch, diceToSpend, true);
+    healResult = rollHitDiceForChar(ch, diceToSpend, true, state.shortRestDieSides);
   }
 
   const trackers = computeFeatureResourceTrackers(ch);
   ch.featureUses = ch.featureUses || {};
-  if (ch.classKey === 'warlock') {
-    ch.slotsUsed = [0,0,0,0,0,0,0,0,0];
+  const slotDetails = getCharacterSpellSlotDetails(ch);
+  if (slotDetails.pactSlotCount > 0) {
+    if (slotDetails.isMulticlassSlots) {
+      ch.pactSlotsUsed = 0;
+    } else {
+      ch.slotsUsed = [0,0,0,0,0,0,0,0,0];
+    }
   }
   trackers.forEach(tr => {
     if (tr.recharge === 'short') {
@@ -20165,7 +21131,7 @@ function completeShortRest(charId, explicitDiceCount) {
       }
     }
   });
-  if (ch.classKey === 'sorcerer' && Number(ch.level) >= 20 && ch.featureUses['sorc-sorcery-points']) {
+  if (getCharClassLevel(ch, 'sorcerer') >= 20 && ch.featureUses['sorc-sorcery-points']) {
     ch.featureUses['sorc-sorcery-points'] = Math.max(0, ch.featureUses['sorc-sorcery-points'] - 4);
   }
 
@@ -20174,10 +21140,12 @@ function completeShortRest(charId, explicitDiceCount) {
   state.shortRestDiceCount = Math.min(1, updatedHd.remaining);
   saveCharacters();
 
+  const poolSummary = updatedHd.pools.map(p => `${p.remaining}/${p.max}d${p.dieSides}`).join(' + ');
+  const pactNote = (slotDetails.pactSlotCount > 0 && slotDetails.isMulticlassSlots) ? ', Pact Magic slots' : '';
   if (healResult.spent > 0) {
-    showStatusToast(`${ch.name} finished a Short Rest: spent ${healResult.spent}d${hd.dieSides} (+${healResult.totalHealed} HP -> ${ch.currentHp}/${ch.maxHp} HP, ${updatedHd.remaining}/${updatedHd.max}d${updatedHd.dieSides} left) & recharged Short Rest features!`);
+    showStatusToast(`${ch.name} finished a Short Rest: spent ${healResult.spent}d${healResult.dieSides} (+${healResult.totalHealed} HP -> ${ch.currentHp}/${ch.maxHp} HP, ${poolSummary} left) & recharged Short Rest features${pactNote}!`);
   } else {
-    showStatusToast(`${ch.name} finished a Short Rest (0 Hit Dice spent • ${updatedHd.remaining}/${updatedHd.max}d${updatedHd.dieSides} left • Short Rest features recharged)!`);
+    showStatusToast(`${ch.name} finished a Short Rest (0 Hit Dice spent • ${poolSummary} left • Short Rest features${pactNote} recharged)!`);
   }
   renderApp();
 }
@@ -20191,6 +21159,7 @@ function takeRest(charId, type, optionalShortRestDice) {
     ch.currentHp = ch.maxHp;
     ch.tempHp = 0;
     ch.slotsUsed = [0,0,0,0,0,0,0,0,0];
+    ch.pactSlotsUsed = 0;
     ch.activeSpellEffects = {};
     ch.activeToggles = {};
     trackers.forEach(tr => {
@@ -20202,25 +21171,33 @@ function takeRest(charId, type, optionalShortRestDice) {
         }
       }
     });
-    if (ch.classKey === 'wizard' && ch.subclassKey === 'school-of-divination' && Number(ch.level) >= 2) {
-      const pCount = Number(ch.level) >= 14 ? 3 : 2;
+    const divWizLvl = getCharClassLevel(ch, 'wizard', 'school-of-divination');
+    if (divWizLvl >= 2) {
+      const pCount = divWizLvl >= 14 ? 3 : 2;
       ch.portentRolls = Array.from({ length: pCount }, () => ({ val: Math.floor(Math.random() * 20) + 1, used: false }));
     }
-    if (ch.classKey === 'sorcerer' && Number(ch.level) >= 20) {
+    if (getCharClassLevel(ch, 'sorcerer') >= 20) {
       ch.featureUses['sorc-sorcery-points'] = 0;
     }
-    // Restore spent Hit Dice up to half of total Hit Dice (minimum of 1 die)
+    // Restore spent Hit Dice up to half of total Hit Dice (minimum of 1 die), largest dice first
     const hd = getHitDiceInfo(ch);
-    const prevUsed = hd.used;
-    const regainMax = hd.longRestRecovery; // Math.max(1, Math.floor(hd.max / 2))
-    ch.hitDiceUsed = Math.max(0, prevUsed - regainMax);
-    const actualRegained = prevUsed - ch.hitDiceUsed;
-    const newRemaining = hd.max - ch.hitDiceUsed;
+    let toRegain = hd.longRestRecovery;
+    let actualRegained = 0;
+    hd.pools.forEach(p => {
+      if (toRegain <= 0 || p.used <= 0) return;
+      const take = Math.min(p.used, toRegain);
+      p.used -= take;
+      p.remaining += take;
+      toRegain -= take;
+      actualRegained += take;
+    });
+    syncHitDiceUsedMap(ch, hd);
+    const poolSummary = hd.pools.map(p => `${p.remaining}/${p.max}d${p.dieSides}`).join(' + ');
     if (state.openSheetDrawer === 'shortRest') {
       state.openSheetDrawer = null;
     }
     saveCharacters();
-    showStatusToast(`${ch.name} completed a Long Rest! Restored full HP (${ch.maxHp}), Spell Slots, Features & ${actualRegained > 0 ? `+${actualRegained} Hit ${actualRegained === 1 ? 'Die' : 'Dice'} (${newRemaining}/${hd.max}d${hd.dieSides} available)` : `Hit Dice (${newRemaining}/${hd.max}d${hd.dieSides} available)`}!`);
+    showStatusToast(`${ch.name} completed a Long Rest! Restored full HP (${ch.maxHp}), Spell Slots, Features & ${actualRegained > 0 ? `+${actualRegained} Hit ${actualRegained === 1 ? 'Die' : 'Dice'} (${poolSummary})` : `Hit Dice (${poolSummary})`}!`);
     renderApp();
   } else {
     completeShortRest(charId, optionalShortRestDice !== undefined ? optionalShortRestDice : state.shortRestDiceCount);
@@ -21007,6 +21984,26 @@ function renderSheetSpellsResultsListHtml(ch) {
 
   return `
     ${sheetFuzzyBannerHtml}
+    ${(() => {
+      const sd = getCharacterSpellSlotDetails(ch);
+      if (!(sd.pactSlotCount > 0 && sd.isMulticlassSlots)) return '';
+      const pUsed = Math.max(0, Math.min(sd.pactSlotCount, Number(ch.pactSlotsUsed) || 0));
+      return `
+        <div class="ddb-card px-4 py-2.5 border-l-2 border-l-purple-400 flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-2 flex-wrap">
+            <span class="text-xs font-extrabold uppercase tracking-wider text-purple-300">Pact Magic Slots (Level ${sd.pactSlotLevel})</span>
+            <span class="px-2 py-0.5 rounded bg-purple-950/70 border border-purple-500/40 text-[10px] font-bold text-purple-200">Short Rest</span>
+          </div>
+          <div class="flex items-center gap-1.5">
+            <span class="text-[11px] text-slate-400 mr-1 ui-num">${sd.pactSlotCount - pUsed}/${sd.pactSlotCount} Left</span>
+            ${Array.from({ length: sd.pactSlotCount }, (_, sIdx) => {
+              const isChecked = sIdx < pUsed;
+              return `<button type="button" onclick="togglePactSpellSlot('${escJsAttr(ch.id)}', ${sIdx})" aria-label="Pact Magic Level ${sd.pactSlotLevel} slot ${sIdx + 1} (${isChecked ? 'used' : 'available'})" class="ui-slot-pip rounded border ${isChecked ? 'bg-purple-600 border-purple-300' : 'bg-[#14171f] border-purple-400/70'} flex items-center justify-center text-[11px] text-white font-bold">${isChecked ? '×' : ''}</button>`;
+            }).join('')}
+          </div>
+        </div>
+      `;
+    })()}
     ${renderMagicItemSpellsSectionHtml(ch, filteredItemSpells, magicBenefits, spellDc, spellAttack)}
     ${(Object.keys(groupedByLevel).length === 0 && filteredItemSpells.length === 0) ? `<div class="ddb-card p-6 text-center text-xs text-slate-400">No spells in this view. Equip/attune a spellcasting Magic Item or tap "+ Spells" / "Manage Spells" above to add spells from the Compendium.</div>` : Object.keys(groupedByLevel).sort((a,b)=>Number(a)-Number(b)).map(lvlStr => {
       const lvl = Number(lvlStr);
@@ -21847,6 +22844,15 @@ function toggleSpellSlot(charId, levelIdx, slotIdx) {
   ch.slotsUsed = ch.slotsUsed || [0,0,0,0,0,0,0,0,0];
   const cur = ch.slotsUsed[levelIdx] || 0;
   ch.slotsUsed[levelIdx] = (slotIdx < cur) ? slotIdx : slotIdx + 1;
+  saveCharacters();
+  renderApp();
+}
+
+function togglePactSpellSlot(charId, slotIdx) {
+  const ch = state.characters.find(x => x.id === charId);
+  if (!ch) return;
+  const cur = Number(ch.pactSlotsUsed) || 0;
+  ch.pactSlotsUsed = (slotIdx < cur) ? slotIdx : slotIdx + 1;
   saveCharacters();
   renderApp();
 }
@@ -25271,6 +26277,29 @@ const __HESAVI_GLOBALS = {
   cancelClearPartyDiceFeed,
   confirmClearPartyDiceFeed,
   onCampaignDiceFeedUpdated,
+  applyCharacterClassesArray,
+  checkMulticlassPrerequisites,
+  clearBuilderReviewFlags,
+  flagInvalidSelectionsForReview,
+  getAllMulticlassPrereqWarnings,
+  getCharacterAllFightingStyleKeys,
+  getCharacterClassBudget,
+  getCharacterSpellSlotDetails,
+  getLevelUpPreviewData,
+  getMaxPreparableLevelForSpell,
+  getSingleClassSpellLimits,
+  getSpellcastingAbilityForClassEntry,
+  hasCharacterFightingStyle,
+  makeBuilderStartingClass,
+  setCharClassEntryFightingStyle,
+  sheetModalAddClass,
+  sheetModalAdjustClassLevel,
+  sheetModalApplyGuidedLevelUp,
+  sheetModalRemoveClass,
+  sheetModalSetClassSubclass,
+  sheetModalToggleMulticlassOverride,
+  syncHitDiceUsedMap,
+  togglePactSpellSlot,
 };
 Object.assign(globalThis, __HESAVI_GLOBALS);
 

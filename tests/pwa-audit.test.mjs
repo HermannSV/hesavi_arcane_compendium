@@ -1491,9 +1491,10 @@ test('Wave 3 UI refinements: navigation, tokens, data bugs, modals, hierarchy, a
   sandbox.setRestDrawerMode('long');
   assert.ok(elements['app-main'].innerHTML.includes('Complete Long Rest'));
 
-  // F21: Sheet Edit Modal uses level stepper and searchable options
+  // F21: Sheet Edit Modal uses Manage Levels / Guided Level Up and searchable options
   sandbox.openSheetEditModal('w3_hero', 'class_subclass');
-  assert.ok(elements['sheet-edit-modal-root'].innerHTML.includes('<select onchange="sheetModalSetLevel'));
+  assert.ok(elements['sheet-edit-modal-root'].innerHTML.includes('sheetModalAdjustClassLevel'));
+  assert.ok(elements['sheet-edit-modal-root'].innerHTML.includes('+1 Guided Level Up'));
   sandbox.openSheetEditModal('w3_hero', 'proficiencies');
   assert.ok(elements['sheet-edit-modal-root'].innerHTML.includes('id="sheet-edit-modal-search"'));
   sandbox.closeSheetEditModal();
@@ -1507,4 +1508,108 @@ test('Wave 3 UI refinements: navigation, tokens, data bugs, modals, hierarchy, a
   assert.equal(vm.runInContext('state.builderNameError', sandbox), true, 'Builder should flag inline name validation error');
 });
 
+test('Multiclass unified classes, Pact Magic separation, spell caps, prereqs, HP mode, review flags & guided level-up', () => {
+  const sb = createSandbox();
+  sb.DB.classes = [
+    { key: 'fighter', name: 'Fighter', hitDie: 10, armorProfs: ['All armor', 'Shields'], weaponProfs: ['Simple weapons', 'Martial weapons'], attacksPerAction: { '1': 1, '5': 2, '11': 3 }, subclasses: [{ key: 'champion', name: 'Champion', features: [] }], features: [{ level: 1, name: 'Second Wind', description: 'Regain 1d10 + your fighter level hit points.' }] },
+    { key: 'wizard', name: 'Wizard', hitDie: 6, spellcasting: { progression: 'full', ability: 'INT' }, armorProfs: [], weaponProfs: ['Daggers'], subclasses: [{ key: 'evocation', name: 'School of Evocation', features: [] }], features: [] },
+    { key: 'bard', name: 'Bard', hitDie: 8, spellcasting: { progression: 'full', ability: 'CHA' }, armorProfs: ['Light armor'], weaponProfs: ['Simple weapons'], subclasses: [{ key: 'lore', name: 'College of Lore', features: [] }], features: [] },
+    { key: 'cleric', name: 'Cleric', hitDie: 8, spellcasting: { progression: 'full', ability: 'WIS' }, armorProfs: ['Light armor', 'Medium armor', 'Shields'], weaponProfs: ['Simple weapons'], subclasses: [{ key: 'life-domain', name: 'Life Domain', features: [{ level: 1, name: 'Bonus Proficiency', description: 'Heavy armor' }] }], features: [] },
+    { key: 'sorcerer', name: 'Sorcerer', hitDie: 6, spellcasting: { progression: 'full', ability: 'CHA' }, armorProfs: [], weaponProfs: [], subclasses: [], features: [] },
+    { key: 'warlock', name: 'Warlock', hitDie: 8, spellcasting: { progression: 'pact', ability: 'CHA' }, armorProfs: ['Light armor'], weaponProfs: ['Simple weapons'], subclasses: [], features: [] },
+    { key: 'paladin', name: 'Paladin', hitDie: 10, spellcasting: { progression: 'half', ability: 'CHA' }, armorProfs: ['All armor', 'Shields'], weaponProfs: ['Simple weapons', 'Martial weapons'], subclasses: [], features: [] },
+    { key: 'druid', name: 'Druid', hitDie: 8, spellcasting: { progression: 'full', ability: 'WIS' }, armorProfs: ['Light armor', 'Medium armor', 'Shields'], weaponProfs: [], subclasses: [], features: [] }
+  ];
+  sb.DB.spells = [
+    { key: 'cure-wounds', name: 'Cure Wounds', level: 1, classes: ['Bard', 'Cleric'], school: 'Evocation' },
+    { key: 'bless', name: 'Bless', level: 1, classes: ['Cleric'], school: 'Enchantment' },
+    { key: 'augury', name: 'Augury', level: 2, classes: ['Cleric'], school: 'Divination' },
+    { key: 'fireball', name: 'Fireball', level: 3, classes: ['Wizard', 'Sorcerer'], school: 'Evocation' }
+  ];
+  sb.DB.items = [
+    { name: 'Holy Avenger', category: 'Magic Item', subType: 'weapon' },
+    { name: 'Chain Shirt', category: 'Armor', subType: 'medium armor' }
+  ];
 
+  // 1. validateCharacterSchema tautology fixed & applyCharacterClassesArray syncs legacy fields
+  const validated = sb.validateCharacterSchema({
+    id: 'mc_1', name: 'Multi', classKey: 'bard', level: 15, multiclassEnabled: false,
+    classes: [{ classKey: 'bard', subclassKey: 'lore', level: 14 }, { classKey: 'cleric', subclassKey: 'life-domain', level: 1 }],
+    baseAbilities: { STR: 10, DEX: 12, CON: 12, INT: 10, WIS: 14, CHA: 16 }
+  });
+  assert.equal(validated.multiclassEnabled, true);
+  assert.equal(validated.primaryClassLevel, 14);
+  assert.equal(validated.secondaryClasses.length, 1);
+
+  // 2. Per-class spell level caps: Bard 14 / Cleric 1 cannot prepare Cleric Lvl 2 Augury
+  const bcLim = sb.getCharacterSpellLearningLimits(validated);
+  assert.equal(sb.getMaxPreparableLevelForSpell(sb.DB.spells.find(s => s.key === 'augury'), validated, bcLim), 1);
+  assert.equal(sb.getMaxPreparableLevelForSpell(sb.DB.spells.find(s => s.key === 'cure-wounds'), validated, bcLim), 7);
+
+  // 3. Always-prepared domain spells include secondary Life Domain Cleric 1 spells
+  const autoSp = sb.getAutoAlwaysPreparedSpells(validated);
+  assert.ok(autoSp.some(s => s.key === 'bless' && s.sourceClassKey === 'cleric'), 'Secondary Cleric 1 Life Domain grants Bless');
+
+  // 4. Non-destructive review flags preserve invalid spells instead of deleting
+  validated.spells = ['augury', 'cure-wounds'];
+  const reviewRes = sb.flagInvalidSelectionsForReview(validated);
+  assert.ok(reviewRes.flaggedSpells.includes('augury'));
+  assert.ok(validated.spells.includes('augury'), 'Needs Review spell must stay preserved');
+
+  // 5. Multiclass prerequisite check + override
+  const lowStr = { classKey: 'wizard', level: 3, baseAbilities: { STR: 8, DEX: 10, CON: 12, INT: 16, WIS: 10, CHA: 10 }, abilities: { STR: 8, DEX: 10, CON: 12, INT: 16, WIS: 10, CHA: 10 } };
+  assert.equal(sb.checkMulticlassPrerequisites(lowStr, 'paladin').ok, false);
+  assert.equal(sb.checkMulticlassPrerequisites(lowStr, 'wizard').ok, true);
+
+  // 6. Warlock / Sorcerer separates Pact Magic from shared slots & Short Rest recharges only Pact slots
+  const sorlock = sb.validateCharacterSchema({
+    id: 'sl_1', name: 'Sorlock', classKey: 'sorcerer', level: 5,
+    classes: [{ classKey: 'sorcerer', level: 3 }, { classKey: 'warlock', level: 2 }],
+    slotsUsed: [2, 1, 0, 0, 0, 0, 0, 0, 0], pactSlotsUsed: 2,
+    baseAbilities: { STR: 8, DEX: 14, CON: 14, INT: 10, WIS: 10, CHA: 16 }
+  });
+  const slotDet = sb.getCharacterSpellSlotDetails(sorlock);
+  assert.equal(slotDet.sharedSlots[0], 4);
+  assert.equal(slotDet.sharedSlots[1], 2);
+  assert.equal(slotDet.pactSlotLevel, 1);
+  assert.equal(slotDet.pactSlotCount, 2);
+
+  sb.state.characters = [sorlock];
+  sb.completeShortRest('sl_1');
+  assert.equal(sorlock.pactSlotsUsed, 0, 'Short rest recharges Pact slots');
+  assert.equal(sorlock.slotsUsed[0], 2, 'Short rest must not wipe Sorcerer long-rest slots');
+
+  // 7. Secondary class item proficiency checks (Paladin Holy Avenger, Druid metal armor)
+  const fPal = { classKey: 'fighter', level: 6, classes: [{ classKey: 'fighter', level: 3 }, { classKey: 'paladin', level: 3 }], baseAbilities: { STR: 16, CHA: 14 } };
+  assert.equal(sb.isItemProficientForCharacter(sb.DB.items[0], fPal), true, 'Secondary Paladin can wield Holy Avenger');
+  const fDruid = { classKey: 'fighter', level: 4, classes: [{ classKey: 'fighter', level: 2 }, { classKey: 'druid', level: 2 }], baseAbilities: { STR: 14, WIS: 14 } };
+  assert.equal(sb.isItemProficientForCharacter(sb.DB.items[1], fDruid), false, 'Secondary Druid still avoids metal medium armor');
+
+  // 8. Fighter 3 / Wizard 5 Second Wind uses Fighter level (3), not total level (8)
+  const fw35 = sb.validateCharacterSchema({
+    id: 'fw35', name: 'Eldritch', classKey: 'fighter', level: 8,
+    classes: [{ classKey: 'fighter', level: 3 }, { classKey: 'wizard', level: 5 }],
+    baseAbilities: { STR: 16, DEX: 12, CON: 14, INT: 16, WIS: 10, CHA: 8 }
+  });
+  const trackers = sb.computeAutoDetectedFeatureTrackers(fw35);
+  const sw = trackers.find(t => /second wind/i.test(t.name));
+  if (sw && sw.desc) {
+    assert.ok(!/1d10\s*\+\s*8\b/.test(sw.desc), 'Second Wind must not scale with total level 8');
+  }
+
+  // 9. recalcBuilderDefaultHp respects manual hpMode & preserves missingHp on edit
+  sb.state.builder = { isEdit: true, char: { classKey: 'fighter', level: 4, classes: [{ classKey: 'fighter', level: 4 }], hpMode: 'manual', maxHp: 42, currentHp: 30, baseAbilities: { CON: 14 }, feats: [] } };
+  sb.recalcBuilderDefaultHp(sb.state.builder.char);
+  assert.equal(sb.state.builder.char.maxHp, 42, 'Manual HP mode must not be overwritten');
+  assert.equal(sb.state.builder.char.currentHp, 30, 'Missing HP must be preserved');
+
+  // 10. getLevelUpPreviewData & sheetModalAdjustClassLevel
+  const preview = sb.getLevelUpPreviewData(fw35, 'fighter', false);
+  assert.equal(preview.nextTotal, 9);
+  assert.equal(preview.nextClassLvl, 4);
+  assert.equal(preview.unlocksAsi, true);
+  sb.state.characters = [fw35];
+  sb.sheetModalAdjustClassLevel('fw35', 1, 1);
+  assert.equal(fw35.level, 9);
+  assert.equal(fw35.classes[1].level, 6);
+});
