@@ -49,7 +49,14 @@ import {
   upsertBattlemapDrawing,
   upsertBattlemapToken
 } from '../src/features/battlemap/battlemap-model.js';
-import { formatBytes, getBattlemapStorageSummary } from '../src/features/battlemap/battlemap-assets.js';
+import {
+  formatBytes,
+  getBattlemapStorageSummary,
+  isAnimatedWebpBytes,
+  isVideoMapMime,
+  MAX_ANIMATED_MAP_BYTES,
+  WARN_ANIMATED_MAP_BYTES
+} from '../src/features/battlemap/battlemap-assets.js';
 import { exportCampaignSnapshotData, importCampaignSnapshotData } from '../src/features/campaign/campaign-model.js';
 
 function createMockP2PNetwork() {
@@ -728,4 +735,40 @@ test('11. Batch encounter spawn, multiselect group move, Init banner toggle, gri
   assert.ok(!viewSrc.includes('id="vtt-custom-token-form"') && !viewSrc.includes('TOKEN_COLORS'), 'Custom token form and TOKEN_COLORS must be removed from + Token drawer');
   assert.ok(viewSrc.includes('id="vtt-fog-color"') && viewSrc.includes('id="vtt-fog-op"') && viewSrc.includes('map.fogColor') && viewSrc.includes('map.fogOpacity'), 'Fog color and opacity controls and canvas rendering must exist');
   assert.ok(viewSrc.includes("initState.combatStarted ? 'is-combat-active' : ''") && cssSrc.includes('.hesavi-vtt-tool-btn.is-combat-active'), 'Init button must highlight green when combat is active');
+});
+
+test('Animated battlemap media helpers, limits, and VTT media layer wiring', () => {
+  assert.equal(WARN_ANIMATED_MAP_BYTES, 5 * 1024 * 1024);
+  assert.equal(MAX_ANIMATED_MAP_BYTES, 10 * 1024 * 1024);
+
+  assert.equal(isVideoMapMime('video/webm'), true);
+  assert.equal(isVideoMapMime('VIDEO/MP4'), true);
+  assert.equal(isVideoMapMime('image/gif'), false);
+  assert.equal(isVideoMapMime('image/webp'), false);
+
+  const webpWithChunk = (fourcc, payload) => {
+    const out = new Uint8Array(12 + 8 + payload.length);
+    out.set(new TextEncoder().encode('RIFF'), 0);
+    out.set(new TextEncoder().encode('WEBP'), 8);
+    out.set(new TextEncoder().encode(fourcc), 12);
+    out[16] = payload.length & 0xff;
+    out[17] = (payload.length >> 8) & 0xff;
+    out[18] = (payload.length >> 16) & 0xff;
+    out[19] = (payload.length >> 24) & 0xff;
+    out.set(payload, 20);
+    return out;
+  };
+  assert.equal(isAnimatedWebpBytes(webpWithChunk('VP8 ', new Uint8Array(10))), false);
+  assert.equal(isAnimatedWebpBytes(webpWithChunk('VP8X', new Uint8Array([0x00, 0, 0, 0, 0, 0, 0, 0, 0, 0]))), false);
+  assert.equal(isAnimatedWebpBytes(webpWithChunk('VP8X', new Uint8Array([0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0]))), true);
+  assert.equal(isAnimatedWebpBytes(webpWithChunk('ANIM', new Uint8Array(6))), true);
+  assert.equal(isAnimatedWebpBytes(new Uint8Array([1, 2, 3])), false);
+
+  const viewSrc = fs.readFileSync(path.join(process.cwd(), 'src/features/battlemap/battlemap-view.js'), 'utf8');
+  const cssSrc = fs.readFileSync(path.join(process.cwd(), 'src/styles/app.css'), 'utf8');
+  assert.ok(viewSrc.includes('id="vtt-media-layer"'), 'VTT must render a behind-canvas media layer');
+  assert.ok(viewSrc.includes('accept="image/*,video/webm,video/mp4"'), 'VTT upload input must accept GIF/images, WebM, and MP4');
+  assert.ok(viewSrc.includes('Animated GIF, WebP, WebM &amp; MP4 up to 10 MB'), 'Assets drawer must state supported animated formats and size limit');
+  assert.ok(viewSrc.includes('storeBattlemapMedia(file)'), 'Map upload must route through storeBattlemapMedia');
+  assert.ok(cssSrc.includes('.hesavi-vtt-media-layer'), 'CSS must style .hesavi-vtt-media-layer');
 });

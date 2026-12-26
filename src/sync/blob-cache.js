@@ -134,9 +134,31 @@ export async function listBlobMeta() {
 
   return new Promise((resolve) => {
     try {
+      const items = [];
+      let totalBytes = 0;
+      // shortcut: cursor still reads each record from disk one at a time; add a meta-only store if users cache hundreds of MB.
       const tx = db.transaction(STORE_NAME, 'readonly');
-      const req = tx.objectStore(STORE_NAME).getAll();
-      req.onsuccess = () => resolve(normalize(Array.isArray(req.result) ? req.result : []));
+      const req = tx.objectStore(STORE_NAME).openCursor();
+      req.onsuccess = (e) => {
+        const cursor = e.target.result;
+        if (!cursor) {
+          items.sort((a, b) => b.savedAt - a.savedAt);
+          resolve({ items, totalBytes });
+          return;
+        }
+        const r = cursor.value;
+        if (r && r.hash) {
+          const size = Number(r.size || (r.data && r.data.byteLength) || 0);
+          totalBytes += size;
+          items.push({
+            hash: String(r.hash),
+            mime: String(r.mime || 'application/octet-stream'),
+            size,
+            savedAt: Number(r.savedAt || 0)
+          });
+        }
+        cursor.continue();
+      };
       req.onerror = () => resolve({ items: [], totalBytes: 0 });
     } catch (_) {
       resolve({ items: [], totalBytes: 0 });

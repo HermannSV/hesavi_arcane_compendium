@@ -39,7 +39,7 @@ import {
   subscribeBlobs,
   subscribeEphemeral
 } from '../campaign/campaign-session.js';
-import { compressBattlemapImage, formatBytes, getBattlemapStorageSummary } from './battlemap-assets.js';
+import { compressBattlemapImage, formatBytes, getBattlemapStorageSummary, isVideoMapMime, storeBattlemapMedia } from './battlemap-assets.js';
 import {
   buildEncounterEntriesFromMapTokens,
   clearBattlemapDrawings,
@@ -220,6 +220,7 @@ export function mountBattlemapView(container, initialSess, app) {
       <div id="vtt-workspace" class="hesavi-vtt-workspace">
         <div id="vtt-wing-left" class="hesavi-vtt-wing hesavi-vtt-wing-left empty:hidden" aria-label="VTT left drawer"></div>
         <div id="vtt-canvas-wrap" class="hesavi-vtt-canvas-wrap flex-1">
+          <div id="vtt-media-layer" class="hesavi-vtt-media-layer hidden" aria-hidden="true"></div>
           <canvas id="vtt-canvas" class="hesavi-vtt-canvas"></canvas>
           <div id="vtt-init-banner" class="hesavi-vtt-init-banner hidden" role="region" aria-label="Initiative Tracker"></div>
           <button type="button" id="vtt-init-toggle-pill" class="hesavi-vtt-init-toggle-pill hidden" aria-expanded="false" aria-controls="vtt-init-banner"></button>
@@ -253,6 +254,7 @@ export function mountBattlemapView(container, initialSess, app) {
   const initBannerEl = container.querySelector('#vtt-init-banner');
   const initTogglePillEl = container.querySelector('#vtt-init-toggle-pill');
   const wrapEl = container.querySelector('#vtt-canvas-wrap');
+  const mediaLayerEl = container.querySelector('#vtt-media-layer');
   const canvasEl = container.querySelector('#vtt-canvas');
   const povBannerEl = container.querySelector('#vtt-pov-banner');
   const badgeTlEl = container.querySelector('#vtt-badge-tl');
@@ -501,30 +503,83 @@ export function mountBattlemapView(container, initialSess, app) {
     if (map && map.blobHash) ensureBlobImg(map.blobHash, map.mime, forceRequest);
   }
 
-  // Shared by map backgrounds and token images (both are content-addressed blobs).
+  function disposeCacheEntry(entry) {
+    if (!entry) return;
+    if (entry.kind === 'video' && entry.el) {
+      try { entry.el.pause(); } catch (_) {}
+      entry.el.removeAttribute('src');
+      try { entry.el.load(); } catch (_) {}
+    }
+    if (entry.el && mediaLayerEl && entry.el.parentNode === mediaLayerEl) {
+      mediaLayerEl.removeChild(entry.el);
+    }
+    if (entry.url) URL.revokeObjectURL(entry.url);
+  }
+
+  // Shared by map backgrounds (img/video DOM layer) and token images (canvas img).
   function ensureBlobImg(hash, mime, forceRequest = false) {
     if (!hash) return;
     const cached = imgCache.get(hash);
-    if (cached && cached.img && !forceRequest) return;
+    if (cached && cached.ready && !forceRequest) return;
     if (cached && cached.loading && !forceRequest) return;
 
-    const entry = cached || { img: null, url: '', loading: true, failed: false };
+    const entry = cached || { img: null, el: null, kind: 'img', url: '', loading: true, failed: false, ready: false };
     entry.loading = true;
     imgCache.set(hash, entry);
 
     getBlob(hash).then((rec) => {
       if (destroyed) return;
       if (rec && rec.data) {
-        const blob = new Blob([rec.data], { type: rec.mime || mime || 'image/webp' });
+        const resolvedMime = rec.mime || mime || 'image/webp';
+        const blob = new Blob([rec.data], { type: resolvedMime });
         const url = URL.createObjectURL(blob);
+        if (isVideoMapMime(resolvedMime)) {
+          const video = document.createElement('video');
+          video.muted = true;
+          video.defaultMuted = true;
+          video.loop = true;
+          video.autoplay = true;
+          video.playsInline = true;
+          video.disablePictureInPicture = true;
+          video.preload = 'auto';
+          video.onloadeddata = () => {
+            if (destroyed) { URL.revokeObjectURL(url); return; }
+            if (entry.el && entry.el !== video) disposeCacheEntry(entry);
+            else if (entry.url && entry.url !== url) URL.revokeObjectURL(entry.url);
+            entry.img = null;
+            entry.el = video;
+            entry.kind = 'video';
+            entry.url = url;
+            entry.loading = false;
+            entry.failed = false;
+            entry.ready = true;
+            updateTopBadge(getActiveMap());
+            scheduleDraw();
+          };
+          video.onerror = () => {
+            video.removeAttribute('src');
+            URL.revokeObjectURL(url);
+            entry.loading = false;
+            entry.failed = true;
+            entry.ready = false;
+            updateTopBadge(getActiveMap());
+          };
+          video.src = url;
+          return;
+        }
         const img = new Image();
+        img.decoding = 'async';
         img.onload = () => {
           if (destroyed) { URL.revokeObjectURL(url); return; }
-          if (entry.url) URL.revokeObjectURL(entry.url);
+          if (entry.el && entry.el !== img) disposeCacheEntry(entry);
+          else if (entry.url && entry.url !== url) URL.revokeObjectURL(entry.url);
           entry.img = img;
+          entry.el = img;
+          entry.kind = 'img';
           entry.url = url;
           entry.loading = false;
           entry.failed = false;
+          entry.ready = true;
           updateTopBadge(getActiveMap());
           scheduleDraw();
         };
@@ -532,6 +587,7 @@ export function mountBattlemapView(container, initialSess, app) {
           URL.revokeObjectURL(url);
           entry.loading = false;
           entry.failed = true;
+          entry.ready = false;
           updateTopBadge(getActiveMap());
         };
         img.src = url;
@@ -568,7 +624,7 @@ export function mountBattlemapView(container, initialSess, app) {
     }
     if (map.blobHash) {
       const entry = imgCache.get(map.blobHash);
-      if (!entry || !entry.img) {
+      if (!entry || !entry.ready) {
         badgeTlEl.textContent = entry && entry.failed ? 'Map decode failed' : 'Receiving map from DM...';
         badgeTlEl.classList.remove('hidden');
         return;
@@ -615,6 +671,36 @@ export function mountBattlemapView(container, initialSess, app) {
     });
   }
 
+  function syncMediaLayer(map) {
+    if (!mediaLayerEl) return false;
+    const entry = map && map.blobHash ? imgCache.get(map.blobHash) : null;
+    if (!entry || !entry.ready || !entry.el) {
+      const prev = mediaLayerEl.firstElementChild;
+      if (prev) {
+        if (prev.tagName === 'VIDEO') { try { prev.pause(); } catch (_) {} }
+        mediaLayerEl.removeChild(prev);
+      }
+      mediaLayerEl.classList.add('hidden');
+      return false;
+    }
+    const prev = mediaLayerEl.firstElementChild;
+    if (prev !== entry.el) {
+      if (prev) {
+        if (prev.tagName === 'VIDEO') { try { prev.pause(); } catch (_) {} }
+        mediaLayerEl.removeChild(prev);
+      }
+      mediaLayerEl.appendChild(entry.el);
+      if (entry.kind === 'video') {
+        entry.el.play().catch(() => {});
+      }
+    }
+    mediaLayerEl.style.width = `${map.width}px`;
+    mediaLayerEl.style.height = `${map.height}px`;
+    mediaLayerEl.style.transform = `translate3d(${cam.x}px, ${cam.y}px, 0) scale(${cam.zoom})`;
+    mediaLayerEl.classList.remove('hidden');
+    return true;
+  }
+
   function draw() {
     if (!ctx || destroyed) return;
     const { w, h, dpr } = syncCanvasSize();
@@ -622,14 +708,12 @@ export function mountBattlemapView(container, initialSess, app) {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
 
-    ctx.fillStyle = '#090b10';
-    ctx.fillRect(0, 0, w, h);
-
     const map = getActiveMap();
     const effDM = effectiveDM();
     if (badgeBrEl) badgeBrEl.textContent = `${Math.round(cam.zoom * 100)}%`;
 
     if (!map) {
+      syncMediaLayer(null);
       ctx.fillStyle = '#64748b';
       ctx.font = '700 13px Inter, sans-serif';
       ctx.textAlign = 'center';
@@ -638,18 +722,16 @@ export function mountBattlemapView(container, initialSess, app) {
     }
 
     if (cam.initializedForMapId !== map.id) fitCameraToMap(map);
+    const hasMediaLayer = syncMediaLayer(map);
 
     ctx.save();
     ctx.translate(cam.x, cam.y);
     ctx.scale(cam.zoom, cam.zoom);
 
-    ctx.fillStyle = '#12151e';
-    ctx.fillRect(0, 0, map.width, map.height);
-    if (map.blobHash) {
-      const entry = imgCache.get(map.blobHash);
-      if (entry && entry.img) {
-        ctx.drawImage(entry.img, 0, 0, map.width, map.height);
-      } else {
+    if (!hasMediaLayer) {
+      ctx.fillStyle = '#12151e';
+      ctx.fillRect(0, 0, map.width, map.height);
+      if (map.blobHash) {
         ctx.strokeStyle = 'rgba(148, 163, 184, 0.2)';
         ctx.lineWidth = 2 / cam.zoom;
         ctx.strokeRect(0, 0, map.width, map.height);
@@ -2288,7 +2370,7 @@ export function mountBattlemapView(container, initialSess, app) {
     if (ui.drawer === 'assets') {
       const sum = ui.storageSummary;
       const pct = sum && sum.quotaBytes ? Math.max(1, Math.min(100, Math.round(sum.percent))) : 0;
-      const missingActiveBlob = Boolean(activeMap && activeMap.blobHash && !(imgCache.get(activeMap.blobHash)?.img));
+      const missingActiveBlob = Boolean(activeMap && activeMap.blobHash && !(imgCache.get(activeMap.blobHash)?.ready));
       drawerEl.innerHTML = `
         <div class="ddb-card-alt p-3 space-y-3 text-xs">
           <div class="flex flex-wrap items-center justify-between gap-2">
@@ -2306,22 +2388,22 @@ export function mountBattlemapView(container, initialSess, app) {
               <div class="h-full ${sum && sum.nearQuota ? 'bg-rose-500' : 'bg-emerald-500'} transition-all" style="width:${pct}%"></div>
             </div>
             <div class="flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-400">
-              <span>${sum && sum.quotaMB ? `Browser quota: ${esc(sum.usageMB)} MB / ${esc(sum.quotaMB)} MB (${sum.percent}%)` : 'All map images are compressed locally to WebP in IndexedDB.'}</span>
+              <span>${sum && sum.quotaMB ? `Browser quota: ${esc(sum.usageMB)} MB / ${esc(sum.quotaMB)} MB (${sum.percent}%)` : 'Maps are cached locally in IndexedDB and synced P2P.'}</span>
               ${sum && sum.vttCount > 0 ? `<button type="button" id="vtt-clear-unused-blobs" class="text-rose-300 hover:text-rose-200 font-bold">Clear Unused Blobs</button>` : ''}
             </div>
           </div>
           ${effDM ? `
             <div class="flex flex-wrap items-center gap-2 pt-2 border-t border-[#2a303c]">
               <label class="cursor-pointer px-3 py-1.5 rounded-lg ddb-btn-primary text-xs font-extrabold ${ui.uploading ? 'opacity-60 pointer-events-none' : ''}">
-                <span>${ui.uploading ? 'Compressing...' : '+ Upload Map'}</span>
-                <input id="vtt-upload-input" type="file" accept="image/*" class="sr-only" />
+                <span>${ui.uploading ? 'Uploading...' : '+ Upload Map'}</span>
+                <input id="vtt-upload-input" type="file" accept="image/*,video/webm,video/mp4" class="sr-only" />
               </label>
               <button type="button" id="vtt-blank-grid" class="px-3 py-1.5 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-xs font-bold text-amber-300">+ Blank Grid</button>
-              <span class="text-[10px] text-slate-400">Resizes up to 2048px WebP and syncs P2P automatically.</span>
+              <span class="text-[10px] text-slate-400">Static images resize to 2048px WebP. Animated GIF, WebP, WebM &amp; MP4 up to 10 MB (warn &gt;5 MB; video is smallest for P2P).</span>
             </div>
           ` : (missingActiveBlob ? `
             <div class="flex items-center justify-between gap-2 p-2 rounded-lg bg-[#0f1218] border border-amber-500/40">
-              <span class="text-amber-300 font-semibold">Active map image not cached locally yet.</span>
+              <span class="text-amber-300 font-semibold">Active map media not cached locally yet.</span>
               <button type="button" id="vtt-req-map" class="px-2.5 py-1 rounded bg-amber-500/20 border border-amber-400 text-[11px] font-bold text-amber-200">Request Map</button>
             </div>
           ` : '')}
@@ -2406,7 +2488,7 @@ export function mountBattlemapView(container, initialSess, app) {
         ui.uploading = true;
         renderChrome();
         try {
-          const res = await compressBattlemapImage(file);
+          const res = await storeBattlemapMedia(file);
           const cleanName = String(file.name || 'Map').replace(/\.[^.]+$/, '').slice(0, 60) || 'Battlemap';
           const m = upsertBattlemap(sess.sharedDoc, {
             name: cleanName, blobHash: res.hash, mime: res.mime, blobSize: res.size,
@@ -2417,7 +2499,12 @@ export function mountBattlemapView(container, initialSess, app) {
           ensureMapBlob(m);
           fitCameraToMap(m);
           ui.drawer = null;
-          toast(`Uploaded ${cleanName} (${formatBytes(res.size)} WebP)`);
+          const fmtLabel = res.mime === 'image/gif' ? 'GIF'
+            : res.mime === 'video/webm' ? 'WebM'
+            : res.mime === 'video/mp4' ? 'MP4'
+            : res.mime === 'image/jpeg' ? 'JPEG'
+            : (res.animated ? 'Animated WebP' : 'WebP');
+          toast(`Uploaded ${cleanName} (${formatBytes(res.size)} ${fmtLabel})${res.warning ? ' — large file, P2P sync may be slow.' : ''}`);
           refreshStorage();
         } catch (err) {
           toast(`Map upload failed: ${err.message}`);
@@ -2456,8 +2543,7 @@ export function mountBattlemapView(container, initialSess, app) {
           const { deletedMap, stillReferencedHash } = deleteBattlemap(sess.sharedDoc, sess.dmOnlyDoc, btn.getAttribute('data-vtt-del-map'));
           if (deletedMap && deletedMap.blobHash && !stillReferencedHash) {
             await deleteBlob(deletedMap.blobHash);
-            const c = imgCache.get(deletedMap.blobHash);
-            if (c && c.url) URL.revokeObjectURL(c.url);
+            disposeCacheEntry(imgCache.get(deletedMap.blobHash));
             imgCache.delete(deletedMap.blobHash);
           }
           ui.selectedTokenId = null;
@@ -3044,7 +3130,7 @@ export function mountBattlemapView(container, initialSess, app) {
       const curPeers = Number(sess.peerCount || 0);
       if (curPeers > lastPeerCount) {
         const m = getActiveMap();
-        if (m && m.blobHash && !(imgCache.get(m.blobHash)?.img)) ensureMapBlob(m, true);
+        if (m && m.blobHash && !(imgCache.get(m.blobHash)?.ready)) ensureMapBlob(m, true);
       }
       lastPeerCount = curPeers;
       renderChrome({ preserveFocus: true });
@@ -3065,7 +3151,7 @@ export function mountBattlemapView(container, initialSess, app) {
       canvasEl?.removeEventListener('pointercancel', onPointerUp);
       canvasEl?.removeEventListener('wheel', onWheel);
       for (const entry of imgCache.values()) {
-        if (entry && entry.url) URL.revokeObjectURL(entry.url);
+        disposeCacheEntry(entry);
       }
       imgCache.clear();
       avatarImgCache.clear();

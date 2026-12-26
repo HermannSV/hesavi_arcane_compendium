@@ -27,6 +27,150 @@ async function decodeImageSource(file) {
   }
 }
 
+export const MAX_ANIMATED_MAP_BYTES = 10 * 1024 * 1024;
+export const WARN_ANIMATED_MAP_BYTES = 5 * 1024 * 1024;
+
+const EXT_MIME_MAP = {
+  gif: 'image/gif',
+  webp: 'image/webp',
+  webm: 'video/webm',
+  mp4: 'video/mp4'
+};
+
+export function isVideoMapMime(mime) {
+  return /^video\/(webm|mp4)$/i.test(String(mime || '').trim());
+}
+
+export function isAnimatedWebpBytes(input) {
+  const b = input instanceof Uint8Array ? input : new Uint8Array(input || 0);
+  if (b.byteLength < 21) return false;
+  const tag = (off) => String.fromCharCode(b[off], b[off + 1], b[off + 2], b[off + 3]);
+  if (tag(0) !== 'RIFF' || tag(8) !== 'WEBP') return false;
+  let off = 12;
+  while (off + 8 <= b.byteLength) {
+    const fourcc = tag(off);
+    const chunkSize = b[off + 4] | (b[off + 5] << 8) | (b[off + 6] << 16) | (b[off + 7] << 24);
+    if (chunkSize < 0) break;
+    if (fourcc === 'ANIM') return true;
+    if (fourcc === 'VP8X' && off + 9 <= b.byteLength && (b[off + 8] & 0x02) !== 0) return true;
+    const next = off + 8 + chunkSize + (chunkSize & 1);
+    if (next <= off) break;
+    off = next;
+  }
+  return false;
+}
+
+function inferMediaMime(file) {
+  const direct = String((file && file.type) || '').trim().toLowerCase();
+  if (direct) return direct;
+  const extMatch = String((file && file.name) || '').toLowerCase().match(/\.([a-z0-9]+)$/);
+  return (extMatch && EXT_MIME_MAP[extMatch[1]]) || '';
+}
+
+function assertAnimatedSize(size) {
+  if (size > MAX_ANIMATED_MAP_BYTES) {
+    throw new Error(`Animated maps must be ${formatBytes(MAX_ANIMATED_MAP_BYTES)} or smaller (got ${formatBytes(size)}).`);
+  }
+}
+
+async function decodeVideoDimensions(file) {
+  const url = URL.createObjectURL(file);
+  const video = document.createElement('video');
+  video.muted = true;
+  video.playsInline = true;
+  video.preload = 'metadata';
+  try {
+    return await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('Timed out reading video metadata.')), 8000);
+      video.onloadedmetadata = () => {
+        clearTimeout(timer);
+        if (!video.videoWidth || !video.videoHeight) reject(new Error('Video has invalid dimensions.'));
+        else resolve({ width: video.videoWidth, height: video.videoHeight });
+      };
+      video.onerror = () => {
+        clearTimeout(timer);
+        reject(new Error('Could not decode video file (use WebM or H.264 MP4).'));
+      };
+      video.src = url;
+    });
+  } finally {
+    video.removeAttribute('src');
+    video.load();
+    URL.revokeObjectURL(url);
+  }
+}
+
+export async function storeBattlemapMedia(file, opts = {}) {
+  if (!file) throw new Error('No map file selected.');
+  const mime = inferMediaMime(file);
+
+  if (isVideoMapMime(mime)) {
+    assertAnimatedSize(Number(file.size) || 0);
+    const { width, height } = await decodeVideoDimensions(file);
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    assertAnimatedSize(bytes.byteLength);
+    const hash = await putBlob(bytes, mime);
+    return {
+      hash,
+      mime,
+      size: bytes.byteLength,
+      width,
+      height,
+      bytes,
+      animated: true,
+      warning: bytes.byteLength > WARN_ANIMATED_MAP_BYTES
+    };
+  }
+
+  if (mime === 'image/gif') {
+    assertAnimatedSize(Number(file.size) || 0);
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    assertAnimatedSize(bytes.byteLength);
+    const decoded = await decodeImageSource(file);
+    try {
+      const hash = await putBlob(bytes, 'image/gif');
+      return {
+        hash,
+        mime: 'image/gif',
+        size: bytes.byteLength,
+        width: decoded.width,
+        height: decoded.height,
+        bytes,
+        animated: true,
+        warning: bytes.byteLength > WARN_ANIMATED_MAP_BYTES
+      };
+    } finally {
+      decoded.cleanup();
+    }
+  }
+
+  if (mime === 'image/webp') {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    if (isAnimatedWebpBytes(bytes)) {
+      assertAnimatedSize(bytes.byteLength);
+      const decoded = await decodeImageSource(file);
+      try {
+        const hash = await putBlob(bytes, 'image/webp');
+        return {
+          hash,
+          mime: 'image/webp',
+          size: bytes.byteLength,
+          width: decoded.width,
+          height: decoded.height,
+          bytes,
+          animated: true,
+          warning: bytes.byteLength > WARN_ANIMATED_MAP_BYTES
+        };
+      } finally {
+        decoded.cleanup();
+      }
+    }
+  }
+
+  const res = await compressBattlemapImage(file, opts);
+  return Object.assign({}, res, { animated: false, warning: false });
+}
+
 export async function compressBattlemapImage(file, { maxDim = 2048, quality = 0.82 } = {}) {
   if (!file) throw new Error('No image file selected.');
   const decoded = await decodeImageSource(file);

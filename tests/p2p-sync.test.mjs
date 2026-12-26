@@ -512,3 +512,58 @@ test('9. Two-peer personal sync merges distinct campaigns, preserves per-device 
     else delete globalThis.localStorage;
   }
 });
+
+test('listBlobMeta uses IndexedDB openCursor without returning raw blob bytes', async () => {
+  const prevIdb = Object.getOwnPropertyDescriptor(globalThis, 'indexedDB');
+  let usedOpenCursor = false;
+  let usedGetAll = false;
+  const records = [
+    { hash: 'a'.repeat(64), mime: 'image/gif', size: 120, savedAt: 100, data: new Uint8Array(120) },
+    { hash: 'b'.repeat(64), mime: 'video/webm', size: 300, savedAt: 200, data: new Uint8Array(300) }
+  ];
+  const fakeDb = {
+    objectStoreNames: { contains: () => true },
+    transaction: () => ({
+      objectStore: () => ({
+        getAll() { usedGetAll = true; return {}; },
+        openCursor() {
+          usedOpenCursor = true;
+          const req = { onsuccess: null, onerror: null };
+          let idx = 0;
+          const emit = () => {
+            if (idx >= records.length) {
+              req.onsuccess?.({ target: { result: null } });
+              return;
+            }
+            const value = records[idx++];
+            req.onsuccess?.({ target: { result: { value, continue: () => queueMicrotask(emit) } } });
+          };
+          queueMicrotask(emit);
+          return req;
+        }
+      })
+    })
+  };
+  Object.defineProperty(globalThis, 'indexedDB', {
+    configurable: true,
+    value: {
+      open() {
+        const req = { onupgradeneeded: null, onsuccess: null, onerror: null };
+        queueMicrotask(() => req.onsuccess?.({ target: { result: fakeDb } }));
+        return req;
+      }
+    }
+  });
+  try {
+    const mod = await import('../src/sync/blob-cache.js?cursor-test=1');
+    const meta = await mod.listBlobMeta();
+    assert.equal(usedOpenCursor, true, 'listBlobMeta must use openCursor');
+    assert.equal(usedGetAll, false, 'listBlobMeta must not use getAll');
+    assert.equal(meta.totalBytes, 420);
+    assert.deepEqual(meta.items.map((x) => x.hash), ['b'.repeat(64), 'a'.repeat(64)]);
+    assert.equal('data' in meta.items[0], false);
+  } finally {
+    if (prevIdb) Object.defineProperty(globalThis, 'indexedDB', prevIdb);
+    else delete globalThis.indexedDB;
+  }
+});
