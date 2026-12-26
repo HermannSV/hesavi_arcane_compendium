@@ -9,7 +9,9 @@ import { putBlob, getBlob, sha256Bytes } from '../src/sync/blob-cache.js';
 import {
   buildEncounterEntriesFromMapTokens,
   clearBattlemapDrawings,
+  computeBatchSpawnPositions,
   computeGridDistanceFeet,
+  computeGroupMoveTargets,
   computeRulerGeometry,
   computeTokenAuraGeometry,
   deleteBattlemap,
@@ -18,6 +20,7 @@ import {
   deleteBattlemapTokensByInitId,
   inferMonsterGridSize,
   filterTokensForView,
+  findLinkedTokenIdsByInitId,
   getActiveBattlemapId,
   getBattlemaps,
   getDrawingHandlePoint,
@@ -28,10 +31,12 @@ import {
   getTokenImageHashes,
   setMonsterImage,
   getTokensForMap,
+  getUnplacedEncounterCombatants,
   hideBattlemapToken,
   hitTestBattlemapDrawing,
   moveBattlemapDrawing,
   moveBattlemapToken,
+  moveBattlemapTokensBatch,
   paintFogCells,
   relinkBattlemapTokensInitId,
   resolveTokenInitId,
@@ -634,4 +639,77 @@ test('10. Movable drawn AoE shapes, hitTestBattlemapDrawing, universal token ass
   assert.ok(exitPovIdx > 0 && exitPovIdx < rightGroupIdx, 'Centered Exit POV button must live outside .hesavi-vtt-toolbar-right');
   const cssSrc = fs.readFileSync(path.join(process.cwd(), 'src/styles/app.css'), 'utf8');
   assert.ok(cssSrc.includes('.hesavi-vtt-pov-exit-center'), 'app.css must define .hesavi-vtt-pov-exit-center');
+});
+
+test('11. Batch encounter spawn, multiselect group move, Init banner toggle, grid, and ambush sync', () => {
+  const shared = new Y.Doc();
+  const dmOnly = new Y.Doc();
+  const m = upsertBattlemap(shared, { id: 'm_grp', name: 'Vault', width: 1400, height: 1050, gridSize: 70, feetPerSquare: 5, gridEnabled: true });
+
+  // Unplaced encounter combatants skips PC by charId, NPC by npc_ alias, and hidden by exact initId
+  const initEntries = [
+    { id: 'pc_lyra', charId: 'c_lyra', name: 'Lyra', type: 'pc' },
+    { id: 'pc_emen', charId: 'c_emen', name: 'Emen', type: 'pc' },
+    { id: 'npc_gob1', name: 'Goblin 1', type: 'npc' },
+    { id: 'npc_ogre', name: 'Ogre', type: 'npc' }
+  ];
+  const hiddenMons = [
+    { id: 'hid_placed', name: 'Scout', hp: 16, maxHp: 16 },
+    { id: 'hid_ambush', name: 'Assassin', hp: 78, maxHp: 78 }
+  ];
+  const tLyra = upsertBattlemapToken(shared, dmOnly, { id: 't_lyra', mapId: m.id, type: 'pc', charId: 'c_lyra', name: 'Lyra', x: 385, y: 385, size: 1 });
+  const tGob = upsertBattlemapToken(shared, dmOnly, { id: 't_gob', mapId: m.id, type: 'npc', initId: 'gob1', name: 'Goblin 1', x: 455, y: 385, size: 1 });
+  const tScout = upsertBattlemapToken(shared, dmOnly, { id: 't_scout', mapId: m.id, type: 'npc', initId: 'hid_placed', name: 'Scout', x: 525, y: 385, size: 1 }, { hidden: true });
+
+  const unplaced = getUnplacedEncounterCombatants(initEntries, hiddenMons, getTokensForMap(shared, dmOnly, m.id, true));
+  assert.deepEqual(unplaced.publicEntries.map((e) => e.id), ['pc_emen', 'npc_ogre']);
+  assert.deepEqual(unplaced.hiddenEntries.map((h) => h.id), ['hid_ambush']);
+
+  // Batch spawn positions avoid occupied cells and respect 2x2 Large footprints
+  const slots = computeBatchSpawnPositions(385, 385, [{ size: 1 }, { size: 2 }, { size: 1 }], [tLyra, tGob, tScout], m, true);
+  assert.equal(slots.length, 3);
+  const occupiedCheck = new Set([`${tLyra.x},${tLyra.y}`, `${tGob.x},${tGob.y}`, `${tScout.x},${tScout.y}`]);
+  slots.forEach((p, idx) => {
+    assert.ok(!occupiedCheck.has(`${p.x},${p.y}`), `Spawn slot ${idx} must not collide with occupied token`);
+    occupiedCheck.add(`${p.x},${p.y}`);
+  });
+  // Large 2x2 sits on grid intersections
+  assert.equal(slots[1].x % 70, 0, '2x2 Large token must snap to grid intersection X');
+  assert.equal(slots[1].y % 70, 0, '2x2 Large token must snap to grid intersection Y');
+
+  // findLinkedTokenIdsByInitId matches npc_ alias across public & hidden maps
+  assert.deepEqual(findLinkedTokenIdsByInitId(shared, dmOnly, 'npc_gob1', { includePublic: true, includeHidden: false }), ['t_gob']);
+  assert.deepEqual(findLinkedTokenIdsByInitId(shared, dmOnly, 'hid_placed', { includePublic: false, includeHidden: true }), ['t_scout']);
+
+  // moveBattlemapTokensBatch moves public + hidden tokens atomically preserving unrelated fields
+  const movedBatch = moveBattlemapTokensBatch(shared, dmOnly, [
+    { id: 't_lyra', x: 105, y: 175 },
+    { id: 't_scout', x: 245, y: 175 }
+  ]);
+  assert.equal(movedBatch.length, 2);
+  assert.equal(shared.getMap('battlemapTokens').get('t_lyra').x, 105);
+  assert.equal(shared.getMap('battlemapTokens').get('t_lyra').name, 'Lyra');
+  assert.equal(dmOnly.getMap('dmHiddenTokens').get('t_scout').x, 245);
+
+  // computeGroupMoveTargets snaps anchor and preserves mixed-size formation
+  const groupTargets = computeGroupMoveTargets([
+    { id: 'pc1', x: 35, y: 35, size: 1 },
+    { id: 'ogre1', x: 140, y: 140, size: 2 }
+  ], 'pc1', 65, 130, m, true);
+  // Anchor snaps from (100,165) -> (105,175), delta (+70, +140)
+  assert.deepEqual(groupTargets[0], { id: 'pc1', x: 105, y: 175 });
+  assert.deepEqual(groupTargets[1], { id: 'ogre1', x: 210, y: 280 });
+
+  // Static view & CSS wiring checks
+  const viewSrc = fs.readFileSync(path.join(process.cwd(), 'src/features/battlemap/battlemap-view.js'), 'utf8');
+  const cssSrc = fs.readFileSync(path.join(process.cwd(), 'src/styles/app.css'), 'utf8');
+  assert.ok(viewSrc.includes('initStageHidden: true'), 'Encounter Designer must default to Stage Hidden');
+  assert.ok(viewSrc.includes('id="vtt-init-menu-banner"') && !viewSrc.includes('id="vtt-enc-banner-toggle"'), 'Initiative banner toggle must move from Encounter Designer into Init dropdown');
+  assert.ok(viewSrc.includes('id="vtt-init-to-map"') && viewSrc.includes('id="vtt-btn-select"'), 'Encounter Designer must offer + All to Map and toolbar must include Select toggle');
+  assert.ok(viewSrc.includes('hesavi-vtt-enc-grid') && cssSrc.includes('.hesavi-vtt-enc-grid'), 'Encounter Designer must use .hesavi-vtt-enc-grid');
+  assert.ok(viewSrc.includes('data-banner-reveal-hid=') && cssSrc.includes('.hesavi-init-card.is-hidden-mon'), 'Initiative banner must show DM-only hidden monster cards with inline Reveal');
+  assert.ok(viewSrc.includes('function syncHideTokenAndInit(') && viewSrc.includes('function syncRevealTokenAndInit(') && viewSrc.includes('function syncHideInitAndTokens(') && viewSrc.includes('function syncRevealInitAndTokens('), 'Bidirectional map-initiative hide/reveal helpers must exist');
+  assert.ok(viewSrc.includes('dragTokenPreviews') && viewSrc.includes('moveBattlemapTokensBatch('), 'Group drag must use dragTokenPreviews and moveBattlemapTokensBatch');
+  assert.ok(viewSrc.includes("ui.tool === 'ping' || (ui.tool === 'move' && e.shiftKey)"), 'Shift+click Ping shortcut must stay preserved');
+  assert.ok(viewSrc.includes('function logEncounterRoll('), 'Encounter Designer rolls must gate on bannerActive');
 });

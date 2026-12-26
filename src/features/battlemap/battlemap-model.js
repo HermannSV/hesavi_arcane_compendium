@@ -296,6 +296,165 @@ export function deleteBattlemapTokensByInitId(sharedDoc, dmOnlyDoc, initId, { ch
   return removed;
 }
 
+export function moveBattlemapTokensBatch(sharedDoc, dmOnlyDoc, moves = []) {
+  if (!sharedDoc || !Array.isArray(moves) || moves.length === 0) return [];
+  const hiddenMap = dmOnlyDoc ? dmOnlyDoc.getMap('dmHiddenTokens') : null;
+  const sharedMap = sharedDoc.getMap('battlemapTokens');
+  const hiddenUpdates = [];
+  const sharedUpdates = [];
+  const now = Date.now();
+  for (const mv of moves) {
+    if (!mv || !mv.id) continue;
+    const id = String(mv.id);
+    const nextX = Number(Number(mv.x || 0).toFixed(2));
+    const nextY = Number(Number(mv.y || 0).toFixed(2));
+    if (hiddenMap && hiddenMap.has(id)) hiddenUpdates.push({ id, x: nextX, y: nextY });
+    else if (sharedMap.has(id)) sharedUpdates.push({ id, x: nextX, y: nextY });
+  }
+  const updated = [];
+  if (hiddenUpdates.length > 0 && dmOnlyDoc) {
+    dmOnlyDoc.transact(() => {
+      hiddenUpdates.forEach(({ id, x, y }) => {
+        const cur = hiddenMap.get(id);
+        if (!cur) return;
+        const next = Object.assign({}, cur, { x, y, updatedAt: now });
+        hiddenMap.set(id, next);
+        updated.push(Object.assign({}, next, { isHidden: true }));
+      });
+    });
+  }
+  if (sharedUpdates.length > 0) {
+    sharedDoc.transact(() => {
+      sharedUpdates.forEach(({ id, x, y }) => {
+        const cur = sharedMap.get(id);
+        if (!cur) return;
+        const next = Object.assign({}, cur, { x, y, updatedAt: now });
+        sharedMap.set(id, next);
+        updated.push(next);
+      });
+    });
+  }
+  return updated;
+}
+
+export function findLinkedTokenIdsByInitId(sharedDoc, dmOnlyDoc, initId, { includePublic = true, includeHidden = true } = {}) {
+  const rawInit = initId ? String(initId) : '';
+  if (!rawInit) return [];
+  const stripped = rawInit.replace(/^npc_/, '');
+  const matchIds = new Set([rawInit, stripped, `npc_${stripped}`]);
+  const out = [];
+  if (includePublic && sharedDoc) {
+    sharedDoc.getMap('battlemapTokens').forEach((tok, id) => {
+      if (tok && tok.initId && matchIds.has(String(tok.initId))) out.push(id);
+    });
+  }
+  if (includeHidden && dmOnlyDoc) {
+    dmOnlyDoc.getMap('dmHiddenTokens').forEach((tok, id) => {
+      if (tok && tok.initId && matchIds.has(String(tok.initId))) out.push(id);
+    });
+  }
+  return out;
+}
+
+export function getUnplacedEncounterCombatants(initEntries = [], hiddenMonsters = [], mapTokens = []) {
+  const placedInitIds = new Set();
+  const placedCharIds = new Set();
+  for (const tok of mapTokens || []) {
+    if (!tok) continue;
+    if (tok.initId) {
+      const raw = String(tok.initId);
+      const stripped = raw.replace(/^npc_/, '');
+      placedInitIds.add(raw);
+      placedInitIds.add(stripped);
+      placedInitIds.add(`npc_${stripped}`);
+    }
+    const resolved = resolveTokenInitId(tok, initEntries);
+    if (resolved) placedInitIds.add(resolved);
+    if (tok.charId) placedCharIds.add(String(tok.charId));
+  }
+  const publicEntries = (initEntries || []).filter((e) => {
+    if (!e || !e.id) return false;
+    if (placedInitIds.has(e.id)) return false;
+    if (e.charId && placedCharIds.has(String(e.charId))) return false;
+    return true;
+  });
+  const hiddenEntries = (hiddenMonsters || []).filter((hm) => hm && hm.id && !placedInitIds.has(hm.id));
+  return { publicEntries, hiddenEntries };
+}
+
+export function computeBatchSpawnPositions(anchorX, anchorY, items = [], existingTokens = [], mapCfg = null, snap = true) {
+  if (!Array.isArray(items) || items.length === 0) return [];
+  const gs = Math.max(16, Number(mapCfg && mapCfg.gridSize) || 70);
+  const ox = Number(mapCfg && mapCfg.gridOffsetX) || 0;
+  const oy = Number(mapCfg && mapCfg.gridOffsetY) || 0;
+  const { cols, rows } = getMapGridDimensions(mapCfg || { width: 1400, height: 1050, gridSize: gs });
+  const occupied = new Set();
+  const markFootprint = (c, r, size) => {
+    for (let dc = 0; dc < size; dc++) {
+      for (let dr = 0; dr < size; dr++) occupied.add(`${c + dc},${r + dr}`);
+    }
+  };
+  const isFree = (c, r, size) => {
+    if (c < 0 || r < 0 || c + size > cols || r + size > rows) return false;
+    for (let dc = 0; dc < size; dc++) {
+      for (let dr = 0; dr < size; dr++) {
+        if (occupied.has(`${c + dc},${r + dr}`)) return false;
+      }
+    }
+    return true;
+  };
+  for (const tok of existingTokens || []) {
+    if (!tok) continue;
+    const sz = Math.max(1, Math.min(4, Number(tok.size) || 1));
+    const tc = Math.round((Number(tok.x || 0) - ox) / gs - sz / 2);
+    const tr = Math.round((Number(tok.y || 0) - oy) / gs - sz / 2);
+    markFootprint(tc, tr, sz);
+  }
+  const maxRing = Math.min(16, Math.max(cols, rows));
+  return items.map((item) => {
+    const sz = Math.max(1, Math.min(4, Number(item && item.size) || 1));
+    const baseC = Math.max(0, Math.min(cols - sz, Math.round((Number(anchorX || 0) - ox) / gs - sz / 2)));
+    const baseR = Math.max(0, Math.min(rows - sz, Math.round((Number(anchorY || 0) - oy) / gs - sz / 2)));
+    let chosen = null;
+    for (let ring = 0; ring <= maxRing && !chosen; ring++) {
+      for (let dr = -ring; dr <= ring && !chosen; dr++) {
+        for (let dc = -ring; dc <= ring && !chosen; dc++) {
+          if (Math.max(Math.abs(dc), Math.abs(dr)) !== ring) continue;
+          const c = baseC + dc;
+          const r = baseR + dr;
+          if (isFree(c, r, sz)) chosen = { c, r };
+        }
+      }
+    }
+    if (chosen) {
+      markFootprint(chosen.c, chosen.r, sz);
+      const cx = ox + (chosen.c + sz / 2) * gs;
+      const cy = oy + (chosen.r + sz / 2) * gs;
+      return snapToGrid(cx, cy, mapCfg, sz, snap);
+    }
+    return snapToGrid(anchorX, anchorY, mapCfg, sz, snap);
+  });
+}
+
+export function computeGroupMoveTargets(tokens = [], anchorId, dx = 0, dy = 0, mapCfg = null, snap = true) {
+  if (!Array.isArray(tokens) || tokens.length === 0) return [];
+  const anchor = tokens.find((t) => t && t.id === anchorId) || tokens[0];
+  if (!anchor) return [];
+  const mapW = Math.max(1, Number(mapCfg && mapCfg.width) || 99999);
+  const mapH = Math.max(1, Number(mapCfg && mapCfg.height) || 99999);
+  const clamp = (v, max) => Math.max(0, Math.min(max, v));
+  const rawAnchorX = clamp(Number(anchor.x || 0) + Number(dx || 0), mapW);
+  const rawAnchorY = clamp(Number(anchor.y || 0) + Number(dy || 0), mapH);
+  const snappedAnchor = snapToGrid(rawAnchorX, rawAnchorY, mapCfg, anchor.size || 1, snap && Boolean(mapCfg && mapCfg.gridEnabled));
+  const sdx = snappedAnchor.x - Number(anchor.x || 0);
+  const sdy = snappedAnchor.y - Number(anchor.y || 0);
+  return tokens.filter(Boolean).map((t) => ({
+    id: t.id,
+    x: clamp(Number(t.x || 0) + sdx, mapW),
+    y: clamp(Number(t.y || 0) + sdy, mapH)
+  }));
+}
+
 // Monster art library: DM-only (keys are monster names, which may be secret). Token carries the hash to players.
 const monsterImageKey = (name) => String(name || '').trim().toLowerCase();
 

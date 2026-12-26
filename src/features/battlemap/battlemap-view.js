@@ -43,6 +43,8 @@ import { compressBattlemapImage, formatBytes, getBattlemapStorageSummary } from 
 import {
   buildEncounterEntriesFromMapTokens,
   clearBattlemapDrawings,
+  computeBatchSpawnPositions,
+  computeGroupMoveTargets,
   computeRulerGeometry,
   computeTokenAuraGeometry,
   deleteBattlemap,
@@ -50,6 +52,7 @@ import {
   deleteBattlemapToken,
   deleteBattlemapTokensByInitId,
   filterTokensForView,
+  findLinkedTokenIdsByInitId,
   getActiveBattlemapId,
   getBattlemapById,
   getBattlemaps,
@@ -60,11 +63,13 @@ import {
   getMonsterImage,
   getTokenImageHashes,
   getTokensForMap,
+  getUnplacedEncounterCombatants,
   hideBattlemapToken,
   hitTestBattlemapDrawing,
   inferMonsterGridSize,
   moveBattlemapDrawing,
   moveBattlemapToken,
+  moveBattlemapTokensBatch,
   paintFogCells,
   relinkBattlemapTokensInitId,
   resolveTokenInitId,
@@ -158,7 +163,7 @@ export function mountBattlemapView(container, initialSess, app) {
     playerViewPreview: false,
     initMonsterQuery: '',
     tokenMonsterQuery: '',
-    initStageHidden: false,
+    initStageHidden: true,
     confirmClearInit: false,
     selectedTokenId: null,
     auraMenuOpen: false,
@@ -189,16 +194,21 @@ export function mountBattlemapView(container, initialSess, app) {
   let destroyed = false;
 
   const activePointers = new Map();
+  const selectedTokenIds = new Set();
+  const dragTokenPreviews = new Map();
   let dragMode = null;
   let dragTokenId = null;
   let dragTokenMoved = false;
   let dragTokenStartScreen = { x: 0, y: 0 };
+  let dragGroupStart = null;
+  let dragAnchorStart = null;
+  let selectBox = null;
+  let selectAdditive = false;
   let pendingTokenClickId = null;
   let wasSelectedTokenId = null;
   let dragStartScreen = { x: 0, y: 0 };
   let dragStartCam = { x: 0, y: 0, zoom: 1 };
   let dragTokenOffset = { x: 0, y: 0 };
-  let dragTokenPreview = null;
   let lastSyncMoveAt = 0;
   let ruler = null;
   let drawPreview = null;
@@ -400,6 +410,91 @@ export function mountBattlemapView(container, initialSess, app) {
       tone,
       ts: Date.now()
     });
+  }
+
+  function logEncounterRoll(actor, title, label, formula, total, tone = 'normal') {
+    if (!getInitiativeState(sess.sharedDoc).bannerActive) return;
+    logRollToFeed(actor, title, label, formula, total, tone);
+  }
+
+  function canControlToken(tok) {
+    if (!tok) return false;
+    if (effectiveDM()) return true;
+    const linkedCharId = String((sess && sess.record && sess.record.linkedCharId) || '');
+    const localCharIds = new Set(((app && app.state && app.state.characters) || []).filter((c) => c && !c._campaignRemote).map((c) => c.id));
+    const isLockedToDm = tok.type === 'pc' && tok.controllerCharId === '__dm__';
+    const isOwner = !isLockedToDm && Boolean(tok.charId && (tok.charId === linkedCharId || localCharIds.has(tok.charId)));
+    const isGranted = Boolean(tok.controllerCharId && tok.controllerCharId !== '__dm__' && linkedCharId && tok.controllerCharId === linkedCharId);
+    return isOwner || isGranted;
+  }
+
+  function syncHideTokenAndInit(tok) {
+    if (!tok) return;
+    const resolvedInitId = tok.type === 'npc' ? resolveTokenInitId(tok, getInitiativeState(sess.sharedDoc).entries) : '';
+    hideBattlemapToken(sess.dmOnlyDoc, sess.sharedDoc, tok.id);
+    if (!resolvedInitId) return;
+    const stillVisible = findLinkedTokenIdsByInitId(sess.sharedDoc, sess.dmOnlyDoc, resolvedInitId, { includePublic: true, includeHidden: false });
+    if (stillVisible.length > 0) return;
+    const hidden = hidePublicInitiativeEntry(sess.dmOnlyDoc, sess.sharedDoc, resolvedInitId);
+    if (hidden) relinkBattlemapTokensInitId(sess.sharedDoc, sess.dmOnlyDoc, resolvedInitId, hidden.id);
+  }
+
+  function syncRevealTokenAndInit(tok) {
+    if (!tok) return;
+    revealBattlemapToken(sess.dmOnlyDoc, sess.sharedDoc, tok.id);
+    if (!tok.initId || !sess.dmOnlyDoc) return;
+    const hidMap = sess.dmOnlyDoc.getMap('hiddenMonsters');
+    const stripped = String(tok.initId).replace(/^npc_/, '');
+    const hidId = hidMap.has(tok.initId) ? tok.initId : (hidMap.has(stripped) ? stripped : '');
+    if (!hidId) return;
+    const pub = revealHiddenMonster(sess.dmOnlyDoc, sess.sharedDoc, hidId);
+    if (pub) relinkBattlemapTokensInitId(sess.sharedDoc, sess.dmOnlyDoc, hidId, pub.id);
+  }
+
+  function syncHideInitAndTokens(initId) {
+    const hidden = hidePublicInitiativeEntry(sess.dmOnlyDoc, sess.sharedDoc, initId);
+    if (!hidden) return null;
+    relinkBattlemapTokensInitId(sess.sharedDoc, sess.dmOnlyDoc, initId, hidden.id);
+    findLinkedTokenIdsByInitId(sess.sharedDoc, sess.dmOnlyDoc, hidden.id, { includePublic: true, includeHidden: false })
+      .forEach((tid) => hideBattlemapToken(sess.dmOnlyDoc, sess.sharedDoc, tid));
+    return hidden;
+  }
+
+  function syncRevealInitAndTokens(hidId) {
+    const pub = revealHiddenMonster(sess.dmOnlyDoc, sess.sharedDoc, hidId);
+    if (!pub) return null;
+    relinkBattlemapTokensInitId(sess.sharedDoc, sess.dmOnlyDoc, hidId, pub.id);
+    findLinkedTokenIdsByInitId(sess.sharedDoc, sess.dmOnlyDoc, pub.id, { includePublic: false, includeHidden: true })
+      .forEach((tid) => revealBattlemapToken(sess.dmOnlyDoc, sess.sharedDoc, tid));
+    return pub;
+  }
+
+  function toggleInitiativeBanner() {
+    const next = !getInitiativeState(sess.sharedDoc).bannerActive;
+    setInitiativeBannerActive(sess.sharedDoc, next);
+    if (next) {
+      ui.initBannerCollapsed = false;
+      let revealedCount = 0;
+      let stayedHidden = 0;
+      getHiddenMonsters(sess.dmOnlyDoc).forEach((hm) => {
+        const hasHiddenTok = findLinkedTokenIdsByInitId(sess.sharedDoc, sess.dmOnlyDoc, hm.id, { includePublic: false, includeHidden: true }).length > 0;
+        if (hasHiddenTok) {
+          stayedHidden += 1;
+          return;
+        }
+        const pub = revealHiddenMonster(sess.dmOnlyDoc, sess.sharedDoc, hm.id);
+        if (pub) {
+          relinkBattlemapTokensInitId(sess.sharedDoc, sess.dmOnlyDoc, hm.id, pub.id);
+          revealedCount += 1;
+        }
+      });
+      const extra = [];
+      if (revealedCount > 0) extra.push(`${revealedCount} revealed`);
+      if (stayedHidden > 0) extra.push(`${stayedHidden} kept hidden`);
+      toast(`Initiative Banner ON${extra.length ? ` (${extra.join(', ')})` : ''}.`);
+    } else {
+      toast('Initiative Banner hidden.');
+    }
   }
 
   async function refreshStorage() {
@@ -709,9 +804,7 @@ export function mountBattlemapView(container, initialSess, app) {
     // Token-aligned auras (under all tokens and Fog of War; follow live drag preview)
     for (const tok of tokens) {
       if (!Array.isArray(tok.auras) || tok.auras.length === 0) continue;
-      const pos = (dragTokenPreview && dragTokenPreview.id === tok.id)
-        ? { x: dragTokenPreview.x, y: dragTokenPreview.y }
-        : { x: tok.x, y: tok.y };
+      const pos = dragTokenPreviews.get(tok.id) || { x: tok.x, y: tok.y };
       for (const aura of tok.auras) {
         const geo = computeTokenAuraGeometry(tok, aura, map, pos);
         if (!geo) continue;
@@ -736,9 +829,7 @@ export function mountBattlemapView(container, initialSess, app) {
       }
     }
     for (const tok of tokens) {
-      const pos = (dragTokenPreview && dragTokenPreview.id === tok.id)
-        ? { x: dragTokenPreview.x, y: dragTokenPreview.y }
-        : { x: tok.x, y: tok.y };
+      const pos = dragTokenPreviews.get(tok.id) || { x: tok.x, y: tok.y };
 
       const radius = (tok.size * gs) * 0.44;
       ctx.save();
@@ -756,6 +847,12 @@ export function mountBattlemapView(container, initialSess, app) {
         ctx.arc(pos.x, pos.y, radius + 3 / cam.zoom, 0, Math.PI * 2);
         ctx.strokeStyle = '#ffffff';
         ctx.lineWidth = 2 / cam.zoom;
+        ctx.stroke();
+      } else if (selectedTokenIds.has(tok.id)) {
+        ctx.beginPath();
+        ctx.arc(pos.x, pos.y, radius + 3 / cam.zoom, 0, Math.PI * 2);
+        ctx.strokeStyle = '#38bdf8';
+        ctx.lineWidth = 2.2 / cam.zoom;
         ctx.stroke();
       }
 
@@ -900,6 +997,20 @@ export function mountBattlemapView(container, initialSess, app) {
       }
       ctx.restore();
     }
+    if (dragMode === 'select' && selectBox) {
+      const rx = Math.min(selectBox.x1, selectBox.x2);
+      const ry = Math.min(selectBox.y1, selectBox.y2);
+      const rw = Math.abs(selectBox.x2 - selectBox.x1);
+      const rh = Math.abs(selectBox.y2 - selectBox.y1);
+      ctx.save();
+      ctx.fillStyle = 'rgba(56, 189, 248, 0.16)';
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 1.8 / cam.zoom;
+      ctx.setLineDash([6 / cam.zoom, 4 / cam.zoom]);
+      ctx.fillRect(rx, ry, rw, rh);
+      ctx.strokeRect(rx, ry, rw, rh);
+      ctx.restore();
+    }
     ctx.restore();
     positionTokenPopover(map);
   }
@@ -984,7 +1095,10 @@ export function mountBattlemapView(container, initialSess, app) {
     if (activePointers.size === 2) {
       const [a, b] = Array.from(activePointers.values());
       dragMode = 'pinch';
-      dragTokenPreview = null;
+      dragTokenPreviews.clear();
+      dragGroupStart = null;
+      dragAnchorStart = null;
+      selectBox = null;
       fogBrushSet.clear();
       if (ruler) { ruler = null; broadcastRuler(map, false); }
       drawPreview = null;
@@ -1032,36 +1146,68 @@ export function mountBattlemapView(container, initialSess, app) {
       return;
     }
 
+    const isMultiIntent = ui.tool === 'select' || e.ctrlKey || e.metaKey;
     const hit = hitTestToken(world.x, world.y, map);
     if (hit) {
-      wasSelectedTokenId = ui.selectedTokenId;
+      const inGroupDrag = selectedTokenIds.has(hit.id) && selectedTokenIds.size > 1;
+      wasSelectedTokenId = isMultiIntent ? null : ui.selectedTokenId;
       if (ui.selectedTokenId) {
         ui.selectedTokenId = null;
         ui.auraMenuOpen = false;
         renderTokenActionBar(map);
       }
-      pendingTokenClickId = hit.id;
+      if (!isMultiIntent && !inGroupDrag && selectedTokenIds.size > 0) {
+        selectedTokenIds.clear();
+      }
+      pendingTokenClickId = (isMultiIntent || inGroupDrag) ? null : hit.id;
       dragTokenStartScreen = pt;
       dragTokenMoved = false;
-      const linkedCharId = String((sess && sess.record && sess.record.linkedCharId) || '');
-      const localCharIds = new Set(((app && app.state && app.state.characters) || []).filter((c) => c && !c._campaignRemote).map((c) => c.id));
-      const isLockedToDm = hit.type === 'pc' && hit.controllerCharId === '__dm__';
-      const isOwner = !isLockedToDm && Boolean(hit.charId && (hit.charId === linkedCharId || localCharIds.has(hit.charId)));
-      const isGranted = Boolean(hit.controllerCharId && hit.controllerCharId !== '__dm__' && linkedCharId && hit.controllerCharId === linkedCharId);
-      const canDrag = effectiveDM() || isOwner || isGranted;
-      if (canDrag) {
+      if (isMultiIntent && canControlToken(hit)) {
+        dragTokenId = hit.id;
+        dragTokenOffset = { x: world.x - hit.x, y: world.y - hit.y };
+        dragAnchorStart = { x: hit.x, y: hit.y };
+        const groupTokens = (inGroupDrag
+          ? getHydratedTokens(map).filter((t) => selectedTokenIds.has(t.id) && canControlToken(t))
+          : [hit]);
+        dragGroupStart = new Map(groupTokens.map((t) => [t.id, { id: t.id, x: t.x, y: t.y, size: t.size || 1 }]));
+        dragTokenPreviews.clear();
+        groupTokens.forEach((t) => dragTokenPreviews.set(t.id, { x: t.x, y: t.y }));
+        dragMode = 'token-multi';
+        scheduleDraw();
+        return;
+      }
+      if (canControlToken(hit)) {
         dragMode = 'token';
         dragTokenId = hit.id;
         dragTokenOffset = { x: world.x - hit.x, y: world.y - hit.y };
-        dragTokenPreview = { id: hit.id, x: hit.x, y: hit.y };
+        dragAnchorStart = { x: hit.x, y: hit.y };
+        const groupTokens = inGroupDrag
+          ? getHydratedTokens(map).filter((t) => selectedTokenIds.has(t.id) && canControlToken(t))
+          : [hit];
+        dragGroupStart = new Map(groupTokens.map((t) => [t.id, { id: t.id, x: t.x, y: t.y, size: t.size || 1 }]));
+        dragTokenPreviews.clear();
+        groupTokens.forEach((t) => dragTokenPreviews.set(t.id, { x: t.x, y: t.y }));
       }
       scheduleDraw();
       return;
     }
 
     wasSelectedTokenId = null;
-    if (ui.selectedTokenId) {
+    if (isMultiIntent) {
+      if (ui.selectedTokenId) {
+        ui.selectedTokenId = null;
+        ui.auraMenuOpen = false;
+        renderTokenActionBar(map);
+      }
+      dragMode = 'select';
+      selectAdditive = Boolean(e.ctrlKey || e.metaKey);
+      selectBox = { x1: world.x, y1: world.y, x2: world.x, y2: world.y };
+      scheduleDraw();
+      return;
+    }
+    if (ui.selectedTokenId || selectedTokenIds.size > 0) {
       ui.selectedTokenId = null;
+      selectedTokenIds.clear();
       ui.auraMenuOpen = false;
       renderChrome();
     }
@@ -1095,6 +1241,10 @@ export function mountBattlemapView(container, initialSess, app) {
       cam.x = dragStartCam.x + (pt.x - dragStartScreen.x);
       cam.y = dragStartCam.y + (pt.y - dragStartScreen.y);
       scheduleDraw();
+    } else if (dragMode === 'select' && selectBox) {
+      selectBox.x2 = world.x;
+      selectBox.y2 = world.y;
+      scheduleDraw();
     } else if (dragMode === 'ruler' && ruler) {
       ruler.x2 = world.x;
       ruler.y2 = world.y;
@@ -1111,7 +1261,7 @@ export function mountBattlemapView(container, initialSess, app) {
     } else if (dragMode === 'fog' && effectiveDM()) {
       const k = cellKeyAt(world.x, world.y, map);
       if (k && !fogBrushSet.has(k)) { fogBrushSet.add(k); scheduleDraw(); }
-    } else if (dragMode === 'token' && dragTokenId) {
+    } else if ((dragMode === 'token' || dragMode === 'token-multi') && dragTokenId && dragGroupStart && dragAnchorStart) {
       if (!dragTokenMoved) {
         if (Math.hypot(pt.x - dragTokenStartScreen.x, pt.y - dragTokenStartScreen.y) <= 5) return;
         dragTokenMoved = true;
@@ -1120,11 +1270,19 @@ export function mountBattlemapView(container, initialSess, app) {
       }
       const nx = Math.max(0, Math.min(map.width, world.x - dragTokenOffset.x));
       const ny = Math.max(0, Math.min(map.height, world.y - dragTokenOffset.y));
-      dragTokenPreview = { id: dragTokenId, x: nx, y: ny };
+      const dx = nx - dragAnchorStart.x;
+      const dy = ny - dragAnchorStart.y;
+      const batch = [];
+      dragGroupStart.forEach((st, id) => {
+        const tx = Math.max(0, Math.min(map.width, st.x + dx));
+        const ty = Math.max(0, Math.min(map.height, st.y + dy));
+        dragTokenPreviews.set(id, { x: tx, y: ty });
+        batch.push({ id, x: tx, y: ty });
+      });
       const now = Date.now();
       if (now - lastSyncMoveAt > 80) {
         lastSyncMoveAt = now;
-        moveBattlemapToken(sess.sharedDoc, sess.dmOnlyDoc, dragTokenId, nx, ny);
+        moveBattlemapTokensBatch(sess.sharedDoc, sess.dmOnlyDoc, batch);
       }
       scheduleDraw();
     } else if (pendingTokenClickId && Math.hypot(pt.x - dragTokenStartScreen.x, pt.y - dragTokenStartScreen.y) > 5) {
@@ -1140,10 +1298,33 @@ export function mountBattlemapView(container, initialSess, app) {
       canvasEl.classList.remove('is-dragging');
     }
 
-    if (dragMode === 'token' && dragTokenId && dragTokenPreview && dragTokenMoved && map) {
-      const tok = getTokensForMap(sess.sharedDoc, sess.dmOnlyDoc, map.id, effectiveDM()).find((t) => t.id === dragTokenId);
-      const snapped = snapToGrid(dragTokenPreview.x, dragTokenPreview.y, map, tok ? tok.size : 1, ui.snap && map.gridEnabled);
-      moveBattlemapToken(sess.sharedDoc, sess.dmOnlyDoc, dragTokenId, snapped.x, snapped.y);
+    if ((dragMode === 'token' || dragMode === 'token-multi') && dragTokenId && dragGroupStart && dragAnchorStart && dragTokenMoved && map) {
+      const anchorPrev = dragTokenPreviews.get(dragTokenId);
+      if (anchorPrev) {
+        const dx = anchorPrev.x - dragAnchorStart.x;
+        const dy = anchorPrev.y - dragAnchorStart.y;
+        const targets = computeGroupMoveTargets(Array.from(dragGroupStart.values()), dragTokenId, dx, dy, map, ui.snap && map.gridEnabled);
+        moveBattlemapTokensBatch(sess.sharedDoc, sess.dmOnlyDoc, targets);
+      }
+    } else if (dragMode === 'token-multi' && dragTokenId && !dragTokenMoved && map) {
+      if (selectedTokenIds.has(dragTokenId)) selectedTokenIds.delete(dragTokenId);
+      else selectedTokenIds.add(dragTokenId);
+      renderToolbar(getBattlemaps(sess.sharedDoc), map);
+    } else if (dragMode === 'select' && selectBox && map) {
+      const minX = Math.min(selectBox.x1, selectBox.x2);
+      const maxX = Math.max(selectBox.x1, selectBox.x2);
+      const minY = Math.min(selectBox.y1, selectBox.y2);
+      const maxY = Math.max(selectBox.y1, selectBox.y2);
+      const draggedBox = (maxX - minX) >= 4 || (maxY - minY) >= 4;
+      if (!selectAdditive) selectedTokenIds.clear();
+      if (draggedBox) {
+        getHydratedTokens(map).forEach((t) => {
+          if (!canControlToken(t)) return;
+          if (t.x >= minX && t.x <= maxX && t.y >= minY && t.y <= maxY) selectedTokenIds.add(t.id);
+        });
+      }
+      selectBox = null;
+      renderToolbar(getBattlemaps(sess.sharedDoc), map);
     } else if (pendingTokenClickId && !dragTokenMoved && map) {
       // Single-clicking the already-selected token toggles its popover closed
       if (pendingTokenClickId !== wasSelectedTokenId) {
@@ -1177,7 +1358,11 @@ export function mountBattlemapView(container, initialSess, app) {
     if (activePointers.size === 0) {
       dragMode = null;
       dragTokenId = null;
-      dragTokenPreview = null;
+      dragTokenPreviews.clear();
+      dragGroupStart = null;
+      dragAnchorStart = null;
+      selectBox = null;
+      selectAdditive = false;
       dragDrawingState = null;
       dragTokenMoved = false;
       pendingTokenClickId = null;
@@ -1222,10 +1407,15 @@ export function mountBattlemapView(container, initialSess, app) {
       scheduleDraw();
       return;
     }
-    if (ui.selectedTokenId) {
+    if (ui.selectedTokenId || selectedTokenIds.size > 0 || ui.tool === 'select') {
       e.preventDefault();
       ui.selectedTokenId = null;
-      renderTokenActionBar(getActiveMap());
+      selectedTokenIds.clear();
+      if (ui.tool === 'select') {
+        ui.tool = 'move';
+        if (canvasEl) canvasEl.classList.remove('is-crosshair');
+      }
+      renderChrome();
       scheduleDraw();
       return;
     }
@@ -1273,6 +1463,8 @@ export function mountBattlemapView(container, initialSess, app) {
     const localCharIds = new Set(((app && app.state && app.state.characters) || []).map((c) => c && c.id).filter(Boolean));
     const rollDieSvg = '<svg width="12" height="12" class="shrink-0" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.2" fill="currentColor" stroke="none"/><circle cx="15.5" cy="8.5" r="1.2" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="8.5" cy="15.5" r="1.2" fill="currentColor" stroke="none"/><circle cx="15.5" cy="15.5" r="1.2" fill="currentColor" stroke="none"/></svg>';
     const hasEntries = initState.entries.length > 0;
+    const hiddenMons = effDM ? getHiddenMonsters(sess.dmOnlyDoc) : [];
+    const eyeSmallSvg = '<svg width="12" height="12" class="shrink-0" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>';
     initBannerEl.innerHTML = `
       <div class="hesavi-vtt-init-banner-cap">
         <div class="hesavi-vtt-init-cap-stack">
@@ -1283,7 +1475,7 @@ export function mountBattlemapView(container, initialSess, app) {
         </div>
       </div>
       <div class="hesavi-vtt-init-strip">
-        ${initState.entries.length === 0 ? `<div class="text-[11px] text-slate-400 px-2 py-1 self-center">Waiting for initiative rolls or Encounter prep...</div>` : initState.entries.map((e, idx) => {
+        ${initState.entries.length === 0 && hiddenMons.length === 0 ? `<div class="text-[11px] text-slate-400 px-2 py-1 self-center">Waiting for initiative rolls or Encounter prep...</div>` : initState.entries.map((e, idx) => {
           const isTurn = initState.combatStarted && idx === initState.activeIndex;
           const rCard = e.charId ? rosterById.get(e.charId) : null;
           const dispHp = rCard && rCard.hp !== undefined ? rCard.hp : e.hp;
@@ -1317,6 +1509,22 @@ export function mountBattlemapView(container, initialSess, app) {
             </div>
           `;
         }).join('')}
+        ${hiddenMons.map((hm) => {
+          const isUnrolled = hm.init === null || hm.init === undefined;
+          return `
+            <div role="button" tabindex="0" data-banner-entry="${esc(hm.id)}" class="hesavi-init-card is-hidden-mon" title="Hidden ambush monster — click Reveal to show players on map &amp; initiative">
+              <span class="hesavi-init-score ui-num text-amber-300">${isUnrolled ? '—' : esc(hm.init)}</span>
+              <div class="hesavi-init-card-top">
+                <span class="hesavi-init-avatar text-amber-300">${esc(String(hm.name || '?').slice(0, 2).toUpperCase())}</span>
+                <span class="text-[11px] font-extrabold text-amber-200 truncate min-w-0 pr-5">${esc(hm.name)}</span>
+              </div>
+              <div class="flex items-center justify-between gap-1 text-[10px] leading-none">
+                <span class="font-bold uppercase text-amber-300/90">Hidden</span>
+                <button type="button" data-banner-reveal-hid="${esc(hm.id)}" class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-amber-500/20 hover:bg-amber-500/35 border border-amber-500/50 text-[10px] font-extrabold text-amber-200 shrink-0" title="Reveal ${esc(hm.name)} on map and initiative">${eyeSmallSvg}<span>Reveal</span></button>
+              </div>
+            </div>
+          `;
+        }).join('')}
       </div>
       <div class="hesavi-vtt-init-banner-cap">
         ${effDM && initState.combatStarted && initState.entries.length > 0 ? `
@@ -1339,6 +1547,17 @@ export function mountBattlemapView(container, initialSess, app) {
           logRollToFeed(rolled[0].entry.name, `${rolled[0].entry.name} Initiative`, rolled[0].entry.type === 'npc' ? 'Monster Initiative' : 'Initiative', `1d20 (${rolled[0].roll})${rolled[0].mod ? ` ${rolled[0].mod >= 0 ? '+' : '-'} ${Math.abs(rolled[0].mod)}` : ''}`, rolled[0].total);
           sortInitiativeByRoll(sess.sharedDoc);
         }
+        renderChrome();
+        scheduleDraw();
+      });
+    });
+    initBannerEl.querySelectorAll('[data-banner-reveal-hid]').forEach((btn) => {
+      btn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        const hidId = btn.getAttribute('data-banner-reveal-hid');
+        if (!hidId) return;
+        const pub = syncRevealInitAndTokens(hidId);
+        if (pub) toast(`Revealed ${pub.name} to party!`);
         renderChrome();
         scheduleDraw();
       });
@@ -1380,6 +1599,8 @@ export function mountBattlemapView(container, initialSess, app) {
     const playSvg = '<svg width="12" height="12" class="shrink-0" aria-hidden="true" fill="currentColor" viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4"/></svg>';
     const stopSvg = '<svg width="11" height="11" class="shrink-0" aria-hidden="true" fill="currentColor" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2"/></svg>';
     const sortSvg = '<svg width="12" height="12" class="shrink-0" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" viewBox="0 0 24 24"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="15" y2="12"/><line x1="4" y1="18" x2="10" y2="18"/></svg>';
+    const eyeMenuSvg = '<svg width="12" height="12" class="shrink-0" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>';
+    const eyeOffMenuSvg = '<svg width="12" height="12" class="shrink-0" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><line x1="1" y1="1" x2="23" y2="23"/></svg>';
 
     toolbarEl.innerHTML = `
       <div class="hesavi-vtt-toolbar w-full">
@@ -1422,6 +1643,7 @@ export function mountBattlemapView(container, initialSess, app) {
               ${ui.initMenuOpen ? `
                 <div id="vtt-init-dropdown" class="hesavi-vtt-fog-dropdown" role="menu" aria-label="Initiative controls">
                   <div class="text-[10px] font-extrabold uppercase tracking-wider text-amber-300">Combat &amp; Order</div>
+                  <button type="button" id="vtt-init-menu-banner" role="menuitem" class="w-full h-7 px-2.5 rounded-lg inline-flex items-center justify-center gap-1.5 border text-[11px] font-bold ${initState.bannerActive ? 'bg-emerald-950/70 border-emerald-500/50 text-emerald-200 hover:bg-emerald-900/70' : 'bg-[#232833] border-amber-500/40 text-amber-300 hover:bg-[#2e3543]'}">${initState.bannerActive ? `${eyeMenuSvg}<span>Banner: ON</span>` : `${eyeOffMenuSvg}<span>Show Banner</span>`}</button>
                   ${initState.combatStarted
                     ? `<button type="button" id="vtt-init-menu-end" role="menuitem" class="w-full h-7 px-2.5 rounded-lg inline-flex items-center justify-center gap-1.5 bg-rose-950/70 border border-rose-500/40 text-[11px] font-bold text-rose-200 hover:bg-rose-900/70">${stopSvg}<span>End Combat</span></button>`
                     : `<button type="button" id="vtt-init-menu-start" role="menuitem" ${hasInitEntries ? '' : 'disabled'} class="w-full h-7 px-2.5 rounded-lg inline-flex items-center justify-center gap-1.5 text-[11px] font-bold border ${hasInitEntries ? 'bg-emerald-950/70 border-emerald-500/40 text-emerald-200 hover:bg-emerald-900/70' : 'bg-[#232833] border-[#384152] text-slate-400 opacity-50 cursor-not-allowed'}">${playSvg}<span>Start Combat</span></button>`}
@@ -1474,6 +1696,10 @@ export function mountBattlemapView(container, initialSess, app) {
         ` : ''}
         ${isDM && ui.playerViewPreview ? `<button type="button" id="vtt-btn-pov" class="hesavi-vtt-tool-btn is-open hesavi-vtt-desktop-only hesavi-vtt-pov-exit-center" title="Return to DM view">Exit POV</button>` : ''}
         <div class="hesavi-vtt-toolbar-group hesavi-vtt-toolbar-right" role="group" aria-label="Player tools">
+          <button type="button" id="vtt-btn-select" class="hesavi-vtt-tool-btn inline-flex items-center gap-1 ${ui.tool === 'select' ? 'is-active' : ''}" aria-pressed="${ui.tool === 'select'}" aria-label="Select and move multiple tokens" title="${selectedTokenIds.size > 1 ? `Select / Move Group (${selectedTokenIds.size} selected)` : 'Select / Move Group (or Ctrl/Cmd + click/drag)'}">
+            <svg width="16" height="16" class="shrink-0" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2" stroke-dasharray="3.5 3"/><circle cx="9.5" cy="9.5" r="1.5" fill="currentColor" stroke="none"/><circle cx="14.5" cy="14.5" r="1.5" fill="currentColor" stroke="none"/></svg>
+            ${selectedTokenIds.size > 1 ? `<span class="text-[10px] font-extrabold ui-num">(${selectedTokenIds.size})</span>` : ''}
+          </button>
           <div class="hesavi-vtt-tool-menu">
             <button type="button" id="vtt-btn-ruler" class="hesavi-vtt-tool-btn inline-flex items-center gap-0.5 ${ui.tool === 'ruler' ? 'is-active' : ''}" aria-haspopup="menu" aria-expanded="${Boolean(ui.rulerMenuOpen)}" aria-label="${ui.tool === 'ruler' ? `Ruler: ${activeRulerShape.label}` : 'Ruler'}" title="${ui.tool === 'ruler' ? `Ruler: ${activeRulerShape.label}` : 'Ruler (5 ft grid)'}">
               ${ui.tool === 'ruler'
@@ -1554,6 +1780,7 @@ export function mountBattlemapView(container, initialSess, app) {
         if (ui.tool === 'fog-reveal' || ui.tool === 'fog-hide' || ui.tool === 'draw' || ui.tool === 'draw-move') ui.tool = 'move';
         ui.drawer = null;
         ui.selectedTokenId = null;
+        selectedTokenIds.clear();
       }
       renderChrome();
       scheduleDraw();
@@ -1572,12 +1799,27 @@ export function mountBattlemapView(container, initialSess, app) {
     toolbarEl.querySelector('#vtt-btn-encounter')?.addEventListener('click', toggleEncounter);
     toolbarEl.querySelector('#vtt-btn-assets')?.addEventListener('click', toggleAssets);
     toolbarEl.querySelector('#vtt-btn-tokens')?.addEventListener('click', toggleTokens);
+    toolbarEl.querySelector('#vtt-btn-select')?.addEventListener('click', () => {
+      if (ui.tool === 'select') {
+        setTool('move');
+      } else {
+        ui.selectedTokenId = null;
+        ui.auraMenuOpen = false;
+        setTool('select');
+      }
+    });
     toolbarEl.querySelector('#vtt-btn-init-menu')?.addEventListener('click', () => {
       ui.initMenuOpen = !ui.initMenuOpen;
       ui.rulerMenuOpen = false;
       ui.drawMenuOpen = false;
       ui.fogMenuOpen = false;
       renderChrome();
+    });
+    toolbarEl.querySelector('#vtt-init-menu-banner')?.addEventListener('click', () => {
+      ui.initMenuOpen = false;
+      toggleInitiativeBanner();
+      renderChrome();
+      scheduleDraw();
     });
     toolbarEl.querySelector('#vtt-init-menu-start')?.addEventListener('click', () => {
       if (!hasInitEntries) return;
@@ -1720,6 +1962,8 @@ export function mountBattlemapView(container, initialSess, app) {
       stageHidden: ui.initStageHidden
     });
     const mapImportCount = mapImportPreview.publicEntries.length + mapImportPreview.hiddenEntries.length;
+    const unplaced = activeMap ? getUnplacedEncounterCombatants(initState.entries, hiddenMons, mapTokens) : { publicEntries: [], hiddenEntries: [] };
+    const unplacedCount = unplaced.publicEntries.length + unplaced.hiddenEntries.length;
     const stagedCrs = [
       ...initState.entries.filter((e) => e.type === 'npc').map((e) => e.cr || (findBestiary(e)?.cr || '')),
       ...hiddenMons.map((m) => m.cr || '')
@@ -1739,7 +1983,6 @@ export function mountBattlemapView(container, initialSess, app) {
             <span class="text-[11px] text-slate-400 ui-num">${roster.length} ${roster.length === 1 ? 'Hero' : 'Heroes'}</span>
           </div>
           <div class="flex items-center gap-1.5 flex-wrap">
-            <button type="button" id="vtt-enc-banner-toggle" class="h-7 px-2.5 rounded border text-[11px] font-extrabold ${initState.bannerActive ? 'bg-emerald-950 border-emerald-500/60 text-emerald-300' : 'bg-[#232833] border-amber-500/50 text-amber-300'}">${initState.bannerActive ? 'Initiative Banner: ON' : 'Activate Initiative'}</button>
             ${initState.combatStarted ? `<button type="button" id="vtt-init-end" class="h-7 px-2 rounded bg-[#1b1f27] border border-[#323949] text-[11px] font-bold text-amber-300">End Combat</button>` : `<button type="button" id="vtt-init-start" class="h-7 px-2.5 rounded ddb-btn-primary text-[11px] font-bold">Start Combat</button>`}
             <button type="button" id="vtt-drawer-close" class="h-7 px-2 rounded bg-[#232833] border border-[#384152] text-[11px] font-bold text-slate-300">Close</button>
           </div>
@@ -1748,6 +1991,7 @@ export function mountBattlemapView(container, initialSess, app) {
         <div class="flex flex-wrap items-center gap-1.5">
           <button type="button" id="vtt-init-add-party" class="h-7 px-2 rounded bg-[#232833] hover:bg-[#2e3543] border border-sky-500/40 text-[11px] font-bold text-sky-300">+ Party (${roster.length})</button>
           ${activeMap ? `<button type="button" id="vtt-init-from-map" class="h-7 px-2 rounded bg-[#232833] hover:bg-[#2e3543] border border-emerald-500/40 text-[11px] font-bold text-emerald-300 ${mapImportCount === 0 ? 'opacity-50 cursor-not-allowed' : ''}" ${mapImportCount === 0 ? 'disabled title="All combatant tokens on this map are already in the encounter"' : ''}>+ From Map (${mapImportCount})</button>` : ''}
+          ${activeMap ? `<button type="button" id="vtt-init-to-map" class="h-7 px-2 rounded bg-[#232833] hover:bg-[#2e3543] border border-sky-500/40 text-[11px] font-bold text-sky-300 ${unplacedCount === 0 ? 'opacity-50 cursor-not-allowed' : ''}" ${unplacedCount === 0 ? 'disabled title="All encounter combatants are already on this map"' : ''}>+ All to Map (${unplacedCount})</button>` : ''}
           <button type="button" id="vtt-init-sort" class="h-7 px-2 rounded bg-[#232833] border border-[#384152] text-[11px] font-bold text-sky-300">Sort</button>
           <button type="button" id="vtt-init-roll-npcs" class="h-7 px-2 rounded bg-[#232833] border border-[#384152] text-[11px] font-bold text-amber-300">Roll NPCs</button>
           <label class="inline-flex items-center gap-1 text-[11px] font-bold text-amber-300 cursor-pointer ml-1">
@@ -1760,11 +2004,11 @@ export function mountBattlemapView(container, initialSess, app) {
           ` : `<button type="button" id="vtt-init-clear" class="h-7 px-2 rounded bg-[#1b1f27] border border-[#323949] text-[11px] font-bold text-rose-300 ml-auto">Clear</button>`}
         </div>
 
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+        <div class="space-y-2">
           <div class="space-y-1.5">
             <input id="vtt-init-mon-search" type="search" value="${esc(ui.initMonsterQuery)}" placeholder="Search Bestiary to stage or spawn..." class="w-full h-8 px-2.5 rounded-lg bg-[#0f1218] border border-[#323949] focus:border-amber-400 focus:outline-none text-xs text-white" />
             ${monMatches.length > 0 ? `
-              <div class="space-y-1 max-h-48 overflow-y-auto pr-1">
+              <div class="hesavi-vtt-enc-grid max-h-44 overflow-y-auto pr-1">
                 ${monMatches.map((m) => `
                   <div class="p-2 rounded bg-[#14171f] border border-[#2a303c] flex flex-wrap items-center justify-between gap-1.5">
                     <div class="min-w-0">
@@ -1782,74 +2026,68 @@ export function mountBattlemapView(container, initialSess, app) {
             ` : ''}
           </div>
 
-          <div class="space-y-1.5 max-h-56 overflow-y-auto pr-1">
-            ${initState.entries.length === 0 && hiddenMons.length === 0 ? `<div class="text-[11px] text-slate-400 py-2">Stage party members or monsters here. Activate Initiative when ready to show the banner to players.</div>` : ''}
-            ${initState.entries.map((e, idx) => {
-              const matched = findBestiary(e);
-              return `
-                <div class="p-2 rounded bg-[#14171f] border border-[#2a303c] space-y-1.5">
-                  <div class="flex items-center gap-1.5">
-                    <input type="number" data-init-val-input="${esc(e.id)}" value="${e.init !== null && e.init !== undefined ? esc(e.init) : ''}" placeholder="—" class="w-11 h-7 rounded bg-[#0f1218] border border-[#384152] text-center text-xs font-extrabold text-amber-300 ui-num shrink-0" />
-                    <div class="min-w-0 flex-1">
-                      <div class="text-xs font-bold text-white truncate">${esc(e.name)} <span class="text-[11px] text-slate-400">${e.type === 'npc' ? (e.cr ? `CR ${esc(e.cr)}` : 'NPC') : 'PC'}</span></div>
-                      <div class="text-[11px] text-slate-400 ui-num">${e.hp !== null && e.hp !== undefined ? `HP ${e.hp}${e.maxHp ? `/${e.maxHp}` : ''}` : ''}${e.ac !== null && e.ac !== undefined ? ` &bull; AC ${e.ac}` : ''}</div>
+          ${initState.entries.length === 0 && hiddenMons.length === 0
+            ? `<div class="text-[11px] text-slate-400 py-2">Stage party members or monsters here. Toggle Show Banner in Init &#x25BE; when ready for players.</div>`
+            : `<div class="hesavi-vtt-enc-grid max-h-72 overflow-y-auto pr-1">
+                ${initState.entries.map((e, idx) => {
+                  const matched = findBestiary(e);
+                  return `
+                    <div class="p-2 rounded bg-[#14171f] border border-[#2a303c] space-y-1.5">
+                      <div class="flex items-center gap-1.5">
+                        <input type="number" data-init-val-input="${esc(e.id)}" value="${e.init !== null && e.init !== undefined ? esc(e.init) : ''}" placeholder="—" class="w-11 h-7 rounded bg-[#0f1218] border border-[#384152] text-center text-xs font-extrabold text-amber-300 ui-num shrink-0" />
+                        <div class="min-w-0 flex-1">
+                          <div class="text-xs font-bold text-white truncate">${esc(e.name)} <span class="text-[11px] text-slate-400">${e.type === 'npc' ? (e.cr ? `CR ${esc(e.cr)}` : 'NPC') : 'PC'}</span></div>
+                          <div class="text-[11px] text-slate-400 ui-num">${e.hp !== null && e.hp !== undefined ? `HP ${e.hp}${e.maxHp ? `/${e.maxHp}` : ''}` : ''}${e.ac !== null && e.ac !== undefined ? ` &bull; AC ${e.ac}` : ''}</div>
+                        </div>
+                        <button type="button" data-init-roll-one="${esc(e.id)}" class="h-7 px-2 rounded bg-[#232833] border border-amber-500/40 text-[11px] font-bold text-amber-300">d20</button>
+                      </div>
+                      <div class="flex flex-wrap items-center gap-1">
+                        <button type="button" data-init-move="${esc(e.id)}" data-dir="-1" class="h-7 px-1.5 rounded bg-[#232833] border border-[#384152] text-[11px] font-bold text-slate-300" ${idx === 0 ? 'disabled' : ''}>&uarr;</button>
+                        <button type="button" data-init-move="${esc(e.id)}" data-dir="1" class="h-7 px-1.5 rounded bg-[#232833] border border-[#384152] text-[11px] font-bold text-slate-300" ${idx === initState.entries.length - 1 ? 'disabled' : ''}>&darr;</button>
+                        ${activeMap ? `<button type="button" data-init-spawn="${esc(e.id)}" class="h-7 px-2 rounded bg-[#232833] border border-[#384152] text-[11px] font-bold text-emerald-300">+ Map</button>` : ''}
+                        ${matched ? `<button type="button" data-vtt-init-stat="${esc(matched.name)}" class="h-7 px-2 rounded bg-[#232833] border border-[#384152] text-[11px] font-bold text-sky-300">Stat</button>` : ''}
+                        ${e.type === 'npc' ? `
+                          <select data-init-ctrl="${esc(e.id)}" aria-label="Control access" class="h-7 px-1.5 rounded bg-[#0f1218] border border-[#323949] text-[11px] font-bold text-sky-300">
+                            <option value="" ${!e.controllerCharId ? 'selected' : ''}>DM</option>
+                            ${roster.map((c) => `<option value="${esc(c.id)}" ${e.controllerCharId === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}
+                          </select>
+                          <button type="button" data-init-hide="${esc(e.id)}" class="h-7 px-2 rounded bg-amber-950/60 border border-amber-500/40 text-[11px] font-bold text-amber-300">Hide</button>
+                        ` : ''}
+                        <button type="button" data-init-del="${esc(e.id)}" class="h-7 px-2 ml-auto rounded bg-[#1b1f27] border border-[#323949] text-[11px] font-bold text-rose-300">&times;</button>
+                      </div>
                     </div>
-                    <button type="button" data-init-roll-one="${esc(e.id)}" class="h-7 px-2 rounded bg-[#232833] border border-amber-500/40 text-[11px] font-bold text-amber-300">d20</button>
+                  `;
+                }).join('')}
+                ${hiddenMons.map((hm) => `
+                  <div class="p-2 rounded bg-[#14171f] border border-dashed border-amber-500/50 space-y-1.5">
+                    <div class="flex items-center gap-1.5">
+                      <input type="number" data-hid-val-input="${esc(hm.id)}" value="${hm.init !== null && hm.init !== undefined ? esc(hm.init) : ''}" placeholder="—" class="w-11 h-7 rounded bg-[#0f1218] border border-amber-500/40 text-center text-xs font-extrabold text-amber-300 ui-num shrink-0" />
+                      <div class="min-w-0 flex-1">
+                        <div class="text-xs font-bold text-white truncate">${esc(hm.name)} <span class="text-[11px] text-amber-300 uppercase">Hidden</span></div>
+                        <div class="text-[11px] text-slate-400 ui-num">CR ${esc(hm.cr || '?')} &bull; HP ${hm.hp}/${hm.maxHp} &bull; AC ${hm.ac}</div>
+                      </div>
+                      <button type="button" data-hid-roll-one="${esc(hm.id)}" class="h-7 px-2 rounded bg-[#232833] border border-amber-500/40 text-[11px] font-bold text-amber-300">d20</button>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-1">
+                      <button type="button" data-hid-reveal="${esc(hm.id)}" class="h-7 px-2 rounded ddb-btn-primary text-[11px] font-bold">Reveal</button>
+                      ${activeMap ? `<button type="button" data-hid-spawn="${esc(hm.id)}" class="h-7 px-2 rounded bg-[#232833] border border-[#384152] text-[11px] font-bold text-emerald-300">+ Map</button>` : ''}
+                      <button type="button" data-vtt-init-stat="${esc(hm.monsterName || hm.name)}" class="h-7 px-2 rounded bg-[#232833] border border-[#384152] text-[11px] font-bold text-sky-300">Stat</button>
+                      <button type="button" data-hid-del="${esc(hm.id)}" class="h-7 px-2 ml-auto rounded bg-[#1b1f27] border border-[#323949] text-[11px] font-bold text-rose-300">&times;</button>
+                    </div>
                   </div>
-                  <div class="flex flex-wrap items-center gap-1">
-                    <button type="button" data-init-move="${esc(e.id)}" data-dir="-1" class="h-7 px-1.5 rounded bg-[#232833] border border-[#384152] text-[11px] font-bold text-slate-300" ${idx === 0 ? 'disabled' : ''}>&uarr;</button>
-                    <button type="button" data-init-move="${esc(e.id)}" data-dir="1" class="h-7 px-1.5 rounded bg-[#232833] border border-[#384152] text-[11px] font-bold text-slate-300" ${idx === initState.entries.length - 1 ? 'disabled' : ''}>&darr;</button>
-                    ${activeMap ? `<button type="button" data-init-spawn="${esc(e.id)}" class="h-7 px-2 rounded bg-[#232833] border border-[#384152] text-[11px] font-bold text-emerald-300">+ Map</button>` : ''}
-                    ${matched ? `<button type="button" data-vtt-init-stat="${esc(matched.name)}" class="h-7 px-2 rounded bg-[#232833] border border-[#384152] text-[11px] font-bold text-sky-300">Stat</button>` : ''}
-                    ${e.type === 'npc' ? `
-                      <select data-init-ctrl="${esc(e.id)}" aria-label="Control access" class="h-7 px-1.5 rounded bg-[#0f1218] border border-[#323949] text-[11px] font-bold text-sky-300">
-                        <option value="" ${!e.controllerCharId ? 'selected' : ''}>DM</option>
-                        ${roster.map((c) => `<option value="${esc(c.id)}" ${e.controllerCharId === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}
-                      </select>
-                      <button type="button" data-init-hide="${esc(e.id)}" class="h-7 px-2 rounded bg-amber-950/60 border border-amber-500/40 text-[11px] font-bold text-amber-300">Hide</button>
-                    ` : ''}
-                    <button type="button" data-init-del="${esc(e.id)}" class="h-7 px-2 ml-auto rounded bg-[#1b1f27] border border-[#323949] text-[11px] font-bold text-rose-300">&times;</button>
-                  </div>
-                </div>
-              `;
-            }).join('')}
-            ${hiddenMons.map((hm) => `
-              <div class="p-2 rounded bg-[#14171f] border border-dashed border-amber-500/50 space-y-1.5">
-                <div class="flex items-center gap-1.5">
-                  <input type="number" data-hid-val-input="${esc(hm.id)}" value="${hm.init !== null && hm.init !== undefined ? esc(hm.init) : ''}" placeholder="—" class="w-11 h-7 rounded bg-[#0f1218] border border-amber-500/40 text-center text-xs font-extrabold text-amber-300 ui-num shrink-0" />
-                  <div class="min-w-0 flex-1">
-                    <div class="text-xs font-bold text-white truncate">${esc(hm.name)} <span class="text-[11px] text-amber-300 uppercase">Hidden</span></div>
-                    <div class="text-[11px] text-slate-400 ui-num">CR ${esc(hm.cr || '?')} &bull; HP ${hm.hp}/${hm.maxHp} &bull; AC ${hm.ac}</div>
-                  </div>
-                  <button type="button" data-hid-roll-one="${esc(hm.id)}" class="h-7 px-2 rounded bg-[#232833] border border-amber-500/40 text-[11px] font-bold text-amber-300">d20</button>
-                </div>
-                <div class="flex flex-wrap items-center gap-1">
-                  <button type="button" data-hid-reveal="${esc(hm.id)}" class="h-7 px-2 rounded ddb-btn-primary text-[11px] font-bold">Reveal</button>
-                  ${activeMap ? `<button type="button" data-hid-spawn="${esc(hm.id)}" class="h-7 px-2 rounded bg-[#232833] border border-[#384152] text-[11px] font-bold text-emerald-300">+ Map</button>` : ''}
-                  <button type="button" data-vtt-init-stat="${esc(hm.monsterName || hm.name)}" class="h-7 px-2 rounded bg-[#232833] border border-[#384152] text-[11px] font-bold text-sky-300">Stat</button>
-                  <button type="button" data-hid-del="${esc(hm.id)}" class="h-7 px-2 ml-auto rounded bg-[#1b1f27] border border-[#323949] text-[11px] font-bold text-rose-300">&times;</button>
-                </div>
-              </div>
-            `).join('')}
-          </div>
+                `).join('')}
+              </div>`}
         </div>
       </div>
     `;
 
     drawerEl.querySelector('#vtt-drawer-close')?.addEventListener('click', () => { ui.drawer = null; renderChrome(); });
-    drawerEl.querySelector('#vtt-enc-banner-toggle')?.addEventListener('click', () => {
-      const next = !initState.bannerActive;
-      setInitiativeBannerActive(sess.sharedDoc, next);
-      if (next) ui.initBannerCollapsed = false;
-      toast(next ? 'Initiative Banner activated for party!' : 'Initiative Banner hidden.');
-      renderChrome();
-    });
     drawerEl.querySelector('#vtt-init-start')?.addEventListener('click', () => { startCombat(sess.sharedDoc); ui.initBannerCollapsed = false; renderChrome(); scheduleDraw(); });
     drawerEl.querySelector('#vtt-init-end')?.addEventListener('click', () => { endCombat(sess.sharedDoc); renderChrome(); scheduleDraw(); });
     drawerEl.querySelector('#vtt-init-sort')?.addEventListener('click', () => { sortInitiativeByRoll(sess.sharedDoc); renderChrome(); });
     drawerEl.querySelector('#vtt-init-roll-npcs')?.addEventListener('click', () => {
       const pubRolled = rollInitiativeEntries(sess.sharedDoc, { onlyUnrolled: true, onlyNpcs: true });
-      pubRolled.forEach((r) => logRollToFeed(r.entry.name, `${r.entry.name} Initiative`, 'Monster Initiative', `1d20 (${r.roll})${r.mod ? ` ${r.mod >= 0 ? '+' : '-'} ${Math.abs(r.mod)}` : ''}`, r.total));
+      pubRolled.forEach((r) => logEncounterRoll(r.entry.name, `${r.entry.name} Initiative`, 'Monster Initiative', `1d20 (${r.roll})${r.mod ? ` ${r.mod >= 0 ? '+' : '-'} ${Math.abs(r.mod)}` : ''}`, r.total));
       const hidRolled = rollHiddenMonstersInitiative(sess.dmOnlyDoc, { onlyUnrolled: true });
       toast(`Rolled initiative for ${pubRolled.length + hidRolled.length} NPC(s).`);
       renderChrome();
@@ -1894,6 +2132,75 @@ export function mountBattlemapView(container, initialSess, app) {
       renderChrome();
       scheduleDraw();
     });
+    drawerEl.querySelector('#vtt-init-to-map')?.addEventListener('click', () => {
+      if (!activeMap) return;
+      const curTokens = getTokensForMap(sess.sharedDoc, sess.dmOnlyDoc, activeMap.id, true);
+      const missing = getUnplacedEncounterCombatants(getInitiativeState(sess.sharedDoc).entries, getHiddenMonsters(sess.dmOnlyDoc), curTokens);
+      const items = [
+        ...missing.publicEntries.map((en) => {
+          const rCard = en.charId ? roster.find((c) => c.id === en.charId) : null;
+          const mon = en.type === 'npc' ? findBestiary(en) : null;
+          const mName = en.monsterName || (en.type === 'npc' ? en.name : '');
+          return {
+            hidden: false,
+            raw: {
+              mapId: activeMap.id,
+              name: en.name,
+              type: en.type,
+              size: en.type === 'npc' ? inferMonsterGridSize(mon && mon.size) : 1,
+              color: en.type === 'npc' ? '#f43f5e' : '#38bdf8',
+              charId: en.charId || '',
+              initId: en.id,
+              controllerCharId: en.controllerCharId || '',
+              monsterName: en.monsterName || '',
+              imageHash: mName && isDM ? getMonsterImage(sess.dmOnlyDoc, mName) : '',
+              avatarDataUrl: rCard ? rCard.avatarDataUrl : '',
+              hp: en.hp,
+              maxHp: en.maxHp
+            }
+          };
+        }),
+        ...missing.hiddenEntries.map((hm) => {
+          const mName = hm.monsterName || hm.name;
+          const mon = findBestiary({ type: 'npc', monsterName: mName });
+          return {
+            hidden: true,
+            raw: {
+              mapId: activeMap.id,
+              name: hm.name,
+              type: 'npc',
+              size: inferMonsterGridSize(mon && mon.size),
+              color: '#f43f5e',
+              initId: hm.id,
+              monsterName: mName,
+              imageHash: mName && isDM ? getMonsterImage(sess.dmOnlyDoc, mName) : '',
+              hp: hm.hp,
+              maxHp: hm.maxHp
+            }
+          };
+        })
+      ];
+      if (items.length === 0) {
+        toast('All encounter combatants are already on this map.');
+        return;
+      }
+      const hasVisibleCanvas = Boolean(wrapEl && wrapEl.clientWidth >= 20 && wrapEl.clientHeight >= 20);
+      const anchor = hasVisibleCanvas
+        ? screenToWorld(wrapEl.clientWidth / 2, wrapEl.clientHeight / 2)
+        : { x: activeMap.width / 2, y: activeMap.height / 2 };
+      const positions = computeBatchSpawnPositions(anchor.x, anchor.y, items.map((it) => ({ size: it.raw.size })), curTokens, activeMap, ui.snap && activeMap.gridEnabled);
+      selectedTokenIds.clear();
+      items.forEach((it, idx) => {
+        const pos = positions[idx] || anchor;
+        const tok = upsertBattlemapToken(sess.sharedDoc, sess.dmOnlyDoc, Object.assign({}, it.raw, { x: pos.x, y: pos.y }), { hidden: Boolean(it.hidden && isDM) });
+        if (tok && tok.id) selectedTokenIds.add(tok.id);
+      });
+      ui.selectedTokenId = null;
+      ui.auraMenuOpen = false;
+      toast(`Added ${items.length} token${items.length === 1 ? '' : 's'} to map (selected for group move).`);
+      renderChrome();
+      scheduleDraw();
+    });
     drawerEl.querySelector('#vtt-init-stage-hidden')?.addEventListener('change', (e) => { ui.initStageHidden = e.target.checked; });
 
     const monSearch = drawerEl.querySelector('#vtt-init-mon-search');
@@ -1921,7 +2228,7 @@ export function mountBattlemapView(container, initialSess, app) {
         toast(`Staged ${label} (hidden).`);
       } else {
         upsertInitiativeEntry(sess.sharedDoc, { name: label, monsterName: m.name, cr: m.cr || '', init: initVal, initMod: mod, hp, maxHp: hp, ac, type: 'npc' });
-        if (rollNow) logRollToFeed(label, `${label} Initiative`, 'Monster Initiative', `1d20 (${rolled})${mod ? ` ${mod >= 0 ? '+' : '-'} ${Math.abs(mod)}` : ''}`, initVal);
+        if (rollNow) logEncounterRoll(label, `${label} Initiative`, 'Monster Initiative', `1d20 (${rolled})${mod ? ` ${mod >= 0 ? '+' : '-'} ${Math.abs(mod)}` : ''}`, initVal);
         toast(`Added ${label}${initVal !== null ? ` (Init ${initVal})` : ' (staged)'}.`);
       }
       ui.initMonsterQuery = '';
@@ -1934,22 +2241,21 @@ export function mountBattlemapView(container, initialSess, app) {
     drawerEl.querySelectorAll('[data-init-val-input]').forEach((inp) => inp.addEventListener('change', () => { setInitiativeValue(sess.sharedDoc, inp.getAttribute('data-init-val-input'), inp.value); renderChrome(); }));
     drawerEl.querySelectorAll('[data-init-roll-one]').forEach((btn) => btn.addEventListener('click', () => {
       const rolled = rollInitiativeEntries(sess.sharedDoc, { ids: [btn.getAttribute('data-init-roll-one')], onlyUnrolled: false });
-      if (rolled[0]) logRollToFeed(rolled[0].entry.name, `${rolled[0].entry.name} Initiative`, rolled[0].entry.type === 'npc' ? 'Monster Initiative' : 'Initiative', `1d20 (${rolled[0].roll})${rolled[0].mod ? ` ${rolled[0].mod >= 0 ? '+' : '-'} ${Math.abs(rolled[0].mod)}` : ''}`, rolled[0].total);
+      if (rolled[0]) logEncounterRoll(rolled[0].entry.name, `${rolled[0].entry.name} Initiative`, rolled[0].entry.type === 'npc' ? 'Monster Initiative' : 'Initiative', `1d20 (${rolled[0].roll})${rolled[0].mod ? ` ${rolled[0].mod >= 0 ? '+' : '-'} ${Math.abs(rolled[0].mod)}` : ''}`, rolled[0].total);
       renderChrome();
     }));
     drawerEl.querySelectorAll('[data-init-move]').forEach((btn) => btn.addEventListener('click', () => { moveInitiativeEntry(sess.sharedDoc, btn.getAttribute('data-init-move'), Number(btn.getAttribute('data-dir'))); renderChrome(); }));
     drawerEl.querySelectorAll('[data-init-ctrl]').forEach((sel) => sel.addEventListener('change', () => { setInitiativeController(sess.sharedDoc, sel.getAttribute('data-init-ctrl'), sel.value); renderChrome(); }));
     drawerEl.querySelectorAll('[data-init-hide]').forEach((btn) => btn.addEventListener('click', () => {
-      const oldId = btn.getAttribute('data-init-hide');
-      const hidden = hidePublicInitiativeEntry(sess.dmOnlyDoc, sess.sharedDoc, oldId);
-      if (hidden) relinkBattlemapTokensInitId(sess.sharedDoc, sess.dmOnlyDoc, oldId, hidden.id);
-      renderChrome();
+      syncHideInitAndTokens(btn.getAttribute('data-init-hide'));
+      renderChrome(); scheduleDraw();
     }));
     drawerEl.querySelectorAll('[data-init-del]').forEach((btn) => btn.addEventListener('click', () => {
       const initId = btn.getAttribute('data-init-del');
       const entry = initState.entries.find((e) => e && e.id === initId);
       removeInitiativeEntry(sess.sharedDoc, initId);
       const removed = deleteBattlemapTokensByInitId(sess.sharedDoc, sess.dmOnlyDoc, initId, { charId: (entry && entry.charId) || '' });
+      removed.forEach((id) => selectedTokenIds.delete(id));
       if (ui.selectedTokenId && removed.includes(ui.selectedTokenId)) { ui.selectedTokenId = null; ui.auraMenuOpen = false; }
       renderChrome(); scheduleDraw();
     }));
@@ -1966,13 +2272,9 @@ export function mountBattlemapView(container, initialSess, app) {
       renderChrome();
     }));
     drawerEl.querySelectorAll('[data-hid-reveal]').forEach((btn) => btn.addEventListener('click', () => {
-      const hidId = btn.getAttribute('data-hid-reveal');
-      const pub = revealHiddenMonster(sess.dmOnlyDoc, sess.sharedDoc, hidId);
-      if (pub) {
-        relinkBattlemapTokensInitId(sess.sharedDoc, sess.dmOnlyDoc, hidId, pub.id);
-        toast(`Revealed ${pub.name} to party!`);
-      }
-      renderChrome();
+      const pub = syncRevealInitAndTokens(btn.getAttribute('data-hid-reveal'));
+      if (pub) toast(`Revealed ${pub.name} to party!`);
+      renderChrome(); scheduleDraw();
     }));
     drawerEl.querySelectorAll('[data-hid-spawn]').forEach((btn) => btn.addEventListener('click', () => {
       const hm = hiddenMons.find((x) => x.id === btn.getAttribute('data-hid-spawn'));
@@ -1983,6 +2285,7 @@ export function mountBattlemapView(container, initialSess, app) {
       const hidId = btn.getAttribute('data-hid-del');
       removeHiddenMonster(sess.dmOnlyDoc, hidId);
       const removed = deleteBattlemapTokensByInitId(sess.sharedDoc, sess.dmOnlyDoc, hidId);
+      removed.forEach((id) => selectedTokenIds.delete(id));
       if (ui.selectedTokenId && removed.includes(ui.selectedTokenId)) { ui.selectedTokenId = null; ui.auraMenuOpen = false; }
       renderChrome(); scheduleDraw();
     }));
@@ -2133,6 +2436,7 @@ export function mountBattlemapView(container, initialSess, app) {
           const next = getActiveMap();
           if (next) { ensureMapBlob(next); fitCameraToMap(next); }
           ui.selectedTokenId = null;
+          selectedTokenIds.clear();
           renderChrome();
         });
       });
@@ -2160,6 +2464,7 @@ export function mountBattlemapView(container, initialSess, app) {
             imgCache.delete(deletedMap.blobHash);
           }
           ui.selectedTokenId = null;
+          selectedTokenIds.clear();
           fitCameraToMap(getActiveMap());
           refreshStorage();
         });
@@ -2584,8 +2889,8 @@ export function mountBattlemapView(container, initialSess, app) {
         renderChrome(); scheduleDraw();
       });
       tokenBarEl.querySelector('#vtt-tok-vis')?.addEventListener('click', () => {
-        if (tok.isHidden) revealBattlemapToken(sess.dmOnlyDoc, sess.sharedDoc, tok.id);
-        else hideBattlemapToken(sess.dmOnlyDoc, sess.sharedDoc, tok.id);
+        if (tok.isHidden) syncRevealTokenAndInit(tok);
+        else syncHideTokenAndInit(tok);
         renderChrome(); scheduleDraw();
       });
       tokenBarEl.querySelector('#vtt-tok-del')?.addEventListener('click', (ev) => {
@@ -2625,6 +2930,7 @@ export function mountBattlemapView(container, initialSess, app) {
         if (hidId && !hasOtherLink(hidId)) {
           removeHiddenMonster(sess.dmOnlyDoc, hidId);
         }
+        selectedTokenIds.delete(tok.id);
         ui.selectedTokenId = null;
         ui.auraMenuOpen = false;
         renderChrome(); scheduleDraw();

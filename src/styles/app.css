@@ -2136,6 +2136,16 @@
     .hesavi-init-card.is-down {
       opacity: 0.58;
     }
+    .hesavi-init-card.is-hidden-mon {
+      border-style: dashed;
+      border-color: rgba(245, 158, 11, 0.55);
+      background: rgba(20, 23, 31, 0.85);
+    }
+    .hesavi-vtt-enc-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(17.5rem, 1fr));
+      gap: 0.45rem;
+    }
     .hesavi-init-card-top {
       display: flex;
       align-items: center;
