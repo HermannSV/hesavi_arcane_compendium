@@ -1219,7 +1219,7 @@ test('20. Interactive Monster Statblocks: attacks, damage, recharge, spell chips
   // Lich Spellcasting renders clickable spell chips & expands inline
   const lich = db.monsters.find((m) => m.name === 'Lich');
   const lichHtml = sandbox.renderMonsterStatblockHtml(lich);
-  assert.ok(lichHtml.includes("toggleMonsterInlineSpell('lich:disintegrate')") || lichHtml.includes("toggleMonsterInlineSpell('lich:finger of death')"), 'Lich should render clickable inline spell chips');
+  assert.ok(/toggleMonsterInlineSpell\('lich:(disintegrate|finger of death)'/.test(lichHtml), 'Lich should render clickable inline spell chips');
 
   // Seed a Halfling player character with Bless active — monster roll must NOT apply player buffs or player name
   vm.runInContext("state.characters = [validateCharacterSchema({ id: 'pc_hal', name: 'Pip', raceKey: 'halfling', classKey: 'cleric', level: 5 })]; state.activeCharacterId = 'pc_hal';", sandbox);
@@ -1613,3 +1613,42 @@ test('Multiclass unified classes, Pact Magic separation, spell caps, prereqs, HP
   assert.equal(fw35.level, 9);
   assert.equal(fw35.classes[1].level, 6);
 });
+
+test('Unified Left/Right Side-Wing Drawers: x-position routing, Compendium eviction, toggle, and backStack', () => {
+  const sb = createSandbox();
+  sb.window.innerWidth = 1600;
+  sb.window.innerHeight = 900;
+
+  // 1. Click x-position routing + fallback
+  assert.equal(sb.resolveWingSideFromClick({ clientX: 200, clientY: 120 }), 'left');
+  assert.equal(sb.resolveWingSideFromClick({ clientX: 1200, clientY: 120 }), 'right');
+  assert.equal(sb.resolveWingSideFromClick(null), 'right');
+  assert.equal(sb.resolveWingSideFromClick({ currentTarget: { closest: () => ({ dataset: { wingSide: 'left' } }) } }), 'left');
+
+  // 2. Compendium side resolution & eviction when both wings full (replace right, keep left open)
+  sb.closeAllWingDrawers({ rerender: false });
+  assert.equal(sb.resolveCompendiumWingSide(), 'right');
+  sb.openWingDrawer('right', { kind: 'feature', key: 'feat_r', title: 'Right Feature' }, { refreshTriggers: false });
+  assert.equal(sb.resolveCompendiumWingSide(), 'left');
+  sb.openWingDrawer('left', { kind: 'feature', key: 'feat_l', title: 'Left Feature' }, { refreshTriggers: false });
+  assert.equal(sb.resolveCompendiumWingSide(), 'right');
+  sb.openWingDrawer(sb.resolveCompendiumWingSide(), { kind: 'search_compendium', key: 'compendium', title: 'Compendium' }, { forceOpen: true, refreshTriggers: false });
+  assert.equal(sb.state.wings.left.key, 'feat_l', 'Left wing must remain open when Compendium replaces right wing');
+  assert.equal(sb.state.wings.right.kind, 'search_compendium', 'Right wing must now hold Compendium');
+
+  // 3. Nested wing item pushes onto backStack when opposite wing is full, and wingGoBack restores previous entry
+  sb.openNestedWingItem('right', { kind: 'spell', key: 'fireball', ctx: 'search', title: 'Fireball' });
+  assert.equal(sb.state.wings.right.key, 'fireball');
+  assert.equal(sb.state.wings.right.backStack.length, 1);
+  sb.wingGoBack('right');
+  assert.equal(sb.state.wings.right.kind, 'search_compendium');
+
+  // 4. Re-opening same entry toggles it closed
+  sb.openWingDrawer('left', { kind: 'feature', key: 'feat_l', title: 'Left Feature' }, { refreshTriggers: false });
+  assert.equal(sb.state.wings.left, null, 'Re-clicking an open entry should close its wing');
+
+  // 5. Nested item with free opposite wing opens on opposite side
+  sb.openNestedWingItem('right', { kind: 'spell', key: 'bane', ctx: 'search', title: 'Bane' });
+  assert.equal(sb.state.wings.left.key, 'bane', 'Nested item should use free opposite wing on desktop');
+});
+

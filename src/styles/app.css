@@ -14,7 +14,11 @@
       --ddb-gold: #eab308;
       --ddb-text: #f4f4f5;
       --ddb-text-muted: #a1a1aa;
+      --app-header-h: 4rem;
       --ui-side-float-w: min(368px, calc(100vw - 1.5rem));
+    }
+    html {
+      scrollbar-gutter: stable;
     }
     @media (min-width: 640px) {
       :root {
@@ -376,13 +380,14 @@
     .ui-pill-strip {
       display: flex;
       align-items: center;
+      justify-content: safe center;
       gap: 0.375rem;
       overflow-x: auto;
       -webkit-overflow-scrolling: touch;
       scrollbar-width: none;
-      padding: 0.125rem 1rem 0.125rem 0.0625rem;
-      -webkit-mask-image: linear-gradient(to right, #000 94%, transparent);
-      mask-image: linear-gradient(to right, #000 94%, transparent);
+      padding: 0.125rem 0.75rem;
+      -webkit-mask-image: linear-gradient(to right, transparent, #000 0.75rem, #000 calc(100% - 0.75rem), transparent);
+      mask-image: linear-gradient(to right, transparent, #000 0.75rem, #000 calc(100% - 0.75rem), transparent);
     }
     .ui-pill-strip::-webkit-scrollbar {
       display: none;
@@ -889,32 +894,32 @@
     .ui-floating-modal .ui-side-panel-body {
       padding: 0.65rem 0.75rem calc(1.5rem + env(safe-area-inset-bottom, 0px));
     }
-    /* Keep character sheets and compendium in a clean mobile viewport inside floating modals & VTT wings */
-    :is(.ui-floating-modal, .hesavi-vtt-wing) .ddb-card {
+    /* Keep character sheets and compendium in a clean mobile viewport inside floating modals & side-wing drawers */
+    :is(.ui-floating-modal, .hesavi-vtt-wing, .ui-wing) .ddb-card {
       padding: 0.65rem !important;
     }
-    :is(.ui-floating-modal, .hesavi-vtt-wing) .ddb-card-alt {
+    :is(.ui-floating-modal, .hesavi-vtt-wing, .ui-wing) .ddb-card-alt {
       padding: 0.55rem !important;
     }
-    :is(.ui-floating-modal, .hesavi-vtt-wing) .sm\:grid-cols-6 {
+    :is(.ui-floating-modal, .hesavi-vtt-wing, .ui-wing) .sm\:grid-cols-6 {
       grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
     }
-    :is(.ui-floating-modal, .hesavi-vtt-wing) .sm\:grid-cols-3,
-    :is(.ui-floating-modal, .hesavi-vtt-wing) .sm\:grid-cols-4,
-    :is(.ui-floating-modal, .hesavi-vtt-wing) .md\:grid-cols-2,
-    :is(.ui-floating-modal, .hesavi-vtt-wing) .lg\:grid-cols-3 {
+    :is(.ui-floating-modal, .hesavi-vtt-wing, .ui-wing) .sm\:grid-cols-3,
+    :is(.ui-floating-modal, .hesavi-vtt-wing, .ui-wing) .sm\:grid-cols-4,
+    :is(.ui-floating-modal, .hesavi-vtt-wing, .ui-wing) .md\:grid-cols-2,
+    :is(.ui-floating-modal, .hesavi-vtt-wing, .ui-wing) .lg\:grid-cols-3 {
       grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
     }
-    :is(.ui-floating-modal, .hesavi-vtt-wing) .sm\:grid-cols-2 {
+    :is(.ui-floating-modal, .hesavi-vtt-wing, .ui-wing) .sm\:grid-cols-2 {
       grid-template-columns: repeat(1, minmax(0, 1fr)) !important;
     }
-    :is(.ui-floating-modal, .hesavi-vtt-wing) .sm\:hidden {
+    :is(.ui-floating-modal, .hesavi-vtt-wing, .ui-wing) .sm\:hidden {
       display: inline !important;
     }
-    :is(.ui-floating-modal, .hesavi-vtt-wing) .hidden.sm\:inline {
+    :is(.ui-floating-modal, .hesavi-vtt-wing, .ui-wing) .hidden.sm\:inline {
       display: none !important;
     }
-    :is(.ui-floating-modal, .hesavi-vtt-wing) .stat-hex {
+    :is(.ui-floating-modal, .hesavi-vtt-wing, .ui-wing) .stat-hex {
       min-height: 5rem !important;
       padding: 0.4rem !important;
     }
@@ -2447,7 +2452,8 @@
       .hesavi-camp-subtabs {
         display: inline-flex;
         width: auto;
-        align-self: flex-start;
+        align-self: center;
+        margin-inline: auto;
       }
       .hesavi-camp-subtabs .ui-pill {
         width: auto;
@@ -2606,6 +2612,9 @@
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
+      display: flex;
+      align-items: center;
+      justify-content: center;
       text-align: center;
     }
     .hesavi-overview-tab.is-active {
@@ -2753,9 +2762,155 @@
         display: none;
       }
     }
-    :is(.ui-floating-modal, .hesavi-vtt-wing) .ui-filter-select-wrap {
+    :is(.ui-floating-modal, .hesavi-vtt-wing, .ui-wing) .ui-filter-select-wrap {
       display: flex;
     }
-    :is(.ui-floating-modal, .hesavi-vtt-wing) .ui-filter-pills-wrap {
+    :is(.ui-floating-modal, .hesavi-vtt-wing, .ui-wing) .ui-filter-pills-wrap {
       display: none;
+    }
+
+    /* ========================================================================
+       Unified Global Left / Right Side-Wing Drawers & Symmetrical Tab Bars
+       ======================================================================== */
+    .ui-wing-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 43;
+      background-color: rgba(0, 0, 0, 0.56);
+    }
+    @media (min-width: 768px) {
+      .ui-wing-backdrop {
+        display: none !important;
+      }
+    }
+    .ui-wing {
+      position: fixed;
+      top: var(--app-header-h, 4rem);
+      bottom: 0;
+      z-index: 44;
+      width: var(--ui-side-float-w);
+      display: flex;
+      flex-direction: column;
+      background-color: var(--ddb-bg);
+      border-top: 1px solid var(--ddb-border);
+      overflow: hidden;
+      box-shadow: 0 18px 44px rgba(0, 0, 0, 0.58);
+    }
+    .ui-wing:empty {
+      display: none;
+    }
+    .ui-wing-left {
+      left: 0;
+      border-right: 1px solid var(--ddb-border);
+      animation: ui-wing-in-left 200ms cubic-bezier(0.16, 1, 0.3, 1);
+    }
+    .ui-wing-right {
+      right: 0;
+      border-left: 1px solid var(--ddb-border);
+      animation: ui-wing-in-right 200ms cubic-bezier(0.16, 1, 0.3, 1);
+    }
+    @keyframes ui-wing-in-left {
+      from { transform: translateX(-18%); opacity: 0.65; }
+      to { transform: translateX(0); opacity: 1; }
+    }
+    @keyframes ui-wing-in-right {
+      from { transform: translateX(18%); opacity: 0.65; }
+      to { transform: translateX(0); opacity: 1; }
+    }
+    @media (min-width: 1860px) {
+      .ui-wing {
+        width: clamp(340px, calc((100vw - 1152px) / 2 - 12px), 432px);
+      }
+      .ui-wing-left {
+        border-radius: 0 0.75rem 0 0;
+      }
+      .ui-wing-right {
+        border-radius: 0.75rem 0 0 0;
+      }
+    }
+    @media (max-width: 767px) {
+      .ui-wing {
+        top: 0;
+        left: 0;
+        right: 0;
+        width: 100%;
+        z-index: 46;
+        border-left: none;
+        border-right: none;
+        border-top: none;
+      }
+      .ui-wing.is-mobile-hidden {
+        display: none;
+      }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .ui-wing-left,
+      .ui-wing-right {
+        animation: none;
+      }
+    }
+    .ui-wing .ui-side-panel-header {
+      padding: 0.65rem 0.85rem;
+    }
+    .ui-wing .ui-side-panel-body {
+      padding: 0.75rem 0.85rem calc(5.5rem + env(safe-area-inset-bottom, 0px));
+    }
+    .is-wing-active {
+      border-color: var(--ddb-red) !important;
+      background-color: color-mix(in srgb, var(--ddb-red) 10%, var(--ddb-card-alt)) !important;
+    }
+    .ui-wing button:focus-visible,
+    .is-wing-active:focus-visible,
+    [data-wing-trigger]:focus-visible {
+      outline: 2px solid var(--ddb-gold);
+      outline-offset: 2px;
+    }
+    /* Balanced 3-column sheet tab bar so variable-width tabs sit dead-center under top nav */
+    .sheet-pair-nav-bar.dual-capable-flex {
+      display: none;
+    }
+    @media (min-width: 1024px), ((orientation: landscape) and (min-width: 560px)) {
+      .sheet-pair-nav-bar.dual-capable-flex {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+        align-items: center;
+        gap: 0.5rem;
+      }
+    }
+    .sheet-pair-nav-swap {
+      justify-self: start;
+      min-height: 2.125rem;
+      min-width: 2.25rem;
+      padding: 0.25rem 0.6rem;
+      border-radius: 0.625rem;
+      border: 1px solid var(--ddb-border);
+      background-color: var(--ddb-input-bg);
+      color: var(--ddb-text-muted);
+      font-size: 0.875rem;
+      font-weight: 700;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      transition: color 150ms ease, border-color 150ms ease, background-color 150ms ease;
+    }
+    .sheet-pair-nav-swap:hover {
+      color: var(--ddb-text);
+      border-color: var(--ddb-text-muted);
+    }
+    /* Ensure wing Compendium search input is never crushed into "Search com" */
+    .ui-wing .ui-compendium-filter-label {
+      display: none;
+    }
+    .ui-wing .ui-pill-strip {
+      justify-content: flex-start;
+    }
+    /* Hide global wings when Campaign tab renders its own VTT wings */
+    body.in-campaign-hub .ui-wing,
+    body.in-campaign-hub .ui-wing-backdrop {
+      display: none !important;
+    }
+    /* Center tab & section headers nicely */
+    .ui-disclosure-head,
+    .collapsible-header {
+      align-items: center;
     }

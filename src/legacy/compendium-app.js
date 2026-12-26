@@ -256,6 +256,8 @@ const state = {
   expandedCharInv: {},
   expandedCharCreatures: {},
   expandedJournalEntries: {},
+  wings: { left: null, right: null },
+  lastActiveWing: null,
   editingJournalId: null,
   diceDrawerOpen: false,
   gameLogDrawerOpen: false,
@@ -4593,10 +4595,9 @@ function renderSelectableFeaturesEditorBlock(target) {
             ${autoSpells.map(item => {
               const sp = DB.spells.find(s => s.key === item.key);
               if (!sp) return '';
-              const apKey = 'ap_sp_' + sp.key;
-              const isOpen = Boolean(state.expandedSubItems && state.expandedSubItems[apKey]);
+              const isOpen = isWingEntryOpen('spell', sp.key);
               return `
-                <button type="button" onclick="toggleSubItemExpand('${apKey}')" aria-expanded="${isOpen}" class="px-2.5 py-1 rounded-lg bg-[#14171f] hover:border-sky-400 border ${isOpen ? 'border-sky-400' : 'border-[#2e3543]'} text-xs text-white flex items-center gap-1.5 transition-all">
+                <button type="button" data-wing-trigger="1" onclick="openAlwaysPreparedSpellWing('${escJsAttr(sp.key)}', '${escJsAttr(item.source)}', event)" aria-expanded="${isOpen}" class="px-2.5 py-1 rounded-lg bg-[#14171f] hover:border-sky-400 border ${isOpen ? 'is-wing-active' : 'border-[#2e3543]'} text-xs text-white flex items-center gap-1.5 transition-all">
                   <span class="font-semibold">${escHtml(sp.name)}</span>
                   <span class="text-[10px] text-amber-400">(${sp.level === 0 ? 'C' : 'L' + sp.level})</span>
                   <span class="text-[9px] text-slate-400">[${escHtml(item.source)}]</span>
@@ -4604,10 +4605,6 @@ function renderSelectableFeaturesEditorBlock(target) {
               `;
             }).join('')}
           </div>
-          ${autoSpells.filter(item => state.expandedSubItems && state.expandedSubItems['ap_sp_' + item.key]).map(item => {
-            const sp = DB.spells.find(s => s.key === item.key);
-            return sp ? `<div class="text-[11px] text-slate-200 bg-[#14171f] border border-sky-500/30 rounded-lg p-2.5"><strong class="text-sky-300">${escHtml(sp.name)}</strong> (${escHtml(sp.school)} &bull; ${escHtml(sp.castingTime)}): ${escHtml(sp.description)}</div>` : '';
-          }).join('')}
         </div>
       ` : ''}
 
@@ -10699,30 +10696,674 @@ function setAllContainersCollapsed(keys, collapsed) {
   renderApp();
 }
 
-function isCompendiumExpanded(cat, key) {
-  const k = (cat || 'item') + ':' + key;
-  return Boolean(state.expandedCompendium && state.expandedCompendium[k]);
+function ensureWingState() {
+  if (!state.wings || typeof state.wings !== 'object') {
+    state.wings = { left: null, right: null };
+  }
+  if (!state.wings.left) state.wings.left = null;
+  if (!state.wings.right) state.wings.right = null;
+  return state.wings;
 }
 
-function toggleCompendiumExpand(cat, key) {
-  state.expandedCompendium = state.expandedCompendium || {};
-  const k = (cat || 'item') + ':' + key;
-  state.expandedCompendium[k] = !state.expandedCompendium[k];
-  saveSessionViewState();
+function syncHeaderHeightVar() {
+  try {
+    if (typeof document === 'undefined' || !document.documentElement) return;
+    const hdr = document.querySelector('header');
+    if (hdr && hdr.offsetHeight > 0) {
+      document.documentElement.style.setProperty('--app-header-h', `${Math.round(hdr.offsetHeight)}px`);
+    }
+  } catch (_) {}
+}
+
+function resolveWingSideFromClick(ev, fallbackSide) {
+  const e = ev || (typeof window !== 'undefined' ? window.event : null);
+  if (e && typeof e.clientX === 'number' && (e.clientX > 0 || e.clientY > 0) && typeof window !== 'undefined' && window.innerWidth) {
+    return e.clientX < window.innerWidth / 2 ? 'left' : 'right';
+  }
+  if (e && e.currentTarget && typeof e.currentTarget.closest === 'function') {
+    const pane = e.currentTarget.closest('[data-wing-side]');
+    if (pane && (pane.dataset.wingSide === 'left' || pane.dataset.wingSide === 'right')) {
+      return pane.dataset.wingSide;
+    }
+  }
+  return fallbackSide === 'left' ? 'left' : 'right';
+}
+
+function resolveCompendiumWingSide() {
+  const w = ensureWingState();
+  if (!w.right) return 'right';
+  if (!w.left) return 'left';
+  // Both wings full: replace right wing and keep left wing open.
+  return 'right';
+}
+
+function isWingEntryOpen(kind, key) {
+  const w = ensureWingState();
+  const sKey = String(key ?? '');
+  return ['left', 'right'].some(side => {
+    const d = w[side];
+    return Boolean(d && d.kind === kind && String(d.key ?? '') === sKey);
+  });
+}
+
+function findWingSideForEntry(kind, key) {
+  const w = ensureWingState();
+  const sKey = String(key ?? '');
+  if (w.left && w.left.kind === kind && String(w.left.key ?? '') === sKey) return 'left';
+  if (w.right && w.right.kind === kind && String(w.right.key ?? '') === sKey) return 'right';
+  return null;
+}
+
+function isAnyWingOpen() {
+  const w = ensureWingState();
+  return Boolean(w.left || w.right);
+}
+
+function syncLegacyFlagsFromWings() {
+  const w = ensureWingState();
+  const hasWingRoots = typeof document !== 'undefined' && Boolean(document.getElementById('wing-right-root'));
+  if (hasWingRoots) {
+    state.searchDrawerOpen = isWingEntryOpen('search_compendium', 'compendium');
+  }
+  state.expandedCompendium = {};
+  state.expandedSpells = {};
+  // Keep modal-only spell expansions if any were set externally
+  const openList = [w.left, w.right].filter(Boolean);
+  let weaponKey = null;
+  state.expandedCharInv = {};
+  state.expandedCharCreatures = {};
+  state.expandedJournalEntries = {};
+  openList.forEach(d => {
+    if (d.kind === 'compendium' && d.cat) {
+      state.expandedCompendium[d.cat + ':' + d.key] = true;
+    } else if (d.kind === 'spell' && d.key) {
+      state.expandedSpells[(d.ctx || 'default') + ':' + d.key] = true;
+    } else if (d.kind === 'weapon' && d.key) {
+      weaponKey = d.key;
+    } else if (d.kind === 'inventory' && d.idx !== undefined) {
+      state.expandedCharInv[d.idx] = true;
+    } else if (d.kind === 'creature' && d.idx !== undefined) {
+      state.expandedCharCreatures[d.idx] = true;
+    } else if (d.kind === 'journal' && d.key) {
+      state.expandedJournalEntries[d.key] = true;
+    }
+  });
+  state.expandedWeaponKey = weaponKey;
+}
+
+function refreshWingTriggersInDom() {
+  if (typeof document === 'undefined') return;
   const searchEl = document.getElementById('global-search-results');
-  if ((state.activeTab === 'search' || state.searchDrawerOpen || state.vttLeftWing === 'compendium') && searchEl) {
-    searchEl.innerHTML = renderGlobalSearchResults();
+  if (searchEl) searchEl.innerHTML = renderGlobalSearchResults();
+  const builderEl = document.getElementById('builder-spell-search-results');
+  if (builderEl) builderEl.innerHTML = renderBuilderSpellSearchResults();
+}
+
+function openWingDrawer(side, descriptor, opts) {
+  const w = ensureWingState();
+  opts = opts || {};
+  const targetSide = side === 'left' ? 'left' : 'right';
+  if (!descriptor || !descriptor.kind) return;
+
+  const existingSide = findWingSideForEntry(descriptor.kind, descriptor.key);
+  if (existingSide && !opts.forceOpen && !opts.pushBack) {
+    closeWingDrawer(existingSide);
     return;
   }
-  const listingsEl = document.getElementById('listings-results-container');
-  if (listingsEl) {
-    listingsEl.innerHTML = renderListingsItems();
+
+  let backStack = [];
+  if (opts.pushBack && w[targetSide]) {
+    const prev = Object.assign({}, w[targetSide]);
+    const prevStack = Array.isArray(prev.backStack) ? prev.backStack.slice(-6) : [];
+    delete prev.backStack;
+    backStack = [...prevStack, prev];
+  }
+
+  // Avoid duplicating the same entry across both wings
+  const otherSide = targetSide === 'left' ? 'right' : 'left';
+  if (w[otherSide] && w[otherSide].kind === descriptor.kind && String(w[otherSide].key ?? '') === String(descriptor.key ?? '')) {
+    w[otherSide] = null;
+  }
+
+  w[targetSide] = Object.assign({}, descriptor, { backStack });
+  state.lastActiveWing = targetSide;
+  syncLegacyFlagsFromWings();
+  saveSessionViewState();
+  renderAppWings();
+  if (opts.refreshTriggers !== false) {
+    renderApp();
+  }
+}
+
+function openNestedWingItem(fromSide, descriptor) {
+  const w = ensureWingState();
+  const safeFrom = fromSide === 'left' ? 'left' : 'right';
+  const oppSide = safeFrom === 'left' ? 'right' : 'left';
+  const isWideEnough = typeof window === 'undefined' || !window.innerWidth || window.innerWidth >= 768;
+  if (isWideEnough && !w[oppSide]) {
+    openWingDrawer(oppSide, descriptor, { forceOpen: true });
     return;
   }
+  openWingDrawer(safeFrom, descriptor, { forceOpen: true, pushBack: true });
+}
+
+function wingGoBack(side) {
+  const w = ensureWingState();
+  const targetSide = side === 'left' ? 'left' : 'right';
+  const cur = w[targetSide];
+  if (!cur || !Array.isArray(cur.backStack) || cur.backStack.length === 0) {
+    closeWingDrawer(targetSide);
+    return;
+  }
+  const stack = cur.backStack.slice();
+  const prev = stack.pop();
+  w[targetSide] = Object.assign({}, prev, { backStack: stack });
+  state.lastActiveWing = targetSide;
+  syncLegacyFlagsFromWings();
+  saveSessionViewState();
+  renderAppWings();
   renderApp();
 }
 
-function toggleSubItemExpand(subKey) {
+function closeWingDrawer(side, opts) {
+  const w = ensureWingState();
+  opts = opts || {};
+  const targetSide = side === 'left' ? 'left' : 'right';
+  const closingCompendium = Boolean(w[targetSide] && w[targetSide].kind === 'search_compendium');
+  w[targetSide] = null;
+  const otherSide = targetSide === 'left' ? 'right' : 'left';
+  state.lastActiveWing = w[otherSide] ? otherSide : null;
+  syncLegacyFlagsFromWings();
+  if (closingCompendium) updateMainNavHighlight(state.activeTab === 'characters' ? 'characters' : state.activeTab);
+  saveSessionViewState();
+  renderAppWings();
+  if (opts.rerender !== false) renderApp();
+}
+
+function closeAllWingDrawers(opts) {
+  const w = ensureWingState();
+  opts = opts || {};
+  const hadComp = isWingEntryOpen('search_compendium', 'compendium');
+  w.left = null;
+  w.right = null;
+  state.lastActiveWing = null;
+  state.editingJournalId = null;
+  syncLegacyFlagsFromWings();
+  if (hadComp) updateMainNavHighlight(state.activeTab === 'characters' ? 'characters' : state.activeTab);
+  saveSessionViewState();
+  renderAppWings();
+  if (opts.rerender !== false) renderApp();
+}
+
+function resolveSpellForWing(spellKey) {
+  if (!spellKey) return null;
+  const raw = String(spellKey);
+  // Handle Magic Item spell keys ("itemsp_<idx>_<baseKey>")
+  const itemMatch = raw.match(/^itemsp_(\d+)_(.+)$/);
+  if (itemMatch) {
+    const base = DB.spells.find(s => s.key === itemMatch[2]);
+    return base ? Object.assign({}, base, { variantKey: raw, baseKey: base.key }) : null;
+  }
+  const upMatch = raw.match(/^(.+)__up(\d+)$/);
+  if (upMatch) {
+    const base = DB.spells.find(s => s.key === upMatch[1]);
+    return base ? createUpcastSpellVariant(base, Number(upMatch[2])) : null;
+  }
+  return DB.spells.find(s => s.key === raw) || null;
+}
+
+function lookupCompendiumEntry(entryKind, key) {
+  const k = String(key ?? '');
+  if (entryKind === 'class') {
+    const c = (DB.classes || []).find(x => x.key === k);
+    return c ? { kind: 'class', key: c.key, dataObj: c, title: c.name, badge: `d${c.hitDie} Class (${c.primaryAbility})` } : null;
+  }
+  if (entryKind === 'subclass') {
+    for (const c of (DB.classes || [])) {
+      const sc = (c.subclasses || []).find(s => (c.key + '_' + s.key) === k || s.key === k);
+      if (sc) return { kind: 'subclass', key: c.key + '_' + sc.key, dataObj: { classObj: c, sc }, title: sc.name, badge: `${c.name} Subclass` };
+    }
+    return null;
+  }
+  if (entryKind === 'race') {
+    const r = (DB.races || []).find(x => x.key === k);
+    return r ? { kind: 'race', key: r.key, dataObj: r, title: r.name, badge: 'Race' } : null;
+  }
+  if (entryKind === 'item') {
+    const it = (DB.items || []).find(x => x.key === k || x.name === k);
+    return it ? { kind: 'item', key: it.key || it.name, dataObj: it, title: it.name, badge: it.subType || it.category || 'Item' } : null;
+  }
+  if (entryKind === 'feat') {
+    const f = (DB.feats || []).find(x => x.key === k || x.name === k);
+    return f ? { kind: 'feat', key: f.key || f.name, dataObj: f, title: f.name, badge: 'Feat' } : null;
+  }
+  if (entryKind === 'background') {
+    const b = (DB.backgrounds || []).find(x => x.key === k || x.name === k);
+    return b ? { kind: 'background', key: b.key || b.name, dataObj: b, title: b.name, badge: 'Background' } : null;
+  }
+  if (entryKind === 'option') {
+    const o = (DB.options || []).find(x => x.key === k || x.name === k);
+    return o ? { kind: 'option', key: o.key || o.name, dataObj: o, title: o.name, badge: o.category || 'Option' } : null;
+  }
+  if (entryKind === 'monster') {
+    const m = (DB.monsters || []).find(x => (x.key || x.name) === k || String(x.name || '').toLowerCase() === k.toLowerCase());
+    return m ? { kind: 'monster', key: m.key || m.name, dataObj: m, title: m.name, badge: `CR ${normalizeMonsterCr(m.cr)} ${m.type || ''}`.trim() } : null;
+  }
+  return null;
+}
+
+function openCompendiumWingEntry(kind, key, ev, opts) {
+  const rec = lookupCompendiumEntry(kind, key);
+  if (!rec) return;
+  const descriptor = {
+    kind: 'compendium',
+    cat: rec.kind,
+    key: rec.key,
+    title: rec.title,
+    subtitle: rec.badge
+  };
+  const e = ev || (typeof window !== 'undefined' ? window.event : null);
+  const wingEl = (!opts || !opts.side) && e && e.target && typeof e.target.closest === 'function' ? e.target.closest('.ui-wing') : null;
+  if (wingEl) {
+    openNestedWingItem(wingEl.id === 'wing-left-root' ? 'left' : 'right', descriptor);
+    return;
+  }
+  const side = (opts && opts.side) ? opts.side : resolveWingSideFromClick(e);
+  openWingDrawer(side, descriptor, opts);
+}
+
+function openFeatureWing(itemKey, title, subtitle, description, badgeLabel, ev) {
+  const side = resolveWingSideFromClick(ev);
+  openWingDrawer(side, {
+    kind: 'feature',
+    key: itemKey,
+    title: title || 'Feature',
+    subtitle: subtitle || '',
+    badge: badgeLabel || '',
+    description: description || ''
+  });
+}
+
+function openWeaponWing(charId, wIdx, wExpKey, ev) {
+  const side = resolveWingSideFromClick(ev);
+  openWingDrawer(side, {
+    kind: 'weapon',
+    key: wExpKey,
+    charId,
+    idx: wIdx,
+    title: String(wExpKey || '').replace(/^wpn_/, '') || 'Weapon'
+  });
+}
+
+function openStdActionsWing(dcVal, ev) {
+  const side = resolveWingSideFromClick(ev);
+  openWingDrawer(side, {
+    kind: 'std_actions',
+    key: 'sec_std_actions',
+    title: 'Standard 5e Actions',
+    subtitle: `Grapple / Shove DC ${dcVal}`,
+    extra: { dcVal }
+  });
+}
+
+function openBuilderPreviewWing(kind, ev) {
+  const side = resolveWingSideFromClick(ev);
+  openWingDrawer(side, {
+    kind,
+    key: kind,
+    title: kind === 'builder_race_traits' ? 'Racial Traits' : 'Class & Subclass Features'
+  });
+}
+
+function openAlwaysPreparedSpellWing(spellKey, sourceLabel, ev) {
+  const sp = DB.spells.find(s => s.key === spellKey);
+  if (!sp) return;
+  const side = resolveWingSideFromClick(ev);
+  openWingDrawer(side, {
+    kind: 'spell',
+    key: sp.key,
+    ctx: 'builder',
+    title: sp.name,
+    subtitle: `${sp.level === 0 ? 'Cantrip' : 'Lvl ' + sp.level} ${sp.school} • ${sourceLabel || 'Always Prepared'}`
+  });
+}
+
+function renderWingContentHtml(desc, side) {
+  if (!desc) return '';
+  const ch = desc.charId
+    ? (state.characters || []).find(c => c.id === desc.charId)
+    : (state.builder && state.builder.char ? state.builder.char : getActiveOrFirstChar());
+
+  if (desc.kind === 'search_compendium') {
+    return renderSearchTab({ inDrawer: true });
+  }
+  if (desc.kind === 'spell') {
+    const sp = resolveSpellForWing(desc.key);
+    if (!sp) return `<div class="text-xs text-slate-400">Spell not found in loaded sourcebooks.</div>`;
+    const isSheetCtx = desc.ctx === 'sheet' && Boolean(desc.charId);
+    return renderInlineSpellDetails(sp, {
+      charId: isSheetCtx ? desc.charId : null,
+      ctx: desc.ctx || 'search',
+      inSearch: desc.ctx === 'search',
+      inWing: true,
+      wingSide: side
+    });
+  }
+  if (desc.kind === 'monster_spell') {
+    const m = (DB.monsters || []).find(x => x && x.name && x.name.toLowerCase() === String(desc.monsterName || '').toLowerCase());
+    const sp = desc.extra || {};
+    const safeMonName = escJsAttr(m ? m.name : (desc.monsterName || 'Creature'));
+    const spDmg = parseMonsterTraitRolls({ name: sp.name || '', description: sp.description || '' }, []);
+    return `
+      <div class="space-y-2.5 text-xs">
+        <div class="flex flex-wrap gap-1.5">
+          <span class="px-2 py-0.5 rounded bg-[#14171f] border border-[#2a303c] font-bold text-amber-400">${sp.level === 0 ? 'Cantrip' : `Lvl ${escHtml(sp.level || '?')}`} ${escHtml(sp.school || '')}</span>
+          ${sp.castingTime ? `<span class="px-2 py-0.5 rounded bg-[#14171f] border border-[#2a303c] text-slate-200">${escHtml(sp.castingTime)}</span>` : ''}
+          ${sp.range ? `<span class="px-2 py-0.5 rounded bg-[#14171f] border border-[#2a303c] text-slate-200">${escHtml(sp.range)}</span>` : ''}
+        </div>
+        <div class="bg-[#14171f] border border-[#2a303c] rounded-lg p-3 text-slate-200 whitespace-pre-line leading-relaxed">${escHtml(sp.description || '')}</div>
+        ${(desc.atkBonus !== null && desc.atkBonus !== undefined) || spDmg.damages.length ? `
+          <div class="flex flex-wrap gap-1.5">
+            ${desc.atkBonus !== null && desc.atkBonus !== undefined ? `<button type="button" onclick="rollMonsterExpr('${safeMonName}', '${safeMonName} ${escJsAttr(sp.name || '')} Attack', 'Monster Spell Attack', 20, 1, ${Number(desc.atkBonus)}, false)" class="px-2.5 py-1 rounded bg-[#14171f] border border-amber-500/50 text-xs font-bold text-amber-300">Spell Atk ${fmtMod(Number(desc.atkBonus))}</button>` : ''}
+            ${spDmg.damages.map(d => `<button type="button" onclick="rollMonsterDamageFormula('${safeMonName}', '${safeMonName} ${escJsAttr(sp.name || '')}', '${escJsAttr(d.expr)}', '${escJsAttr(d.type)}', false)" class="px-2.5 py-1 rounded bg-[#14171f] border border-rose-500/50 text-xs font-bold text-rose-200">${escHtml(d.expr)}${d.type ? ` ${escHtml(d.type)}` : ''}</button>`).join('')}
+          </div>
+        ` : ''}
+      </div>
+    `;
+  }
+  if (desc.kind === 'compendium') {
+    const rec = lookupCompendiumEntry(desc.cat, desc.key);
+    if (!rec) return `<div class="text-xs text-slate-400">Entry not found in loaded sourcebooks.</div>`;
+    return renderInlineCompendiumDetails(rec, { inWing: true, wingSide: side });
+  }
+  if (desc.kind === 'feature') {
+    const cleanTitle = escJsAttr(desc.title || 'Feature');
+    const cleanDesc = escJsAttr(desc.description || '');
+    return `
+      <div class="space-y-3 text-xs">
+        ${desc.subtitle || desc.badge ? `
+          <div class="flex items-center gap-1.5 flex-wrap">
+            ${desc.badge ? `<span class="ui-chip-muted text-amber-300">${escHtml(desc.badge)}</span>` : ''}
+            ${desc.subtitle ? `<span class="text-slate-400">${escHtml(desc.subtitle)}</span>` : ''}
+          </div>
+        ` : ''}
+        <div class="bg-[#14171f] border border-[#2a303c] rounded-lg p-3 text-slate-200 leading-relaxed whitespace-pre-line">${escHtml(desc.description || '')}</div>
+        <div class="flex justify-end">
+          <button type="button" onclick="copyToRoll20(formatRoll20Macro('${cleanTitle}', {'Description': '${cleanDesc}'}, 'feature'))" class="px-3 py-1.5 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-xs font-bold text-slate-200 hover:text-white transition-colors">Copy to R20</button>
+        </div>
+      </div>
+    `;
+  }
+  if (desc.kind === 'weapon') {
+    if (!ch) return `<div class="text-xs text-slate-400">Character not found.</div>`;
+    const wName = String(desc.key || '').replace(/^wpn_/, '');
+    const w = (ch.inventory || []).find(i => i.name === wName) || (ch.inventory || [])[desc.idx];
+    if (!w) return `<div class="text-xs text-slate-400">Weapon not found in inventory.</div>`;
+    const comp = DB.items.find(x => x.name.toLowerCase() === (w.name || '').toLowerCase()) || {};
+    const totals = computeTotalAbilities(ch);
+    const prof = getEffectiveProfBonus(ch);
+    const wMech = parseItemMechanics(w, comp);
+    const props = (Array.isArray(w.properties) && w.properties.length) ? w.properties : (comp.properties || []);
+    const isFinesse = props.some(p => p.toLowerCase().includes('finesse'));
+    const isRanged = (w.subType || comp.subType || '').toLowerCase().includes('ranged');
+    const abilMod = isRanged ? getMod(totals.DEX) : (isFinesse ? Math.max(getMod(totals.STR), getMod(totals.DEX)) : getMod(totals.STR));
+    const wSpellInfo = getWeaponApplicableSpellEffects(ch, w, false);
+    const toHit = abilMod + prof + (wMech.weaponAttackBonus || 0) + wSpellInfo.flatHitBonus;
+    const dmgDie = w.damage || comp.damage || '1d4';
+    const dmgType = w.damageType || comp.damageType || 'Bludgeoning';
+    const rangeStr = w.range || comp.range || '5 ft.';
+    const totalDmgMod = abilMod + (wMech.weaponDamageBonus || 0) + wSpellInfo.flatDmgBonus;
+    const modSign = totalDmgMod === 0 ? '' : (totalDmgMod > 0 ? `+${totalDmgMod}` : `${totalDmgMod}`);
+    const descText = w.description || comp.description || '';
+    return `
+      <div class="space-y-3 text-xs">
+        <div class="grid grid-cols-2 gap-2">
+          <div class="bg-[#14171f] border border-[#2a303c] rounded-lg p-2.5"><div class="text-[10px] text-slate-400 uppercase">Type</div><div class="font-bold text-white">${escHtml(w.subType || comp.subType || 'Weapon')}</div></div>
+          <div class="bg-[#14171f] border border-[#2a303c] rounded-lg p-2.5"><div class="text-[10px] text-slate-400 uppercase">Range</div><div class="font-bold text-white">${escHtml(rangeStr)}</div></div>
+          <div class="bg-[#14171f] border border-[#2a303c] rounded-lg p-2.5"><div class="text-[10px] text-slate-400 uppercase">To Hit</div><div class="font-bold text-amber-400">${fmtMod(toHit)}</div></div>
+          <div class="bg-[#14171f] border border-[#2a303c] rounded-lg p-2.5"><div class="text-[10px] text-slate-400 uppercase">Damage</div><div class="font-bold text-amber-400">${escHtml(dmgDie + modSign + ' ' + dmgType)}</div></div>
+        </div>
+        ${props.length ? `<div class="bg-[#14171f] border border-[#2a303c] rounded-lg p-2.5"><strong class="text-slate-300">Properties:</strong> <span class="text-slate-200">${escHtml(props.join(', '))}</span></div>` : ''}
+        ${wSpellInfo.activeEffects.length > 0 ? `
+          <div class="space-y-1.5">
+            <div class="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Active Buffs</div>
+            <div class="flex items-center gap-1.5 flex-wrap">
+              ${wSpellInfo.activeEffects.map(eff => `
+                <button type="button" onclick="${eff.isCombatToggle ? `toggleCharCombatFeature('${escJsAttr(ch.id)}', '${escJsAttr(eff.key)}', false)` : `toggleSpellCombatEffect('${escJsAttr(ch.id)}', '${escJsAttr(eff.key)}', false)`}" class="ui-chip border-emerald-500/50 text-emerald-300 hover:border-rose-500 hover:text-rose-200">
+                  <span>${escHtml(eff.shortLabel)}</span>
+                  <span aria-hidden="true">&times;</span>
+                </button>
+              `).join('')}
+            </div>
+          </div>
+        ` : ''}
+        ${descText ? `<div class="bg-[#14171f] border border-[#2a303c] rounded-lg p-3 text-slate-200 leading-relaxed whitespace-pre-line">${escHtml(descText)}</div>` : ''}
+        <div class="flex justify-end">
+          <button type="button" onclick="copyToRoll20(formatRoll20Macro('${escJsAttr(w.name)}', {'Attack': '${fmtMod(toHit)}', 'Damage': '${escJsAttr(dmgDie + modSign + ' ' + dmgType)}'}, 'attack'))" class="px-3 py-1.5 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-xs font-bold text-slate-200 hover:text-white transition-colors">Copy to R20</button>
+        </div>
+      </div>
+    `;
+  }
+  if (desc.kind === 'inventory') {
+    if (!ch || !ch.inventory || !ch.inventory[desc.idx]) return `<div class="text-xs text-slate-400">Item not found in inventory.</div>`;
+    const inv = ch.inventory[desc.idx];
+    const comp = DB.items.find(x => x.name.toLowerCase() === (inv.name || '').toLowerCase()) || {};
+    return renderInlineCharInvDetails(ch, inv, comp, desc.idx);
+  }
+  if (desc.kind === 'creature') {
+    if (!ch || !ch.creatures || !ch.creatures[desc.idx]) return `<div class="text-xs text-slate-400">Creature not found.</div>`;
+    const cName = ch.creatures[desc.idx];
+    const m = (DB.monsters || []).find(x => x && x.name && x.name.toLowerCase() === String(cName || '').toLowerCase()) || {
+      name: cName, size: 'Medium', type: 'Creature', ac: '—', hp: '—', speed: '30 ft.',
+      str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10, cr: '—', source: 'Unloaded Sourcebook', traits: []
+    };
+    return `
+      <div class="space-y-3">
+        ${renderMonsterStatblockHtml(m)}
+        <div class="flex justify-end pt-2 border-t border-[#2a303c]">
+          <button type="button" onclick="if(!armInlineConfirm(this))return; removeCreatureFromChar('${escJsAttr(ch.id)}', ${desc.idx}); closeWingDrawer('${side}');" class="px-3 py-1.5 rounded-lg bg-rose-950 hover:bg-rose-800 border border-rose-700 text-xs font-bold text-rose-200">Remove Creature</button>
+        </div>
+      </div>
+    `;
+  }
+  if (desc.kind === 'journal') {
+    if (!ch || !Array.isArray(ch.journalEntries)) return `<div class="text-xs text-slate-400">Journal entry not found.</div>`;
+    const entry = ch.journalEntries.find(e => e.id === desc.key);
+    if (!entry) return `<div class="text-xs text-slate-400">Journal entry removed.</div>`;
+    const isEditing = state.editingJournalId === entry.id;
+    return `
+      <div class="space-y-3 text-xs">
+        ${isEditing ? `
+          <div class="flex flex-wrap items-center gap-2">
+            <div class="flex items-center gap-1.5 bg-[#1b202c] border border-[#384152] rounded-lg px-2.5 py-1">
+              <span class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Date</span>
+              <input type="date" id="edit-journal-date-${escHtml(entry.id)}" value="${escHtml(entry.date || '')}" class="bg-transparent text-xs font-bold text-amber-300 focus:outline-none">
+            </div>
+            <input type="text" id="edit-journal-title-${escHtml(entry.id)}" value="${escHtml(entry.title || '')}" placeholder="Session title (optional)..." class="flex-1 min-w-[160px] px-2.5 py-1 rounded-lg bg-[#1b202c] border border-[#384152] text-xs text-white placeholder-slate-500 focus:outline-none focus:border-amber-400">
+          </div>
+          <textarea id="edit-journal-content-${escHtml(entry.id)}" rows="10" class="w-full p-2.5 rounded-lg bg-[#1b202c] border border-amber-500/50 text-xs text-white leading-relaxed focus:outline-none focus:border-amber-400">${escHtml(entry.content || '')}</textarea>
+          <div class="flex items-center justify-end gap-2">
+            <button type="button" onclick="cancelEditJournalEntry()" class="px-3 py-1.5 rounded-lg bg-[#252b38] hover:bg-[#2f3747] text-xs font-bold text-slate-300">Cancel</button>
+            <button type="button" onclick="saveEditedJournalEntry('${escJsAttr(ch.id)}', '${escJsAttr(entry.id)}')" class="px-3 py-1.5 rounded-lg ddb-btn-primary text-xs font-extrabold">Save Changes</button>
+          </div>
+        ` : `
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <span class="px-2 py-0.5 rounded bg-amber-500/15 border border-amber-500/30 text-amber-300 text-[10px] font-extrabold tracking-wide">${escHtml(formatJournalDateDisplay(entry.date))}</span>
+            <div class="flex items-center gap-1.5">
+              <button type="button" onclick="startEditJournalEntry('${escJsAttr(ch.id)}', '${escJsAttr(entry.id)}')" class="px-2.5 py-1 rounded bg-[#262d3d] hover:bg-amber-500/20 border border-[#364056] text-[11px] font-bold text-amber-300">Edit</button>
+              <button type="button" onclick="if(!armInlineConfirm(this))return; deleteCharJournalEntry('${escJsAttr(ch.id)}', '${escJsAttr(entry.id)}'); closeWingDrawer('${side}');" class="px-2.5 py-1 rounded bg-[#262d3d] hover:bg-rose-500/20 border border-[#364056] text-[11px] font-bold text-rose-300">Delete</button>
+            </div>
+          </div>
+          ${entry.title ? `<div class="text-sm font-extrabold text-amber-300">${escHtml(entry.title)}</div>` : ''}
+          <div class="bg-[#14171f] border border-[#2a303c] rounded-lg p-3 text-slate-200 whitespace-pre-line leading-relaxed">${escHtml(entry.content || '')}</div>
+          ${entry.updatedAt ? `<div class="text-[10px] text-slate-500">Updated ${escHtml(entry.updatedAt)}</div>` : ''}
+        `}
+      </div>
+    `;
+  }
+  if (desc.kind === 'std_actions') {
+    const dcVal = desc.extra && desc.extra.dcVal !== undefined ? desc.extra.dcVal : 10;
+    const rows = [
+      ['Attack', 'Make one melee or ranged attack (or multiple with Extra Attack).'],
+      ['Cast a Spell', 'Cast a spell with a casting time of 1 action.'],
+      ['Dash', 'Gain extra movement equal to your speed for the current turn.'],
+      ['Disengage', 'Your movement doesn\'t provoke opportunity attacks for the rest of the turn.'],
+      ['Dodge', 'Attacks against you have Disadvantage; DEX saves have Advantage until your next turn.'],
+      ['Grapple', `Replace one attack to grapple a target within reach (Escape / Save DC ${dcVal}).`],
+      ['Help', 'Give an ally Advantage on their next ability check or attack roll.'],
+      ['Hide', 'Make a Dexterity (Stealth) check to become hidden if obscured.'],
+      ['Ready', 'Prepare an action to trigger using your Reaction before your next turn.'],
+      ['Search', 'Devote your attention to finding something (Perception or Investigation).'],
+      ['Shove', `Replace one attack to knock prone or push 5 ft. (DC ${dcVal}).`],
+      ['Use an Object', 'Interact with a second object or activate a complex item.']
+    ];
+    return `
+      <div class="space-y-2 text-xs">
+        ${rows.map(([n, t]) => `
+          <div class="bg-[#14171f] border border-[#2a303c] rounded-lg p-2.5">
+            <div class="font-bold text-amber-300">${escHtml(n)}</div>
+            <div class="text-slate-300 mt-0.5 leading-relaxed">${escHtml(t)}</div>
+          </div>
+        `).join('')}
+      </div>
+    `;
+  }
+  if (desc.kind === 'builder_race_traits' && state.builder && state.builder.char) {
+    const bCh = state.builder.char;
+    const race = getRaceObj(bCh.raceKey);
+    const subrace = getSubraceObj(race, bCh.subraceKey);
+    const seen = new Set((race.traits || []).map(t => String(t.name || '').trim().toLowerCase()));
+    const dedupSub = subrace ? (subrace.traits || []).filter(t => !seen.has(String(t.name || '').trim().toLowerCase())) : [];
+    return `
+      <div class="space-y-2 text-xs">
+        <div class="bg-[#14171f] border border-[#2a303c] rounded-lg p-2.5 flex flex-wrap gap-2">
+          <span>Size: <strong class="text-white">${escHtml(race.size)}</strong></span>
+          <span>Speed: <strong class="text-white">${race.speed} ft.</strong></span>
+          <span>Darkvision: <strong class="text-white">${race.darkvision ? race.darkvision + ' ft.' : 'None'}</strong></span>
+        </div>
+        ${(race.traits || []).map(t => `<div class="bg-[#14171f] border border-[#2a303c] rounded-lg p-2.5"><div class="font-bold text-amber-400">${escHtml(t.name)}</div><div class="text-slate-300 mt-0.5 whitespace-pre-line">${escHtml(t.description)}</div></div>`).join('')}
+        ${subrace ? dedupSub.map(t => `<div class="bg-[#14171f] border border-emerald-500/40 rounded-lg p-2.5"><div class="font-bold text-emerald-400">[${escHtml(subrace.name)}] ${escHtml(t.name)}</div><div class="text-slate-300 mt-0.5 whitespace-pre-line">${escHtml(t.description)}</div></div>`).join('') : ''}
+      </div>
+    `;
+  }
+  if (desc.kind === 'builder_class_features' && state.builder && state.builder.char) {
+    const bCh = state.builder.char;
+    const allClassEntries = getCharacterAllClassEntries(bCh);
+    return `
+      <div class="space-y-2 text-xs">
+        ${allClassEntries.map(ent => {
+          const cObj = getClassObj(ent.classKey);
+          const sObj = getSubclassObj(cObj, ent.subclassKey);
+          if (!cObj) return '';
+          const clsFeats = (cObj.features || []).filter(f => f.level <= ent.level).map(f => `
+            <div class="bg-[#14171f] border border-[#2a303c] rounded-lg p-2.5">
+              <div class="font-bold text-white">${allClassEntries.length > 1 ? `[${escHtml(cObj.name)}] ` : ''}Lvl ${f.level} &bull; ${escHtml(f.name)}</div>
+              <div class="text-slate-300 mt-0.5 whitespace-pre-line">${escHtml(f.description)}</div>
+            </div>
+          `).join('');
+          const scFeats = sObj ? (sObj.features || []).map(f => {
+            const unlocked = f.level <= ent.level;
+            return `
+              <div class="bg-[#14171f] border ${unlocked ? 'border-[#c53131]/60' : 'border-[#2a303c] opacity-65'} rounded-lg p-2.5">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="font-bold ${unlocked ? 'text-amber-400' : 'text-slate-400'}">[${escHtml(sObj.name)}] Lvl ${f.level} &bull; ${escHtml(f.name)}</span>
+                  <span class="text-[10px] font-bold px-1.5 py-0.5 rounded ${unlocked ? 'bg-emerald-950 text-emerald-300' : 'bg-slate-800 text-slate-300'}">${unlocked ? 'Active' : 'Unlocks Lvl ' + f.level}</span>
+                </div>
+                <div class="text-slate-300 mt-0.5 whitespace-pre-line">${escHtml(f.description)}</div>
+              </div>
+            `;
+          }).join('') : '';
+          return clsFeats + scFeats;
+        }).join('')}
+      </div>
+    `;
+  }
+  return '';
+}
+
+function renderSingleWingEl(side) {
+  const el = document.getElementById(side === 'left' ? 'wing-left-root' : 'wing-right-root');
+  if (!el) return;
+  const w = ensureWingState();
+  const desc = w[side];
+  if (!desc || state.activeTab === 'campaign') {
+    el.innerHTML = '';
+    el.classList.remove('is-mobile-hidden');
+    return;
+  }
+
+  let prevScroll = 0;
+  let searchFocus = null;
+  try {
+    const prevBody = el.querySelector('.ui-side-panel-body');
+    if (prevBody && typeof prevBody.scrollTop === 'number') prevScroll = prevBody.scrollTop;
+    const act = document.activeElement;
+    if (act && el.contains(act) && act.id === 'global-search-input') {
+      searchFocus = { start: act.selectionStart, end: act.selectionEnd };
+    }
+  } catch (_) {}
+
+  const activeCh = (state.characters || []).find(c => c.id === state.activeCharacterId);
+  const hasBack = Array.isArray(desc.backStack) && desc.backStack.length > 0;
+  const isComp = desc.kind === 'search_compendium';
+  const titleText = desc.title || 'Details';
+  const subChip = isComp && activeCh ? `Hero: ${activeCh.name}` : (desc.subtitle || '');
+
+  el.innerHTML = `
+    <div class="ui-side-panel-header">
+      <div class="min-w-0 flex items-center gap-2 flex-wrap">
+        ${hasBack ? `<button type="button" onclick="wingGoBack('${side}')" class="h-7 px-2 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-[11px] font-bold text-slate-200 hover:text-white shrink-0" aria-label="Back">&larr; Back</button>` : ''}
+        <h2 class="text-sm font-extrabold text-white truncate">${escHtml(titleText)}</h2>
+        ${subChip ? `<span class="ui-chip-muted text-amber-300 truncate max-w-[180px]">${escHtml(subChip)}</span>` : ''}
+      </div>
+      <button type="button" onclick="closeWingDrawer('${side}')" class="h-7 px-2.5 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-xs font-bold text-slate-200 hover:text-white shrink-0" aria-label="Close ${side} drawer">&times; Close</button>
+    </div>
+    <div class="ui-side-panel-body">
+      ${renderWingContentHtml(desc, side)}
+    </div>
+  `;
+
+  if (state.lastActiveWing && state.lastActiveWing !== side) {
+    el.classList.add('is-mobile-hidden');
+  } else {
+    el.classList.remove('is-mobile-hidden');
+  }
+
+  try {
+    const nextBody = el.querySelector('.ui-side-panel-body');
+    if (nextBody && prevScroll > 0) nextBody.scrollTop = prevScroll;
+    if (searchFocus) {
+      const inp = el.querySelector('#global-search-input');
+      if (inp) {
+        inp.focus();
+        try { inp.setSelectionRange(searchFocus.start, searchFocus.end); } catch (_) {}
+      }
+    }
+  } catch (_) {}
+}
+
+function renderAppWings() {
+  syncHeaderHeightVar();
+  renderSingleWingEl('left');
+  renderSingleWingEl('right');
+  const backdrop = document.getElementById('wing-mobile-backdrop');
+  if (backdrop) {
+    const showBackdrop = state.activeTab !== 'campaign' && isAnyWingOpen();
+    backdrop.classList.toggle('hidden', !showBackdrop);
+  }
+}
+
+function isCompendiumExpanded(cat, key) {
+  const k = (cat || 'item') + ':' + key;
+  return Boolean((state.expandedCompendium && state.expandedCompendium[k]) || isWingEntryOpen('compendium', key));
+}
+
+function toggleCompendiumExpand(cat, key, ev) {
+  const kind = cat || 'item';
+  openCompendiumWingEntry(kind, key, ev);
+}
+
+function toggleSubItemExpand(subKey, ev) {
   state.expandedSubItems = state.expandedSubItems || {};
   state.expandedSubItems[subKey] = !state.expandedSubItems[subKey];
   saveSessionViewState();
@@ -10734,16 +11375,31 @@ function toggleSubItemExpand(subKey) {
   renderApp();
 }
 
-function toggleCharInvExpand(idx) {
-  state.expandedCharInv = state.expandedCharInv || {};
-  state.expandedCharInv[idx] = !state.expandedCharInv[idx];
-  renderApp();
+function toggleCharInvExpand(idx, ev) {
+  const ch = getActiveOrFirstChar();
+  const inv = ch && ch.inventory ? ch.inventory[idx] : null;
+  const side = resolveWingSideFromClick(ev);
+  openWingDrawer(side, {
+    kind: 'inventory',
+    key: String(idx),
+    charId: ch ? ch.id : null,
+    idx,
+    title: inv ? inv.name : 'Item',
+    subtitle: inv ? (inv.subType || inv.category || 'Gear') : ''
+  });
 }
 
-function toggleCharCreatureExpand(idx) {
-  state.expandedCharCreatures = state.expandedCharCreatures || {};
-  state.expandedCharCreatures[idx] = !state.expandedCharCreatures[idx];
-  renderApp();
+function toggleCharCreatureExpand(idx, ev) {
+  const ch = getActiveOrFirstChar();
+  const cName = ch && ch.creatures ? ch.creatures[idx] : null;
+  const side = resolveWingSideFromClick(ev);
+  openWingDrawer(side, {
+    kind: 'creature',
+    key: String(idx),
+    charId: ch ? ch.id : null,
+    idx,
+    title: cName || 'Creature'
+  });
 }
 
 function toggleSheetDrawer(drawerName) {
@@ -11461,6 +12117,23 @@ function openSearchSidePanel(opts) {
   }
   if (opts.book !== undefined) state.globalSearchBook = opts.book;
   if (opts.query !== undefined) state.globalSearchQuery = opts.query;
+  const side = resolveCompendiumWingSide();
+  const hasWingRoots = typeof document !== 'undefined' && Boolean(document.getElementById('wing-right-root'));
+  if (hasWingRoots) {
+    openWingDrawer(side, {
+      kind: 'search_compendium',
+      key: 'compendium',
+      title: 'Compendium'
+    }, { forceOpen: true, refreshTriggers: false });
+    saveNavState();
+    saveSessionViewState();
+    focusModalRoot(side === 'left' ? 'wing-left-root' : 'wing-right-root');
+    setTimeout(() => {
+      const inp = document.getElementById('global-search-input');
+      if (inp) inp.focus();
+    }, 40);
+    return;
+  }
   state.searchDrawerOpen = true;
   renderSearchSidePanel();
   saveNavState();
@@ -11473,6 +12146,10 @@ function openSearchSidePanel(opts) {
 }
 
 function closeSearchSidePanel() {
+  const compSide = findWingSideForEntry('search_compendium', 'compendium');
+  if (compSide) {
+    closeWingDrawer(compSide, { rerender: false });
+  }
   state.searchDrawerOpen = false;
   if (document.body) document.body.classList.remove('search-panel-open');
   const root = document.getElementById('search-side-panel-root');
@@ -11486,6 +12163,16 @@ function renderSearchSidePanel() {
   const root = document.getElementById('search-side-panel-root');
   if (!root) return;
   if (document.body) document.body.classList.remove('search-panel-open');
+  const hasWingRoots = typeof document !== 'undefined' && Boolean(document.getElementById('wing-right-root'));
+  if (hasWingRoots) {
+    root.innerHTML = '';
+    if (isActiveSheetView() && state.searchDrawerOpen && !isWingEntryOpen('search_compendium', 'compendium')) {
+      const w = ensureWingState();
+      w[resolveCompendiumWingSide()] = { kind: 'search_compendium', key: 'compendium', title: 'Compendium', backStack: [] };
+      renderAppWings();
+    }
+    return;
+  }
   if (!isActiveSheetView() || !state.searchDrawerOpen) {
     root.innerHTML = '';
     return;
@@ -11599,6 +12286,14 @@ document.addEventListener('keydown', (e) => {
     closeVttLeftWing();
     return;
   }
+  if (e.key === 'Escape' && state && isAnyWingOpen()) {
+    const w = ensureWingState();
+    const topSide = (state.lastActiveWing && w[state.lastActiveWing])
+      ? state.lastActiveWing
+      : (w.right ? 'right' : 'left');
+    closeWingDrawer(topSide);
+    return;
+  }
   if (e.key === 'Escape' && state && state.searchDrawerOpen) {
     closeSearchSidePanel();
     return;
@@ -11659,6 +12354,9 @@ function switchMainTab(tab) {
   if (tab === 'listings' || tab === 'compendium' || tab === 'library') tab = 'search';
   if (tab === 'vault' || tab === 'settings' || tab === 'sync') tab = 'settings';
   state.searchDrawerOpen = false;
+  state.wings = { left: null, right: null };
+  state.lastActiveWing = null;
+  state.editingJournalId = null;
   state.sourcebooksModalOpen = false;
   state.openSheetDrawer = null;
   state.openTrackerDrawer = false;
@@ -13272,13 +13970,13 @@ function renderSearchTab(opts) {
 
         <div class="flex items-center gap-2">
           <div class="relative flex-1 min-w-0">
-            <input id="global-search-input" type="text" aria-label="Search compendium" value="${escHtml(state.globalSearchQuery)}" oninput="updateGlobalSearch(this.value)" placeholder="Search compendium..." class="w-full h-10 pl-9 pr-8 rounded-xl bg-[#14171f] border border-[#323949] focus:border-[#c53131] text-xs sm:text-sm text-white placeholder-slate-400" />
+            <input id="global-search-input" type="text" aria-label="Search compendium" value="${escHtml(state.globalSearchQuery)}" oninput="updateGlobalSearch(this.value)" placeholder="${inDrawer ? 'Search...' : 'Search compendium...'}" class="w-full h-10 pl-9 pr-8 rounded-xl bg-[#14171f] border border-[#323949] focus:border-[#c53131] text-xs sm:text-sm text-white placeholder-slate-400" />
             <svg class="w-4 h-4 text-slate-400 absolute left-3 top-3" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
             <button id="global-search-clear-btn" type="button" onclick="updateGlobalSearch('', true)" aria-label="Clear search" class="absolute right-2.5 top-2 text-slate-400 hover:text-white text-base font-bold px-1 ${state.globalSearchQuery ? '' : 'hidden'}">&times;</button>
           </div>
-          <button type="button" onclick="state.searchFiltersOpen=!state.searchFiltersOpen; renderApp();" class="h-10 px-3 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 shrink-0 transition-colors ${state.searchFiltersOpen || activeChips.length > 0 ? 'bg-[#232833] border-amber-400/60 text-amber-300' : 'bg-[#14171f] hover:bg-[#232833] border-[#323949] text-slate-200'}" aria-expanded="${Boolean(state.searchFiltersOpen)}">
-            <svg class="w-3.5 h-3.5" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg>
-            <span>Filters${activeChips.length > 0 ? ` (${activeChips.length})` : ''}</span>
+          <button type="button" aria-label="Filters" title="Filters" onclick="state.searchFiltersOpen=!state.searchFiltersOpen; renderApp();" class="h-10 px-2.5 sm:px-3 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 shrink-0 transition-colors ${state.searchFiltersOpen || activeChips.length > 0 ? 'bg-[#232833] border-amber-400/60 text-amber-300' : 'bg-[#14171f] hover:bg-[#232833] border-[#323949] text-slate-200'}" aria-expanded="${Boolean(state.searchFiltersOpen)}">
+            <svg class="w-3.5 h-3.5 shrink-0" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg>
+            <span class="ui-compendium-filter-label">Filters</span>${activeChips.length > 0 ? ` <span class="ui-num">(${activeChips.length})</span>` : ''}
           </button>
           <button type="button" onclick="openHomebrewCreatorModal('${hbType}')" class="h-10 px-3 rounded-xl bg-[#232833] hover:bg-[#2c3340] border border-[#384152] text-xs font-bold text-amber-300 shrink-0" title="Create Homebrew Entry">
             + HB
@@ -14168,16 +14866,19 @@ function renderSubclassProgressionHTML(classObj, sc, opts) {
   }).join('');
 }
 
-function renderInlineCompendiumDetails(r) {
+function renderInlineCompendiumDetails(r, opts) {
+  opts = opts || {};
   const ch = getActiveOrFirstChar();
   const kind = r.kind;
   const obj = r.dataObj;
+  const topWrap = opts.inWing ? '' : 'mt-3 pt-3 border-t border-[#2e3543] ';
+  const fromSide = opts.wingSide === 'left' ? 'left' : 'right';
   if (!obj) return '';
 
   if (kind === 'class') {
     const c = obj;
     return `
-      <div class="mt-3 pt-3 border-t border-[#2e3543] space-y-3 text-xs" onclick="event.stopPropagation()">
+      <div class="${topWrap}space-y-3 text-xs" onclick="event.stopPropagation()">
         <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
           <div class="bg-[#14171f] border border-[#2a303c] rounded-lg p-2"><div class="text-[10px] text-slate-400 uppercase">Hit Die</div><div class="text-sm font-bold text-white">1d${c.hitDie}</div></div>
           <div class="bg-[#14171f] border border-[#2a303c] rounded-lg p-2"><div class="text-[10px] text-slate-400 uppercase">Saving Throws</div><div class="text-sm font-bold text-white">${c.saves.join(', ')}</div></div>
@@ -14190,26 +14891,19 @@ function renderInlineCompendiumDetails(r) {
         </div>
         ${renderClassLevelProgressionSection(c, { isModal: false })}
         <div class="space-y-1.5">
-          <div class="text-[11px] font-bold uppercase tracking-wider text-amber-400">Available ${escHtml(c.subclassTitle)} Options (${(c.subclasses || []).length}) — Tap to Expand</div>
+          <div class="text-[11px] font-bold uppercase tracking-wider text-amber-400">Available ${escHtml(c.subclassTitle)} Options (${(c.subclasses || []).length})</div>
           <div class="grid grid-cols-1 gap-1.5">
             ${(c.subclasses || []).map(sc => {
-              const scKey = 'cls_sc_' + c.key + '_' + sc.key;
-              const isScOpen = Boolean(state.expandedSubItems && state.expandedSubItems[scKey]);
+              const subKey = c.key + '_' + sc.key;
+              const isScOpen = isWingEntryOpen('compendium', subKey);
               return `
-                <div class="bg-[#14171f] border ${isScOpen ? 'border-[#c53131]/60' : 'border-[#2a303c]'} rounded-lg overflow-hidden">
-                  <button type="button" onclick="toggleSubItemExpand('${scKey}')" class="w-full p-2.5 text-left flex items-center justify-between hover:bg-[#1b1f27]">
-                    <div>
-                      <span class="font-bold text-white">${escHtml(sc.name)}</span>
-                      <span class="text-[10px] text-slate-400 ml-1.5">(${escHtml(sc.source)})</span>
-                    </div>
-                    ${uiChevronSvg(!(isScOpen))}
-                  </button>
-                  ${isScOpen ? `
-                    <div class="p-2.5 pt-2 space-y-2 border-t border-[#262b36]">
-                      ${renderSubclassProgressionHTML(c, sc, { isModal: false })}
-                    </div>
-                  ` : ''}
-                </div>
+                <button type="button" data-wing-trigger="1" onclick="openNestedWingItem('${fromSide}', { kind: 'compendium', cat: 'subclass', key: '${escJsAttr(subKey)}', title: '${escJsAttr(sc.name)}', subtitle: '${escJsAttr(c.name)} Subclass' })" class="w-full p-2.5 text-left flex items-center justify-between rounded-lg bg-[#14171f] hover:bg-[#1b1f27] border ${isScOpen ? 'is-wing-active' : 'border-[#2a303c]'} transition-colors">
+                  <div>
+                    <span class="font-bold text-white">${escHtml(sc.name)}</span>
+                    <span class="text-[10px] text-slate-400 ml-1.5">(${escHtml(sc.source)})</span>
+                  </div>
+                  <span class="text-xs text-slate-400 shrink-0" aria-hidden="true">&rsaquo;</span>
+                </button>
               `;
             }).join('')}
           </div>
@@ -14721,19 +15415,19 @@ function renderGlobalSearchResults() {
 
   const maxLimit = cat === 'all' ? 120 : 250;
   const visibleSlice = results.slice(0, maxLimit);
-  const hasAnyExpanded = visibleSlice.some(r => r.spellObj ? isSpellExpanded(r.spellObj.key, 'search') : isCompendiumExpanded(r.kind, r.key || r.title));
+  const hasAnyOpen = isAnyWingOpen();
   return `
     ${fuzzyBannerHtml}
     <div class="flex items-center justify-between text-xs text-slate-400 mb-1 px-1">
       <span class="ui-num">Showing ${visibleSlice.length} of ${results.length}</span>
-      <button type="button" ${hasAnyExpanded ? '' : 'disabled aria-disabled="true"'} onclick="state.expandedCompendium={}; state.expandedSpells={}; renderApp();" class="text-[11px] font-bold ${hasAnyExpanded ? 'text-amber-400 hover:underline cursor-pointer' : 'text-slate-500 opacity-50 cursor-not-allowed'}">Collapse All</button>
+      <button type="button" ${hasAnyOpen ? '' : 'disabled aria-disabled="true"'} onclick="closeAllWingDrawers();" class="text-[11px] font-bold ${hasAnyOpen ? 'text-amber-400 hover:underline cursor-pointer' : 'text-slate-500 opacity-50 cursor-not-allowed'}">Close Details</button>
     </div>
     ${visibleSlice.map(r => {
       if (r.spellObj) {
         const sp = r.spellObj;
-        const expanded = isSpellExpanded(sp.key, 'search');
+        const isOpen = isWingEntryOpen('spell', sp.key);
         return `
-          <div role="button" tabindex="0" onclick="toggleSpellExpand('${escJsAttr(sp.key)}', 'search')" class="ddb-card p-3 hover:border-[#c53131] cursor-pointer transition-colors ${expanded ? 'border-[#c53131]/70 bg-[#1f242d]' : ''}">
+          <div role="button" tabindex="0" data-wing-trigger="1" aria-expanded="${isOpen}" onclick="toggleSpellExpand('${escJsAttr(sp.key)}', 'search', null, event)" class="ddb-card p-3 hover:border-[#c53131] cursor-pointer transition-colors ${isOpen ? 'is-wing-active' : ''}">
             <div class="flex items-center justify-between gap-3">
               <div class="min-w-0 flex-1">
                 <div class="flex items-center gap-2 flex-wrap">
@@ -14742,18 +15436,17 @@ function renderGlobalSearchResults() {
                   ${sp.concentration ? '<span class="ui-chip-muted text-sky-300">C</span>' : ''}
                   ${sp.ritual ? '<span class="ui-chip-muted text-purple-300">R</span>' : ''}
                 </div>
-                <div class="text-xs text-slate-400 mt-0.5 ${expanded ? '' : 'line-clamp-1'}">${escHtml(r.sub)}</div>
+                <div class="text-xs text-slate-400 mt-0.5 line-clamp-1">${escHtml(r.sub)}</div>
               </div>
-              ${uiChevronSvg(expanded)}
+              <span class="text-sm text-slate-400 shrink-0" aria-hidden="true">&rsaquo;</span>
             </div>
-            ${expanded ? renderInlineSpellDetails(sp, { inSearch: true, ctx: 'search' }) : ''}
           </div>
         `;
       }
       const safeKey = String(r.key || r.title).replace(/'/g, "\\x27");
-      const expanded = isCompendiumExpanded(r.kind, r.key || r.title);
+      const isOpen = isWingEntryOpen('compendium', r.key || r.title);
       return `
-        <div role="button" tabindex="0" onclick="toggleCompendiumExpand('${r.kind}', '${safeKey}')" class="ddb-card p-3 hover:border-[#c53131] cursor-pointer transition-colors ${expanded ? 'border-[#c53131]/70 bg-[#1f242d]' : ''} ${r.isHomebrew ? 'border-amber-500/40' : ''}">
+        <div role="button" tabindex="0" data-wing-trigger="1" aria-expanded="${isOpen}" onclick="toggleCompendiumExpand('${r.kind}', '${safeKey}', event)" class="ddb-card p-3 hover:border-[#c53131] cursor-pointer transition-colors ${isOpen ? 'is-wing-active' : ''} ${r.isHomebrew ? 'border-amber-500/40' : ''}">
           <div class="flex items-center justify-between gap-3">
             <div class="min-w-0 flex-1">
               <div class="flex items-center gap-2 flex-wrap">
@@ -14761,11 +15454,10 @@ function renderGlobalSearchResults() {
                 <span class="ui-chip-muted text-amber-400">${escHtml(r.badge)}</span>
                 ${r.isHomebrew ? `<span class="ui-chip-muted text-emerald-300">HB</span>` : ''}
               </div>
-              <div class="text-xs text-slate-400 mt-0.5 ${expanded ? '' : 'line-clamp-1'}">${escHtml(r.sub)}</div>
+              <div class="text-xs text-slate-400 mt-0.5 line-clamp-1">${escHtml(r.sub)}</div>
             </div>
-            ${uiChevronSvg(expanded)}
+            <span class="text-sm text-slate-400 shrink-0" aria-hidden="true">&rsaquo;</span>
           </div>
-          ${expanded ? renderInlineCompendiumDetails(r) : ''}
         </div>
       `;
     }).join('')}
@@ -14888,33 +15580,36 @@ function isSpellExpanded(spellKey, ctx) {
   return !!(state.expandedSpells && state.expandedSpells[k]);
 }
 
-function toggleSpellExpand(spellKey, ctx, charId) {
-  state.expandedSpells = state.expandedSpells || {};
-  const k = (ctx || 'default') + ':' + spellKey;
-  state.expandedSpells[k] = !state.expandedSpells[k];
-  saveSessionViewState();
+function toggleSpellExpand(spellKey, ctx, charId, ev) {
   if (ctx === 'modal' && charId) {
+    state.expandedSpells = state.expandedSpells || {};
+    const k = 'modal:' + spellKey;
+    state.expandedSpells[k] = !state.expandedSpells[k];
+    saveSessionViewState();
     const el = document.getElementById('modal-spell-picker-list');
     if (el) {
       el.innerHTML = renderModalSpellPickerRows(state.modalSpellSearch || '', charId);
       return;
     }
+    renderApp();
+    return;
   }
-  if (ctx === 'search') {
-    const el = document.getElementById('global-search-results');
-    if (el) {
-      el.innerHTML = renderGlobalSearchResults();
-      return;
-    }
+  const sp = resolveSpellForWing(spellKey);
+  const descriptor = {
+    kind: 'spell',
+    key: spellKey,
+    ctx: ctx || 'search',
+    charId: charId || (ctx === 'sheet' ? state.activeCharacterId : null),
+    title: sp ? sp.name : 'Spell',
+    subtitle: sp ? `${sp.level === 0 ? 'Cantrip' : 'Lvl ' + sp.level} ${sp.school}` : ''
+  };
+  const e = ev || (typeof window !== 'undefined' ? window.event : null);
+  const wingEl = e && e.target && typeof e.target.closest === 'function' ? e.target.closest('.ui-wing') : null;
+  if (wingEl) {
+    openNestedWingItem(wingEl.id === 'wing-left-root' ? 'left' : 'right', descriptor);
+    return;
   }
-  if (ctx === 'builder') {
-    const el = document.getElementById('builder-spell-search-results');
-    if (el) {
-      el.innerHTML = renderBuilderSpellSearchResults();
-      return;
-    }
-  }
-  renderApp();
+  openWingDrawer(resolveWingSideFromClick(e), descriptor);
 }
 
 function removeSpellFromSheet(charId, spellKey) {
@@ -14945,7 +15640,7 @@ function renderInlineSpellDetails(sp, opts) {
   const cEff = opts.charId ? getSpellCombatEffectDef(baseKey) : null;
   const isEffOn = cEff && ch ? isSpellCombatEffectActive(ch, cEff.key) : false;
   return `
-    <div class="mt-2.5 pt-2.5 border-t border-[#2e3543] space-y-2.5 text-xs" onclick="event.stopPropagation()">
+    <div class="${opts.inWing ? '' : 'mt-2.5 pt-2.5 border-t border-[#2e3543] '}space-y-2.5 text-xs" onclick="event.stopPropagation()">
       <div class="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
         <div class="bg-[#14171f] border border-[#2a303c] rounded-lg p-2">
           <div class="text-[10px] text-slate-400 uppercase">Level &amp; School</div>
@@ -14974,7 +15669,7 @@ function renderInlineSpellDetails(sp, opts) {
           <span class="text-[10px] font-extrabold uppercase tracking-wider text-sky-300">Cast at Level</span>
           <div class="flex flex-wrap gap-1">
             ${Array.from({ length: maxSlotLvl - baseLvl + 1 }, (_, i) => baseLvl + i).map(lvlOpt => `
-              <button type="button" onclick="event.stopPropagation(); state.sheetSpellCastLevel['${escJsAttr(baseKey)}']=${lvlOpt}; const el=document.getElementById('sheet-spells-results-container'); if(el){el.innerHTML=renderSheetSpellsResultsListHtml(state.characters.find(x=>x.id==='${escJsAttr(opts.charId || '')}'));}else{renderApp();}" class="px-2 py-0.5 rounded text-[11px] font-bold border ${castLvl === lvlOpt ? 'bg-sky-600 border-sky-400 text-white' : 'bg-[#1b1f27] border-[#323949] text-slate-300 hover:text-white'}">
+              <button type="button" onclick="event.stopPropagation(); state.sheetSpellCastLevel['${escJsAttr(baseKey)}']=${lvlOpt}; renderAppWings(); const el=document.getElementById('sheet-spells-results-container'); if(el){el.innerHTML=renderSheetSpellsResultsListHtml(state.characters.find(x=>x.id==='${escJsAttr(opts.charId || '')}'));}else{renderApp();}" class="px-2 py-0.5 rounded text-[11px] font-bold border ${castLvl === lvlOpt ? 'bg-sky-600 border-sky-400 text-white' : 'bg-[#1b1f27] border-[#323949] text-slate-300 hover:text-white'}">
                 Lvl ${lvlOpt}
               </button>
             `).join('')}
@@ -15342,7 +16037,46 @@ function rollMonsterRecharge(monsterName, traitName, minRoll) {
   return { roll, recharged: ok };
 }
 
-function toggleMonsterInlineSpell(spellKey) {
+function toggleMonsterInlineSpell(spellKey, ev) {
+  const e = ev || (typeof window !== 'undefined' ? window.event : null);
+  const wingEl = e && e.target && typeof e.target.closest === 'function' ? e.target.closest('.ui-wing') : null;
+  if (wingEl) {
+    const fromSide = wingEl.id === 'wing-left-root' ? 'left' : 'right';
+    const [monLow, spLow] = String(spellKey || '').split(':');
+    const m = (DB.monsters || []).find(x => x && x.name && x.name.toLowerCase() === String(monLow || '').toLowerCase());
+    if (m) {
+      let foundSp = null;
+      let atkBonus = null;
+      (m.traits || []).concat(m.actions || []).forEach(tr => {
+        if (foundSp) return;
+        const parsed = parseMonsterTraitRolls(tr, []);
+        const hit = parsed.spells.find(s => String(s.name || '').toLowerCase() === String(spLow || '').toLowerCase());
+        if (hit) {
+          foundSp = hit;
+          atkBonus = parsed.attacks[0] ? parsed.attacks[0].bonus : null;
+        }
+      });
+      if (foundSp) {
+        openNestedWingItem(fromSide, {
+          kind: 'monster_spell',
+          key: spellKey,
+          monsterName: m.name,
+          title: foundSp.name,
+          subtitle: m.name,
+          atkBonus,
+          extra: {
+            name: foundSp.name,
+            level: foundSp.level,
+            school: foundSp.school,
+            castingTime: foundSp.castingTime,
+            range: foundSp.range,
+            description: foundSp.description
+          }
+        });
+        return;
+      }
+    }
+  }
   if (!state.expandedMonsterSpells) state.expandedMonsterSpells = {};
   state.expandedMonsterSpells[spellKey] = !state.expandedMonsterSpells[spellKey];
   if (state.campaignDrawer && state.campaignDrawer.type === 'monster') {
@@ -15437,7 +16171,7 @@ function renderMonsterStatblockHtml(m) {
                     ${parsed.spells.map(sp => {
                       const spKey = `${(m.name || '').toLowerCase()}:${(sp.name || '').toLowerCase()}`;
                       const isOpen = Boolean(expMap[spKey]);
-                      return `<button type="button" onclick="toggleMonsterInlineSpell('${escJsAttr(spKey)}')" class="px-2 py-1 rounded-lg border text-[10px] font-bold transition-colors ${isOpen ? 'bg-sky-600 border-sky-400 text-white' : 'bg-[#14171f] hover:bg-[#232833] border-sky-500/40 text-sky-300'}">${escHtml(sp.name)}</button>`;
+                      return `<button type="button" onclick="toggleMonsterInlineSpell('${escJsAttr(spKey)}', event)" class="px-2 py-1 rounded-lg border text-[10px] font-bold transition-colors ${isOpen ? 'bg-sky-600 border-sky-400 text-white' : 'bg-[#14171f] hover:bg-[#232833] border-sky-500/40 text-sky-300'}">${escHtml(sp.name)}</button>`;
                     }).join('')}
                   </div>
                   ${parsed.spells.filter(sp => expMap[`${(m.name || '').toLowerCase()}:${(sp.name || '').toLowerCase()}`]).map(sp => {
@@ -16240,19 +16974,13 @@ function renderBuilderView() {
           </div>
           ${(() => {
             if (totalTraits === 0) return '';
-            const traitsCollapsed = isContainerCollapsed('builder_race_traits');
+            const isRaceWingOpen = isWingEntryOpen('builder_race_traits', 'builder_race_traits');
             return `
               <div class="pt-2 border-t border-[#2e3543]">
-                <button type="button" onclick="toggleContainerCollapse('builder_race_traits')" class="w-full flex items-center justify-between text-xs font-bold text-amber-300 hover:text-amber-200 py-0.5" aria-expanded="${!traitsCollapsed}">
+                <button type="button" data-wing-trigger="1" aria-expanded="${isRaceWingOpen}" onclick="openBuilderPreviewWing('builder_race_traits', event)" class="w-full flex items-center justify-between text-xs font-bold px-2.5 py-1.5 rounded-lg border ${isRaceWingOpen ? 'is-wing-active text-white' : 'border-transparent text-amber-300 hover:text-amber-200 hover:bg-[#1a1f2b]'} transition-colors">
                   <span>Inspect Racial Traits (${totalTraits})</span>
-                  ${uiChevronSvg(!traitsCollapsed)}
+                  <span class="text-[11px] shrink-0">View &rarr;</span>
                 </button>
-                ${traitsCollapsed ? '' : `
-                  <div class="space-y-1.5 pt-2">
-                    ${(race.traits || []).map(t => `<div><strong class="text-amber-400">${escHtml(t.name)}:</strong> <span class="text-slate-300">${escHtml(t.description)}</span></div>`).join('')}
-                    ${subrace && dedupSubTraits.map(t => `<div><strong class="text-emerald-400">[${escHtml(subrace.name)}] ${escHtml(t.name)}:</strong> <span class="text-slate-300">${escHtml(t.description)}</span></div>`).join('')}
-                  </div>
-                `}
               </div>
             `;
           })()}
@@ -16412,38 +17140,10 @@ function renderBuilderView() {
         ${renderSelectableFeaturesEditorBlock('builder')}
 
         <div class="ddb-card-alt overflow-hidden">
-          <button type="button" onclick="toggleContainerCollapse('builder_class_features')" class="w-full px-3 py-2.5 flex items-center justify-between text-xs font-bold text-amber-300 hover:text-amber-200" aria-expanded="${!isContainerCollapsed('builder_class_features')}">
+          <button type="button" data-wing-trigger="1" aria-expanded="${isWingEntryOpen('builder_class_features', 'builder_class_features')}" onclick="openBuilderPreviewWing('builder_class_features', event)" class="w-full px-3 py-2.5 flex items-center justify-between text-xs font-bold ${isWingEntryOpen('builder_class_features', 'builder_class_features') ? 'is-wing-active text-white' : 'text-amber-300 hover:text-amber-200'}">
             <span>Preview Class &amp; Subclass Features</span>
-            ${uiChevronSvg(!isContainerCollapsed('builder_class_features'))}
+            <span class="text-[11px] shrink-0">View &rarr;</span>
           </button>
-          ${isContainerCollapsed('builder_class_features') ? '' : `
-          <div class="px-3 pb-3 space-y-2 border-t border-[#2e3543] pt-2">
-          ${allClassEntries.map(ent => {
-            const cObj = getClassObj(ent.classKey);
-            const sObj = getSubclassObj(cObj, ent.subclassKey);
-            if (!cObj) return '';
-            const clsFeats = (cObj.features || []).filter(f => f.level <= ent.level).map(f => `
-              <div class="ddb-card-alt p-2.5 text-xs">
-                <div class="font-bold text-white">${allClassEntries.length > 1 ? `[${escHtml(cObj.name)}] ` : ''}Lvl ${f.level} &bull; ${escHtml(f.name)}</div>
-                <div class="text-slate-300 mt-0.5 line-clamp-3">${escHtml(f.description)}</div>
-              </div>
-            `).join('');
-            const scFeats = sObj ? (sObj.features || []).map(f => {
-              const unlocked = f.level <= ent.level;
-              return `
-                <div class="ddb-card-alt p-2.5 text-xs border-l-2 ${unlocked ? 'border-l-[#c53131]' : 'border-l-slate-600 opacity-60'}">
-                  <div class="flex items-center justify-between gap-2">
-                    <span class="font-bold ${unlocked ? 'text-amber-400' : 'text-slate-400'}">[${escHtml(sObj.name)}] Lvl ${f.level} &bull; ${escHtml(f.name)}</span>
-                    <span class="text-[10px] font-bold px-1.5 py-0.5 rounded ${unlocked ? 'bg-emerald-950 text-emerald-300' : 'bg-slate-800 text-slate-300'}">${unlocked ? 'Active' : 'Unlocks Lvl ' + f.level}</span>
-                  </div>
-                  <div class="text-slate-300 mt-0.5 line-clamp-3">${escHtml(f.description)}</div>
-                </div>
-              `;
-            }).join('') : '';
-            return clsFeats + scFeats;
-          }).join('')}
-          </div>
-          `}
         </div>
       </div>
     `;
@@ -17859,7 +18559,7 @@ function renderBuilderSpellSearchResults(precomputedList) {
   return bannerHtml + matchingSpells.map(sp => {
     const has = (ch.spells || []).includes(sp.key);
     const isClassSp = isSpellForCharacterClass(sp, ch);
-    const expanded = isSpellExpanded(sp.key, 'builder');
+    const expanded = isSpellExpanded(sp.key, 'builder') || isWingEntryOpen('spell', sp.key);
     const sLvl = Number(sp.level) || 0;
     const curForLvl = spellLimits.countsByLevel[sLvl] || 0;
     const capForLvl = spellLimits.maxByLevel[sLvl] || 0;
@@ -17875,11 +18575,10 @@ function renderBuilderSpellSearchResults(precomputedList) {
         : (lvlFull ? `${sLvl === 0 ? 'Cantrips' : 'Lvl ' + sLvl} full (${curForLvl}/${capForLvl})` : ''));
 
     return `
-      <div class="ddb-card-alt p-2.5 text-left hover:border-[#c53131] text-xs transition-all ${expanded ? 'col-span-1 sm:col-span-2 border-[#c53131]/70 bg-[#1f242d]' : ''} ${has ? 'border-emerald-500/60 bg-emerald-950/20' : ''}">
+      <div class="ddb-card-alt p-2.5 text-left hover:border-[#c53131] text-xs transition-all ${expanded ? 'is-wing-active' : ''} ${has ? 'border-emerald-500/60 bg-emerald-950/20' : ''}">
         <div class="flex items-center justify-between gap-2">
-          <button type="button" aria-expanded="${expanded}" onclick="toggleSpellExpand('${escJsAttr(sp.key)}', 'builder')" class="min-w-0 flex-1 text-left cursor-pointer bg-transparent border-0 p-0">
+          <button type="button" data-wing-trigger="1" aria-expanded="${expanded}" onclick="toggleSpellExpand('${escJsAttr(sp.key)}', 'builder', null, event)" class="min-w-0 flex-1 text-left cursor-pointer bg-transparent border-0 p-0">
             <div class="flex items-center gap-1.5">
-              <span class="text-amber-400 font-bold" aria-hidden="true">${expanded ? '&#x25B4;' : '&#x25BE;'}</span>
               <span class="truncate font-bold text-white">${escHtml(sp.name)}</span>
               <span class="text-[10px] text-amber-400 shrink-0">(${sp.level === 0 ? 'Cantrip' : 'Lvl '+sp.level})</span>
             </div>
@@ -17888,7 +18587,6 @@ function renderBuilderSpellSearchResults(precomputedList) {
           </button>
           <button type="button" onclick="event.stopPropagation(); builderToggleSpell('${escJsAttr(sp.key)}')" class="px-2.5 py-1 rounded font-bold shrink-0 ${has ? 'bg-emerald-700 hover:bg-emerald-600 text-white' : (isBlocked ? 'bg-[#1a1e26] border border-[#2e3543] text-slate-400 cursor-not-allowed' : 'ddb-btn-primary')}" title="${has ? 'Click to remove spell' : (isBlocked ? escHtml(blockedReason) : 'Add spell')}">${has ? 'Added' : (isBlocked ? (classLvlBlocked ? `Max L${maxForSp}` : (curForLvl > 0 ? `Max (${curForLvl}/${capForLvl})` : `Max (${spellLimits.currentLeveled}/${spellLimits.maxLeveledTotal})`)) : '+ Add')}</button>
         </div>
-        ${expanded ? renderInlineSpellDetails(sp, { ctx: 'builder' }) : ''}
       </div>
     `;
   }).join('');
@@ -19104,29 +19802,30 @@ function setGroupFeaturesExpanded(keysCsv, expandFlag) {
   renderApp();
 }
 
+const _featureWingCache = {};
+function openCachedFeatureWing(itemKey, ev) {
+  const rec = _featureWingCache[itemKey];
+  if (!rec) return;
+  openFeatureWing(itemKey, rec.title, rec.subtitle, rec.description, rec.badge, ev);
+}
+
 function renderCollapsibleFeatureCard(itemKey, titleHtml, subtitleHtml, description, extraBorderClass, badgeHtml) {
-  const expanded = isSheetFeatureExpanded(itemKey);
+  const isOpen = isWingEntryOpen('feature', itemKey);
   const borderCls = extraBorderClass ? " " + extraBorderClass : "";
-  const cleanTitle = escJsAttr(String(titleHtml || '').replace(/<[^>]*>?/gm, '').trim());
-  const cleanDesc = escJsAttr(description || '');
+  const cleanTitle = String(titleHtml || '').replace(/<[^>]*>?/gm, '').trim();
+  const cleanSub = String(subtitleHtml || '').replace(/<[^>]*>?/gm, '').replace(/^\(|\)$/g, '').trim();
+  const cleanBadge = String(badgeHtml || '').replace(/<[^>]*>?/gm, '').trim();
+  _featureWingCache[itemKey] = { title: cleanTitle, subtitle: cleanSub, description: description || '', badge: cleanBadge };
   return `
-    <div class="ddb-card-alt overflow-hidden transition-colors${borderCls} ${expanded ? "border-[#c53131]/60 bg-[#1e232d]" : "hover:border-[#3b4459]"}">
-      <div onclick="toggleSubItemExpand('${escJsAttr(itemKey)}')" class="px-3 py-2.5 flex items-center justify-between gap-2 cursor-pointer select-none">
+    <div class="ddb-card-alt overflow-hidden transition-colors${borderCls} ${isOpen ? "is-wing-active" : "hover:border-[#3b4459]"}">
+      <div role="button" tabindex="0" data-wing-trigger="1" aria-expanded="${isOpen}" onclick="openCachedFeatureWing('${escJsAttr(itemKey)}', event)" class="px-3 py-2.5 flex items-center justify-between gap-2 cursor-pointer select-none">
         <div class="flex items-center gap-2 min-w-0 flex-1 flex-wrap">
           <div class="text-xs font-bold truncate">${titleHtml}</div>
           ${badgeHtml || ""}
           ${subtitleHtml ? `<span class="text-[11px] text-slate-400 font-normal shrink-0">${subtitleHtml}</span>` : ""}
         </div>
-        ${uiChevronSvg(expanded)}
+        <span class="text-xs text-slate-400 shrink-0" aria-hidden="true">&rsaquo;</span>
       </div>
-      ${expanded ? `
-        <div class="px-3 pb-3 pt-2 border-t border-[#2a303c] space-y-2">
-          <div class="text-xs text-slate-300 leading-relaxed whitespace-pre-line">${escHtml(description)}</div>
-          <div class="flex justify-end">
-            <button type="button" onclick="event.stopPropagation(); copyToRoll20(formatRoll20Macro('${cleanTitle}', {'Description': '${cleanDesc}'}, 'feature'))" class="px-2.5 py-1 rounded bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-[11px] font-bold text-slate-200 hover:text-white transition-colors">Copy to R20</button>
-          </div>
-        </div>
-      ` : ""}
     </div>
   `;
 }
@@ -19743,11 +20442,12 @@ function renderCharacterSheetView(ch, opts) {
               const hitBonusDieBadge = wSpellInfo.hitBonusDice.map(hd => `+${hd.count}d${hd.sides}`).join('');
 
               const wExpKey = 'wpn_' + (w.name || 'weapon');
-              const isWExp = state.expandedWeaponKey === wExpKey;
+              const wInvIdx = (ch.inventory || []).indexOf(w);
+              const isWOpen = isWingEntryOpen('weapon', wExpKey);
               return `
-                <div class="ddb-card-alt p-2.5 sm:p-3 space-y-1.5">
+                <div class="ddb-card-alt p-2.5 sm:p-3 space-y-1.5 transition-colors ${isWOpen ? 'is-wing-active' : ''}">
                   <div class="flex items-center justify-between gap-2">
-                    <button type="button" onclick="state.expandedWeaponKey = (state.expandedWeaponKey === '${escJsAttr(wExpKey)}' ? null : '${escJsAttr(wExpKey)}'); renderApp();" class="min-w-0 flex-1 text-left">
+                    <button type="button" data-wing-trigger="1" aria-expanded="${isWOpen}" onclick="openWeaponWing('${escJsAttr(ch.id)}', ${wInvIdx}, '${escJsAttr(wExpKey)}', event)" class="min-w-0 flex-1 text-left">
                       <div class="flex items-center gap-1.5 flex-wrap">
                         <span class="text-xs sm:text-sm font-bold text-white truncate">${escHtml(w.name)}</span>
                         ${canOffhandBonus ? `<span class="ui-chip-muted text-amber-300">Off-Hand</span>` : ''}
@@ -19768,25 +20468,6 @@ function renderCharacterSheetView(ch, opts) {
                       </button>
                     </div>
                   </div>
-                  ${isWExp ? `
-                    <div class="pt-2 border-t border-[#262b36] space-y-2 text-xs">
-                      ${props.length ? `<div class="text-[11px] text-slate-300"><strong class="text-slate-400">Properties:</strong> ${escHtml(props.join(', '))}</div>` : ''}
-                      ${wSpellInfo.activeEffects.length > 0 ? `
-                        <div class="flex items-center gap-1.5 flex-wrap">
-                          <span class="text-[10px] font-bold text-slate-400 uppercase">Active Buffs:</span>
-                          ${wSpellInfo.activeEffects.map(eff => `
-                            <button type="button" onclick="${eff.isCombatToggle ? `toggleCharCombatFeature('${escJsAttr(ch.id)}', '${escJsAttr(eff.key)}', false)` : `toggleSpellCombatEffect('${escJsAttr(ch.id)}', '${escJsAttr(eff.key)}', false)`}" class="ui-chip border-emerald-500/50 text-emerald-300 hover:border-rose-500 hover:text-rose-200">
-                              <span>${escHtml(eff.shortLabel)}</span>
-                              <span aria-hidden="true">&times;</span>
-                            </button>
-                          `).join('')}
-                        </div>
-                      ` : ''}
-                      <div class="flex justify-end">
-                        <button type="button" onclick="copyToRoll20(formatRoll20Macro('${escJsAttr(w.name)}', {'Attack': '${fmtMod(toHit)}', 'Damage': '${escJsAttr(dmgDie + modSign + ' ' + dmgType)}'}, 'attack'))" class="px-2.5 py-1 rounded bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-[11px] font-bold text-slate-200 hover:text-white transition-colors">Copy to R20</button>
-                      </div>
-                    </div>
-                  ` : ''}
                 </div>
               `;
             }).join('')}
@@ -19847,22 +20528,16 @@ function renderCharacterSheetView(ch, opts) {
               <div class="text-[10px] text-slate-400">Only Action, Bonus Action, Reaction &amp; Active Combat Abilities</div>
             </div>
             <div class="flex items-center gap-1.5 shrink-0" onclick="event.stopPropagation()">
-              ${!isContainerCollapsed('sec_combat_actions') && actItemKeys.length > 0 ? `
-                <button type="button" onclick="setGroupFeaturesExpanded('${actKeysCsv}', ${!allActExpanded})" class="px-2 py-0.5 rounded bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-[10px] font-bold text-amber-300">
-                  ${allActExpanded ? 'Collapse All' : 'Expand All'}
-                </button>
-              ` : ''}
               <button type="button" onclick="toggleContainerCollapse('sec_combat_actions')" aria-label="Toggle Combat Actions" class="p-0.5">${uiChevronSvg(!isContainerCollapsed('sec_combat_actions'))}</button>
             </div>
           </div>
           ${isContainerCollapsed('sec_combat_actions') ? '' : `
             ${activeFilter === 'all' || activeFilter === 'Action' ? `
               <div class="pt-1">
-                <button type="button" onclick="toggleContainerCollapse('sec_std_actions')" class="w-full flex items-center justify-between text-[11px] font-bold text-slate-400 hover:text-slate-200 py-1">
+                <button type="button" data-wing-trigger="1" aria-expanded="${isWingEntryOpen('std_actions', 'sec_std_actions')}" onclick="openStdActionsWing(${8 + prof + getMod(totals.STR)}, event)" class="w-full flex items-center justify-between text-[11px] font-bold px-2.5 py-1.5 rounded-lg border ${isWingEntryOpen('std_actions', 'sec_std_actions') ? 'is-wing-active text-white' : 'border-transparent text-slate-400 hover:text-slate-200 hover:bg-[#1a1f2b]'} transition-colors">
                   <span>Standard 5e Actions Reference (Grapple / Shove DC ${8 + prof + getMod(totals.STR)})</span>
-                  ${uiChevronSvg(!isContainerCollapsed('sec_std_actions'))}
+                  <span class="text-[10px] text-amber-400 shrink-0">View &rarr;</span>
                 </button>
-                ${isContainerCollapsed('sec_std_actions') ? '' : `<p class="text-xs text-slate-300 pt-1 pb-1">Attack, Cast a Spell, Dash, Disengage, Dodge, Grapple (DC ${8 + prof + getMod(totals.STR)}), Help, Hide, Improvise, Ready, Search, Shove (DC ${8 + prof + getMod(totals.STR)}), Use an Object.</p>`}
               </div>
             ` : ''}
             <div class="pt-2 border-t border-[#2a303c] space-y-2">
@@ -19939,12 +20614,12 @@ function renderCharacterSheetView(ch, opts) {
               const usedChg = mech.maxCharges > 0 ? Math.max(0, Math.min(mech.maxCharges, Number((ch.featureUses || {})[trackerKey]) || 0)) : 0;
               const remChg = mech.maxCharges > 0 ? Math.max(0, mech.maxCharges - usedChg) : 0;
               const primaryTag = dmg ? `${dmg} ${dmgType}` : (bAc ? `AC ${(inv.subType || comp.subType) === 'Shield' ? '+' + bAc : bAc}` : (mech.maxCharges > 0 && mech.isActive ? `${remChg}/${mech.maxCharges} Chg` : ''));
-              const isInvExp = Boolean(state.expandedCharInv && state.expandedCharInv[idx]);
+              const isInvOpen = isWingEntryOpen('inventory', String(idx));
               return `
-              <div class="p-3 flex items-center justify-between gap-2.5 hover:bg-[#232833]/50">
+              <div class="p-3 flex items-center justify-between gap-2.5 hover:bg-[#232833]/50 transition-colors ${isInvOpen ? 'is-wing-active' : ''}">
                 <div class="flex items-center gap-2.5 min-w-0 flex-1">
                   <input type="checkbox" ${inv.equipped ? 'checked' : ''} onchange="toggleCharItemEquip('${escJsAttr(ch.id)}', ${idx})" class="w-4 h-4 accent-[#c53131] shrink-0 cursor-pointer" title="Equip / Unequip" aria-label="Equip ${escHtml(inv.name)}" />
-                  <div onclick="toggleCharInvExpand(${idx})" class="cursor-pointer min-w-0 flex-1">
+                  <div role="button" tabindex="0" data-wing-trigger="1" aria-expanded="${isInvOpen}" onclick="toggleCharInvExpand(${idx}, event)" class="cursor-pointer min-w-0 flex-1">
                     <div class="flex items-center gap-1.5 flex-wrap">
                       <span class="text-sm font-bold text-white truncate">${escHtml(inv.name)}</span>
                       ${primaryTag ? `<span class="ui-chip-muted text-amber-300">${escHtml(primaryTag)}</span>` : ''}
@@ -19955,12 +20630,10 @@ function renderCharacterSheetView(ch, opts) {
                     </div>
                   </div>
                 </div>
-                <button type="button" onclick="toggleCharInvExpand(${idx})" class="flex items-center gap-1.5 shrink-0 px-2 py-1 rounded-lg bg-[#14171f] border border-[#2a303c] hover:border-[#c53131]" aria-expanded="${isInvExp}">
+                <button type="button" data-wing-trigger="1" onclick="toggleCharInvExpand(${idx}, event)" class="flex items-center gap-1.5 shrink-0 px-2 py-1 rounded-lg bg-[#14171f] border border-[#2a303c] hover:border-[#c53131]" aria-expanded="${isInvOpen}">
                   <span class="ui-num text-xs font-extrabold text-white">&times;${inv.qty || 1}</span>
-                  ${uiChevronSvg(isInvExp)}
                 </button>
               </div>
-              ${isInvExp ? renderInlineCharInvDetails(ch, inv, comp, idx) : ''}
             `;
             }).join('')}
           </div>`}
@@ -20266,11 +20939,6 @@ function renderCharacterSheetView(ch, opts) {
                   ${activeFsObj ? escHtml(formatCleanName(activeFsObj.name)) : 'Fighting Style'}
                 </button>
               ` : ''}
-              ${!isContainerCollapsed('sec_class_features') && clsItemKeys.length > 0 ? `
-                <button type="button" onclick="setGroupFeaturesExpanded('${clsKeysCsv}', ${!allClsItemsExpanded})" class="px-2 py-0.5 rounded bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-[10px] font-bold text-amber-300">
-                  ${allClsItemsExpanded ? 'Collapse All' : 'Expand All'}
-                </button>
-              ` : ''}
               ${uiSheetEditBtn(ch.id, 'class_subclass', 'Level & Subclass')}
               <button type="button" onclick="toggleContainerCollapse('sec_class_features')" aria-label="Toggle Class Features" class="p-0.5">${uiChevronSvg(!isContainerCollapsed('sec_class_features'))}</button>
             </div>
@@ -20312,11 +20980,6 @@ function renderCharacterSheetView(ch, opts) {
           <div onclick="toggleContainerCollapse('sec_racial_traits')" class="flex items-center justify-between gap-2 border-b border-[#2a303c] pb-2 collapsible-header" role="button" tabindex="0">
             <div class="text-xs font-extrabold uppercase tracking-wider text-white truncate">${escHtml(sr ? sr.name : race.name)} Racial Traits (${nonCombatRaceTraits.length})</div>
             <div class="flex items-center gap-1.5 shrink-0" onclick="event.stopPropagation()">
-              ${!isContainerCollapsed('sec_racial_traits') && raceItemKeys.length > 0 ? `
-                <button type="button" onclick="setGroupFeaturesExpanded('${raceKeysCsv}', ${!allRaceItemsExpanded})" class="px-2 py-0.5 rounded bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-[10px] font-bold text-amber-300">
-                  ${allRaceItemsExpanded ? 'Collapse All' : 'Expand All'}
-                </button>
-              ` : ''}
               ${uiSheetEditBtn(ch.id, 'race', 'Species / Race')}
               <button type="button" onclick="toggleContainerCollapse('sec_racial_traits')" aria-label="Toggle Racial Traits" class="p-0.5">${uiChevronSvg(!isContainerCollapsed('sec_racial_traits'))}</button>
             </div>
@@ -20340,11 +21003,6 @@ function renderCharacterSheetView(ch, opts) {
           <div onclick="toggleContainerCollapse('sec_feats_options')" class="flex items-center justify-between gap-2 border-b border-[#2a303c] pb-2 collapsible-header" role="button" tabindex="0">
             <span class="text-xs font-extrabold uppercase tracking-wider text-white truncate">Feats &amp; Class Options (${passiveFeats.length + passiveOptions.length})</span>
             <div class="flex items-center gap-1.5 shrink-0" onclick="event.stopPropagation()">
-              ${!isContainerCollapsed('sec_feats_options') && featOptItemKeys.length > 0 ? `
-                <button type="button" onclick="setGroupFeaturesExpanded('${featOptKeysCsv}', ${!allFeatOptExpanded})" class="px-2 py-0.5 rounded bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-[10px] font-bold text-amber-300">
-                  ${allFeatOptExpanded ? 'Collapse All' : 'Expand All'}
-                </button>
-              ` : ''}
               ${uiSheetEditBtn(ch.id, 'feats_options', 'Feats & Class Options')}
               <button type="button" onclick="toggleContainerCollapse('sec_feats_options')" aria-label="Toggle Feats and Options" class="p-0.5">${uiChevronSvg(!isContainerCollapsed('sec_feats_options'))}</button>
             </div>
@@ -20413,49 +21071,22 @@ function renderCharacterSheetView(ch, opts) {
                 <div class="space-y-2">
                   ${(ch.journalEntries || []).map(entry => {
                     const isEditing = state.editingJournalId === entry.id;
-                    const isExpanded = Boolean(state.expandedJournalEntries[entry.id]) || isEditing;
+                    const isOpen = isWingEntryOpen('journal', entry.id) || isEditing;
                     const previewLine = (entry.title && entry.title.trim())
                       ? entry.title.trim()
                       : String(entry.content || '').split('\n').map(l => l.trim()).find(Boolean) || 'Session Notes';
                     return `
-                      <div class="ddb-card-alt rounded-lg border ${isEditing ? 'border-amber-500/60' : 'border-[#2d3446]'} overflow-hidden">
-                        <div role="button" tabindex="0" onclick="toggleJournalEntryExpand('${escJsAttr(entry.id)}')" class="flex items-center justify-between gap-2 px-3 py-2 bg-[#1a1f2b] hover:bg-[#202636] cursor-pointer select-none transition">
+                      <div class="ddb-card-alt rounded-lg border ${isEditing ? 'border-amber-500/60' : (isOpen ? 'is-wing-active' : 'border-[#2d3446]')} overflow-hidden transition-colors">
+                        <div role="button" tabindex="0" data-wing-trigger="1" aria-expanded="${isOpen}" onclick="toggleJournalEntryExpand('${escJsAttr(entry.id)}', event)" class="flex items-center justify-between gap-2 px-3 py-2 bg-[#1a1f2b] hover:bg-[#202636] cursor-pointer select-none transition">
                           <div class="flex items-center gap-2 min-w-0">
-                            ${uiChevronSvg(isExpanded, 'shrink-0')}
                             <span class="px-2 py-0.5 rounded bg-amber-500/15 border border-amber-500/30 text-amber-300 text-[10px] font-extrabold tracking-wide shrink-0">${escHtml(formatJournalDateDisplay(entry.date))}</span>
                             <span class="text-xs font-bold text-white truncate">${escHtml(previewLine)}</span>
                           </div>
                           <div class="flex items-center gap-1.5 shrink-0" onclick="event.stopPropagation()">
-                            <button type="button" onclick="startEditJournalEntry('${escJsAttr(ch.id)}', '${escJsAttr(entry.id)}')" class="px-2 py-0.5 rounded bg-[#262d3d] hover:bg-amber-500/20 border border-[#364056] hover:border-amber-400/50 text-[10px] font-bold text-amber-300 transition">Edit</button>
+                            <button type="button" onclick="startEditJournalEntry('${escJsAttr(ch.id)}', '${escJsAttr(entry.id)}', event)" class="px-2 py-0.5 rounded bg-[#262d3d] hover:bg-amber-500/20 border border-[#364056] hover:border-amber-400/50 text-[10px] font-bold text-amber-300 transition">Edit</button>
                             <button type="button" onclick="if(!armInlineConfirm(this))return; deleteCharJournalEntry('${escJsAttr(ch.id)}', '${escJsAttr(entry.id)}')" class="px-2 py-0.5 rounded bg-[#262d3d] hover:bg-rose-500/20 border border-[#364056] hover:border-rose-400/50 text-[10px] font-bold text-rose-300 transition">Delete</button>
                           </div>
                         </div>
-                        ${!isExpanded ? '' : `
-                          <div class="p-3 bg-[#14171f] border-t border-[#262c3a] space-y-2.5">
-                            ${isEditing ? `
-                              <div class="flex flex-wrap items-center gap-2">
-                                <div class="flex items-center gap-1.5 bg-[#1b202c] border border-[#384152] rounded-lg px-2.5 py-1">
-                                  <span class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Date</span>
-                                  <input type="date" id="edit-journal-date-${escHtml(entry.id)}" value="${escHtml(entry.date || '')}" class="bg-transparent text-xs font-bold text-amber-300 focus:outline-none">
-                                </div>
-                                <input type="text" id="edit-journal-title-${escHtml(entry.id)}" value="${escHtml(entry.title || '')}" placeholder="Session title (optional)..." class="flex-1 min-w-[160px] px-2.5 py-1 rounded-lg bg-[#1b202c] border border-[#384152] text-xs text-white placeholder-slate-500 focus:outline-none focus:border-amber-400">
-                              </div>
-                              <textarea id="edit-journal-content-${escHtml(entry.id)}" rows="5" class="w-full p-2.5 rounded-lg bg-[#1b202c] border border-amber-500/50 text-xs text-white leading-relaxed focus:outline-none focus:border-amber-400">${escHtml(entry.content || '')}</textarea>
-                              <div class="flex items-center justify-end gap-2">
-                                <button type="button" onclick="cancelEditJournalEntry()" class="px-3 py-1 rounded-lg bg-[#252b38] hover:bg-[#2f3747] text-xs font-bold text-slate-300 transition">Cancel</button>
-                                <button type="button" onclick="saveEditedJournalEntry('${escJsAttr(ch.id)}', '${escJsAttr(entry.id)}')" class="px-3 py-1 rounded-lg ddb-btn-primary text-xs font-extrabold transition">Save Changes</button>
-                              </div>
-                            ` : `
-                              ${entry.title ? `<div class="text-xs font-extrabold text-amber-300">${escHtml(entry.title)}</div>` : ''}
-                              <div class="text-xs text-slate-200 whitespace-pre-line leading-relaxed">${escHtml(entry.content || '')}</div>
-                              ${entry.updatedAt ? `
-                                <div class="pt-1 border-t border-[#1f2430] text-[10px] text-slate-500">
-                                  <span>Updated ${escHtml(entry.updatedAt)}</span>
-                                </div>
-                              ` : ''}
-                            `}
-                          </div>
-                        `}
                       </div>
                     `;
                   }).join('')}
@@ -20492,12 +21123,11 @@ function renderCharacterSheetView(ch, opts) {
                   source: 'Unloaded Sourcebook',
                   traits: []
                 };
-                const isExp = Boolean(state.expandedCharCreatures && state.expandedCharCreatures[idx]);
+                const isOpen = isWingEntryOpen('creature', String(idx));
                 return `
-                  <div class="ddb-card-alt rounded-lg border ${isExp ? 'border-[#c53131]' : 'border-[#2e3543]'} overflow-hidden transition-all">
-                    <div role="button" tabindex="0" onclick="toggleCharCreatureExpand(${idx})" class="p-3 flex items-center justify-between gap-2 cursor-pointer select-none hover:bg-white/[0.02]">
+                  <div class="ddb-card-alt rounded-lg border ${isOpen ? 'is-wing-active' : 'border-[#2e3543]'} overflow-hidden transition-all">
+                    <div role="button" tabindex="0" data-wing-trigger="1" aria-expanded="${isOpen}" onclick="toggleCharCreatureExpand(${idx}, event)" class="p-3 flex items-center justify-between gap-2 cursor-pointer select-none hover:bg-white/[0.02]">
                       <div class="flex items-center gap-2 min-w-0">
-                        ${uiChevronSvg(isExp, 'shrink-0')}
                         <div class="min-w-0">
                           <div class="text-sm font-bold text-white truncate">${escHtml(m.name)} <span class="text-xs text-amber-400 font-bold">(CR ${escHtml(m.cr)})</span></div>
                           <div class="text-xs text-slate-400 truncate">${escHtml(m.size)} ${escHtml(m.type)} &bull; AC ${m.ac} &bull; HP ${escHtml(m.hp)} &bull; ${escHtml(m.speed)}</div>
@@ -20505,11 +21135,6 @@ function renderCharacterSheetView(ch, opts) {
                       </div>
                       <button type="button" onclick="event.stopPropagation(); if(!armInlineConfirm(this))return; removeCreatureFromChar('${ch.id}', ${idx})" class="text-rose-400 hover:text-rose-300 text-sm font-bold px-2 shrink-0" aria-label="Remove Creature" title="Remove Creature">&times;</button>
                     </div>
-                    ${!isExp ? '' : `
-                      <div class="px-3 pb-3 pt-2.5 bg-[#14171f] border-t border-[#2a303c]">
-                        ${renderMonsterStatblockHtml(m)}
-                      </div>
-                    `}
                   </div>
                 `;
               }).join('')}
@@ -20686,8 +21311,9 @@ function renderCharacterSheetView(ch, opts) {
       <!-- TIER 2: WORKSPACE NAVIGATION -->
       <!-- Desktop / Landscape Presets + On-Demand Customize Split -->
       ${useDualView ? `
-      <div class="dual-capable-flex items-center justify-between gap-2 sheet-pair-nav-bar">
-        <div class="ui-seg mx-auto">
+      <div class="dual-capable-flex sheet-pair-nav-bar">
+        <div aria-hidden="true"></div>
+        <div class="ui-seg">
           ${[
             { label: 'Overview', sub: 'General + Features', a: 'abilities', b: 'features' },
             { label: 'RolePlay', sub: 'General + Skills', a: 'abilities', b: 'skills' },
@@ -20697,10 +21323,10 @@ function renderCharacterSheetView(ch, opts) {
             const isActivePair = useDualView && ((state.sheetSection === pair.a && state.sheetSectionSecondary === pair.b) || (state.sheetSection === pair.b && state.sheetSectionSecondary === pair.a));
             return `<button type="button" onclick="setDesktopPair('${pair.a}', '${pair.b}')" title="${pair.label}: ${pair.sub}" class="ui-seg-btn ${isActivePair ? 'active' : ''}">${pair.label}</button>`;
           }).join('')}
-          <button type="button" onclick="swapDesktopPanels()" aria-label="Swap Left and Right Panels" title="Swap Left &amp; Right Panels" class="ui-seg-btn">
-            &#x21C4;
-          </button>
         </div>
+        <button type="button" onclick="swapDesktopPanels()" aria-label="Swap Left and Right Panels" title="Swap Left &amp; Right Panels" class="sheet-pair-nav-swap">
+          &#x21C4;
+        </button>
       </div>
       ` : ''}
 
@@ -20716,7 +21342,7 @@ function renderCharacterSheetView(ch, opts) {
         <div class="space-y-2">
           <div class="dual-capable-cols sheet-dual-columns">
             <!-- Left / Primary Panel -->
-            <div class="space-y-2 min-w-0">
+            <div class="space-y-2 min-w-0" data-wing-side="left">
               <div class="flex items-center justify-between gap-2 panel-selector-bar px-2.5 py-1 rounded-lg">
                 <label for="sheet-left-pane-select" class="text-[10px] font-bold uppercase tracking-wider text-slate-400 shrink-0">Left Pane</label>
                 <select id="sheet-left-pane-select" onchange="state.sheetSection=this.value; renderApp();" class="panel-selector-select flex-1 min-w-0 h-7 px-2 text-xs font-bold rounded cursor-pointer">
@@ -20727,7 +21353,7 @@ function renderCharacterSheetView(ch, opts) {
             </div>
 
             <!-- Right / Secondary Panel (Mobile Landscape & Desktop) -->
-            <div class="dual-capable-block space-y-2 min-w-0">
+            <div class="dual-capable-block space-y-2 min-w-0" data-wing-side="right">
               <div class="flex items-center justify-between gap-2 panel-selector-bar px-2.5 py-1 rounded-lg">
                 <label for="sheet-right-pane-select" class="text-[10px] font-bold uppercase tracking-wider text-slate-400 shrink-0">Right Pane</label>
                 <select id="sheet-right-pane-select" onchange="state.sheetSectionSecondary=this.value; renderApp();" class="panel-selector-select flex-1 min-w-0 h-7 px-2 text-xs font-bold rounded cursor-pointer">
@@ -22039,12 +22665,12 @@ function renderSheetSpellsResultsListHtml(ch) {
             ${spList.map(sp => {
               const baseKey = sp.baseKey || sp.key;
               const expandKey = sp.variantKey || sp.key;
-              const expanded = isSpellExpanded(expandKey, 'sheet');
+              const expanded = isSpellExpanded(expandKey, 'sheet') || isWingEntryOpen('spell', expandKey);
               const isSpellAtk = /attack/i.test(String(sp.saveOrAttack || ''));
               const displayTitle = sp.displayName || sp.name;
               return `
-              <div class="p-2.5 sm:p-3 hover:bg-[#232833]/50 transition-colors ${expanded ? 'bg-[#1e232d]' : ''} ${sp.isUpcast ? 'border-l-2 border-l-sky-500/50' : ''}">
-                <div onclick="toggleSpellExpand('${expandKey}', 'sheet')" class="flex items-center justify-between gap-2 cursor-pointer">
+              <div class="p-2.5 sm:p-3 hover:bg-[#232833]/50 transition-colors ${expanded ? 'is-wing-active' : ''} ${sp.isUpcast ? 'border-l-2 border-l-sky-500/50' : ''}">
+                <div role="button" tabindex="0" data-wing-trigger="1" aria-expanded="${expanded}" onclick="toggleSpellExpand('${escJsAttr(expandKey)}', 'sheet', '${escJsAttr(ch.id)}', event)" class="flex items-center justify-between gap-2 cursor-pointer">
                   <div class="min-w-0 flex-1">
                     <div class="flex items-center gap-1.5 flex-wrap">
                       <span class="text-xs sm:text-sm font-bold text-white truncate">${escHtml(displayTitle)}</span>
@@ -22062,7 +22688,6 @@ function renderSheetSpellsResultsListHtml(ch) {
                   </div>
                   ${renderSpellCombatActionButtonsHtml(ch, sp, { spellAttack, spellDc, advEngine })}
                 </div>
-                ${expanded ? renderInlineSpellDetails(sp, { charId: ch.id, ctx: 'sheet' }) : ''}
               </div>
             `}).join('')}
           </div>`}
@@ -22104,18 +22729,17 @@ function renderMagicItemSpellsSectionHtml(ch, filteredItemSpells, magicBenefits,
           ${filteredItemSpells.map(entry => {
             const sp = entry.spellObj;
             const expandKey = 'itemsp_' + entry.itemIdx + '_' + sp.key;
-            const expanded = isSpellExpanded(expandKey, 'sheet');
+            const expanded = isSpellExpanded(expandKey, 'sheet') || isWingEntryOpen('spell', expandKey);
             const spEcon = classifySpellActionEconomy(sp);
             const customLbl = spEcon === 'Ritual / Longer' ? String(sp.castingTime || 'Longer').split(',')[0] : spEcon;
             const effDc = entry.dc || charSpellDc;
             const effAtk = entry.attackBonus !== null ? entry.attackBonus : charSpellAttack;
             const canCast = entry.cost === 0 || entry.remainingCharges >= entry.cost;
             return `
-              <div class="p-2.5 sm:p-3 hover:bg-[#232833]/50 transition-colors ${expanded ? 'bg-[#1e232d]' : ''}">
-                <div onclick="toggleSpellExpand('${expandKey}', 'sheet')" class="flex items-center justify-between gap-2 cursor-pointer">
+              <div class="p-2.5 sm:p-3 hover:bg-[#232833]/50 transition-colors ${expanded ? 'is-wing-active' : ''}">
+                <div role="button" tabindex="0" data-wing-trigger="1" aria-expanded="${expanded}" onclick="toggleSpellExpand('${escJsAttr(expandKey)}', 'sheet', '${escJsAttr(ch.id)}', event)" class="flex items-center justify-between gap-2 cursor-pointer">
                   <div class="min-w-0 flex-1">
                     <div class="flex items-center gap-1.5 flex-wrap">
-                      <span class="text-xs text-purple-300 font-bold">${expanded ? '&#x25B4;' : '&#x25BE;'}</span>
                       <span class="text-xs sm:text-sm font-bold text-white truncate">${escHtml(sp.name)}</span>
                       ${renderActionTypeBadge(spEcon, customLbl)}
                       <span class="px-1.5 py-0.2 rounded bg-purple-950/90 border border-purple-500/50 text-purple-200 text-[9px] font-extrabold uppercase">${escHtml(entry.itemName)}</span>
@@ -22126,7 +22750,6 @@ function renderMagicItemSpellsSectionHtml(ch, filteredItemSpells, magicBenefits,
                   </div>
                   ${renderSpellCombatActionButtonsHtml(ch, sp, { spellAttack: effAtk, spellDc: effDc, trackerKey: entry.trackerKey, cost: entry.cost, itemName: entry.itemName })}
                 </div>
-                ${expanded ? renderInlineSpellDetails(sp, { charId: ch.id, ctx: 'sheet' }) : ''}
               </div>
             `;
           }).join('')}
@@ -23004,17 +23627,35 @@ function saveCharJournalEntry(charId) {
   renderApp();
 }
 
-function toggleJournalEntryExpand(entryId) {
+function toggleJournalEntryExpand(entryId, ev) {
   if (!entryId) return;
-  if (state.editingJournalId === entryId) return;
-  state.expandedJournalEntries[entryId] = !state.expandedJournalEntries[entryId];
-  renderApp();
+  const ch = getActiveOrFirstChar();
+  const entry = ch && Array.isArray(ch.journalEntries) ? ch.journalEntries.find(e => e.id === entryId) : null;
+  if (!entry) return;
+  const side = resolveWingSideFromClick(ev);
+  openWingDrawer(side, {
+    kind: 'journal',
+    key: entryId,
+    charId: ch ? ch.id : null,
+    title: (entry.title && entry.title.trim()) || 'Session Note',
+    subtitle: formatJournalDateDisplay(entry.date)
+  });
 }
 
-function startEditJournalEntry(charId, entryId) {
+function startEditJournalEntry(charId, entryId, ev) {
+  const ch = (state.characters || []).find(x => x.id === charId) || getActiveOrFirstChar();
+  const entry = ch && Array.isArray(ch.journalEntries) ? ch.journalEntries.find(e => e.id === entryId) : null;
   state.expandedJournalEntries[entryId] = true;
   state.editingJournalId = entryId;
-  renderApp();
+  const existingSide = findWingSideForEntry('journal', entryId);
+  const side = existingSide || resolveWingSideFromClick(ev);
+  openWingDrawer(side, {
+    kind: 'journal',
+    key: entryId,
+    charId,
+    title: (entry && entry.title && entry.title.trim()) || 'Edit Session Note',
+    subtitle: entry ? formatJournalDateDisplay(entry.date) : ''
+  }, { forceOpen: true });
 }
 
 function cancelEditJournalEntry() {
@@ -23048,6 +23689,11 @@ function saveEditedJournalEntry(charId, entryId) {
 
   state.editingJournalId = null;
   state.expandedJournalEntries[entryId] = true;
+  const existingSide = findWingSideForEntry('journal', entryId);
+  if (existingSide && state.wings[existingSide]) {
+    state.wings[existingSide].title = (entry.title && entry.title.trim()) || 'Session Note';
+    state.wings[existingSide].subtitle = formatJournalDateDisplay(entry.date);
+  }
   saveCharacters();
   showStatusToast('Updated journal entry!');
   renderApp();
@@ -23061,6 +23707,8 @@ function deleteCharJournalEntry(charId, entryId) {
   ch.journalEntries.splice(idx, 1);
   if (state.editingJournalId === entryId) state.editingJournalId = null;
   delete state.expandedJournalEntries[entryId];
+  const existingSide = findWingSideForEntry('journal', entryId);
+  if (existingSide) closeWingDrawer(existingSide, { rerender: false });
   saveCharacters();
   showStatusToast('Removed journal entry.');
   renderApp();
@@ -23601,6 +24249,9 @@ function renderApp() {
   const isSheetView = isActiveSheetView();
   if (!isSheetView && state.searchDrawerOpen) {
     state.searchDrawerOpen = false;
+    const ws = ensureWingState();
+    if (ws.left && ws.left.kind === 'search_compendium') ws.left = null;
+    if (ws.right && ws.right.kind === 'search_compendium') ws.right = null;
   }
   if (document.body) {
     document.body.classList.toggle('in-character-sheet', isSheetView);
@@ -23636,6 +24287,7 @@ function renderApp() {
     main.innerHTML = renderSearchTab();
   }
   renderSearchSidePanel();
+  if (typeof renderAppWings === 'function') renderAppWings();
   if (typeof renderCampaignSidePanel === 'function') renderCampaignSidePanel();
   if (typeof renderVttLeftWing === 'function') renderVttLeftWing();
   if (typeof renderSheetEditModal === 'function') renderSheetEditModal();
@@ -24414,7 +25066,7 @@ function initMobileSwipeNavigation() {
   };
 
   document.addEventListener('touchstart', (e) => {
-    if (state.searchDrawerOpen || state.campaignDrawer || state.sourcebooksModalOpen) {
+    if (state.searchDrawerOpen || state.campaignDrawer || state.sourcebooksModalOpen || isAnyWingOpen()) {
       ignoreSwipe = true;
       return;
     }
@@ -25379,7 +26031,9 @@ function saveSessionViewState() {
       openTrackerDrawer: typeof state.openTrackerDrawer === 'string' ? state.openTrackerDrawer : null,
       openInvDrawer: typeof state.openInvDrawer === 'string' ? state.openInvDrawer : null,
       openSpellsPicker: Boolean(state.openSpellsPicker),
-      journalComposerOpen: Boolean(state.journalComposerOpen)
+      journalComposerOpen: Boolean(state.journalComposerOpen),
+      wings: ensureWingState(),
+      lastActiveWing: state.lastActiveWing === 'left' || state.lastActiveWing === 'right' ? state.lastActiveWing : null
     };
     sessionStorage.setItem(SESSION_VIEW_STORAGE_KEY, JSON.stringify(payload));
   } catch (_) {}
@@ -25500,6 +26154,21 @@ function loadSessionViewState() {
     if (typeof parsed.openInvDrawer === 'string' || parsed.openInvDrawer === null) state.openInvDrawer = parsed.openInvDrawer;
     if (typeof parsed.openSpellsPicker === 'boolean') state.openSpellsPicker = parsed.openSpellsPicker;
     if (typeof parsed.journalComposerOpen === 'boolean') state.journalComposerOpen = parsed.journalComposerOpen;
+    if (isPlainObject(parsed.wings)) {
+      const safeSide = (d) => isPlainObject(d) && typeof d.kind === 'string'
+        ? Object.assign({}, d, { backStack: Array.isArray(d.backStack) ? d.backStack.filter(isPlainObject).slice(-3) : [] })
+        : null;
+      state.wings = {
+        left: safeSide(parsed.wings.left),
+        right: safeSide(parsed.wings.right)
+      };
+      if (parsed.lastActiveWing === 'left' || parsed.lastActiveWing === 'right' || parsed.lastActiveWing === null) {
+        state.lastActiveWing = parsed.lastActiveWing;
+      }
+      if (state.wings.left || state.wings.right) {
+        syncLegacyFlagsFromWings();
+      }
+    }
 
     const scrollY = (typeof parsed.scrollY === 'number' && Number.isFinite(parsed.scrollY) && parsed.scrollY > 0)
       ? Math.round(parsed.scrollY)
@@ -26221,6 +26890,21 @@ const __HESAVI_GLOBALS = {
   toggleCharSort,
   toggleCharSpell,
   toggleCompendiumExpand,
+  openWingDrawer,
+  closeWingDrawer,
+  closeAllWingDrawers,
+  wingGoBack,
+  openNestedWingItem,
+  resolveWingSideFromClick,
+  resolveCompendiumWingSide,
+  openCompendiumWingEntry,
+  openFeatureWing,
+  openCachedFeatureWing,
+  openWeaponWing,
+  openStdActionsWing,
+  openBuilderPreviewWing,
+  openAlwaysPreparedSpellWing,
+  renderAppWings,
   toggleContainerCollapse,
   toggleCritDamageActive,
   toggleCustomDiceCrit,
@@ -26393,6 +27077,21 @@ globalThis.HesaviApp = {
   openCampaignMonsterDrawer,
   openCampaignItemDrawer,
   closeCampaignDrawer,
+  openWingDrawer,
+  closeWingDrawer,
+  closeAllWingDrawers,
+  wingGoBack,
+  openNestedWingItem,
+  resolveWingSideFromClick,
+  resolveCompendiumWingSide,
+  openCompendiumWingEntry,
+  openFeatureWing,
+  openCachedFeatureWing,
+  openWeaponWing,
+  openStdActionsWing,
+  openBuilderPreviewWing,
+  openAlwaysPreparedSpellWing,
+  renderAppWings,
   openSourcebooksModal,
   closeSourcebooksModal,
   showMonsterModal,
