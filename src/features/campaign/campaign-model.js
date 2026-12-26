@@ -649,6 +649,29 @@ export function updateLootValue(sharedDoc, itemId, value) {
   });
 }
 
+const LOOT_COIN_TO_GP = { pp: 10, gp: 1, ep: 0.5, sp: 0.1, cp: 0.01 };
+
+export function summarizePartyLoot(loot = []) {
+  let rowCount = 0;
+  let totalQty = 0;
+  let totalGp = 0;
+  for (const it of (Array.isArray(loot) ? loot : [])) {
+    if (!it) continue;
+    const qty = Math.max(1, Number(it.qty) || 1);
+    rowCount++;
+    totalQty += qty;
+    const raw = String(it.value ?? '').trim().toLowerCase().replace(/,/g, '');
+    const m = raw.match(/(\d+(?:\.\d+)?)\s*(pp|gp|ep|sp|cp)?/);
+    if (m) {
+      const unit = m[2] || 'gp';
+      totalGp += Number(m[1]) * (LOOT_COIN_TO_GP[unit] || 1) * qty;
+    }
+  }
+  const roundedGp = Math.round(totalGp * 100) / 100;
+  const formattedGp = `${Number.isInteger(roundedGp) ? roundedGp.toLocaleString() : roundedGp.toLocaleString(undefined, { maximumFractionDigits: 2 })} gp`;
+  return { rowCount, totalQty, totalGp: roundedGp, formattedGp };
+}
+
 export function removeSharedListItem(sharedDoc, listName, itemId) {
   assertListName(listName);
   const arr = sharedDoc.getArray(listName);

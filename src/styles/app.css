@@ -14,11 +14,11 @@
       --ddb-gold: #eab308;
       --ddb-text: #f4f4f5;
       --ddb-text-muted: #a1a1aa;
-      --ui-side-float-w: min(352px, calc(100vw - 1.5rem));
+      --ui-side-float-w: min(368px, calc(100vw - 1.5rem));
     }
     @media (min-width: 640px) {
       :root {
-        --ui-side-float-w: min(352px, calc(100vw - 2.5rem));
+        --ui-side-float-w: min(368px, calc(100vw - 2.5rem));
       }
     }
     select {
@@ -1904,6 +1904,11 @@
       from { transform: translateX(-18%); opacity: 0.55; }
       to { transform: translateX(0); opacity: 1; }
     }
+    @media (min-width: 1860px) {
+      .hesavi-vtt-wing {
+        width: clamp(360px, calc((100vw - 1104px) / 2 - 12px), 432px);
+      }
+    }
     @media (max-width: 1859px) {
       .hesavi-vtt-wing {
         z-index: 25;
@@ -2142,20 +2147,20 @@
       cursor: pointer;
     }
     .hesavi-vtt-init-banner:not(.hidden) ~ .hesavi-vtt-left-dock {
-      top: 4.9rem;
+      top: 5.4rem;
     }
     .hesavi-vtt-init-banner:not(.hidden) ~ .hesavi-vtt-pov-banner {
-      top: 4.9rem;
+      top: 5.4rem;
     }
     .hesavi-vtt-init-banner:not(.hidden) ~ .hesavi-vtt-badge-tl,
     .hesavi-vtt-init-banner:not(.hidden) ~ .hesavi-vtt-badge-tr {
-      top: 4.9rem;
+      top: 5.4rem;
     }
     .hesavi-vtt-left-dock ~ .hesavi-vtt-badge-tl {
       top: 3.1rem;
     }
     .hesavi-vtt-init-banner:not(.hidden) ~ .hesavi-vtt-left-dock ~ .hesavi-vtt-badge-tl {
-      top: 7.4rem;
+      top: 7.9rem;
     }
     .hesavi-vtt-init-toggle-pill:not(.hidden) ~ .hesavi-vtt-badge-tr {
       top: 3.1rem;
@@ -2164,7 +2169,7 @@
       top: 5.15rem;
     }
     .hesavi-vtt-init-banner:not(.hidden) ~ .hesavi-vtt-pov-banner:not(.hidden) ~ .hesavi-vtt-badge-tl {
-      top: 9.45rem;
+      top: 9.95rem;
     }
     .hesavi-vtt-token-popover {
       position: absolute;
@@ -2216,11 +2221,13 @@
       }
       .hesavi-init-card {
         width: auto;
-        min-width: 5.5rem;
-        max-width: 8.5rem;
-        padding: 0.22rem 0.42rem;
-        gap: 0.12rem;
+        min-width: 4.5rem;
+        max-width: 8rem;
+        padding: 0.2rem 0.4rem;
+        gap: 0.1rem;
       }
+      .hesavi-init-card .hesavi-hp-bar,
+      .hesavi-init-status-text,
       .hesavi-init-avatar {
         display: none;
       }
@@ -2229,10 +2236,14 @@
         padding: 0 0.25rem;
         font-size: 0.6875rem;
       }
+      .hesavi-vtt-init-banner:not(.hidden) ~ .hesavi-vtt-left-dock,
       .hesavi-vtt-init-banner:not(.hidden) ~ .hesavi-vtt-pov-banner,
       .hesavi-vtt-init-banner:not(.hidden) ~ .hesavi-vtt-badge-tl,
       .hesavi-vtt-init-banner:not(.hidden) ~ .hesavi-vtt-badge-tr {
-        top: 3.6rem;
+        top: 4.1rem;
+      }
+      .hesavi-vtt-init-banner:not(.hidden) ~ .hesavi-vtt-left-dock ~ .hesavi-vtt-badge-tl {
+        top: 6.6rem;
       }
     }
     @media (max-width: 639px) {

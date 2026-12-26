@@ -10,6 +10,7 @@ import {
   importCampaignSnapshotData,
   removeSharedListItem,
   setCampaignSummary,
+  summarizePartyLoot,
   toggleQuestDone,
   updateLootQty,
   updateLootValue
@@ -360,7 +361,7 @@ function renderOverviewSubTab(sess, isDM, app) {
         </div>
 
         <div class="ddb-card p-3 space-y-2 hesavi-overview-panel ${activePanel === 'loot' ? 'is-active' : ''}">
-          <h2 class="text-[11px] font-extrabold uppercase tracking-wider text-white">Party Loot (${loot.length})</h2>
+          <h2 class="text-[11px] font-extrabold uppercase tracking-wider text-white">Party Loot</h2>
           <div class="hesavi-camp-loot-wrap">
             <form id="camp-loot-form" class="hesavi-camp-inline-form">
               <input id="camp-loot-name" type="text" autocomplete="off" aria-label="Loot item or gold" aria-autocomplete="list" aria-controls="camp-loot-suggestions" aria-expanded="false" placeholder="Item or Gold..." class="flex-1 min-w-0 px-2.5 rounded-lg bg-[#0f1218] border border-[#323949] text-xs text-white" required />
@@ -388,6 +389,15 @@ function renderOverviewSubTab(sess, isDM, app) {
               </div>`;
             }).join('')}
           </div>
+          ${(() => {
+            const s = summarizePartyLoot(loot);
+            return `
+              <div id="camp-loot-summary" class="pt-2 border-t border-[#2a303c] flex items-center justify-between gap-2 text-[11px]">
+                <span class="font-bold text-slate-300 ui-num">${s.totalQty} ${s.totalQty === 1 ? 'item' : 'items'}${s.rowCount !== s.totalQty ? ` (${s.rowCount} entries)` : ''}</span>
+                <span class="font-extrabold text-amber-300 ui-num">Total: ${esc(s.formattedGp)}</span>
+              </div>
+            `;
+          })()}
         </div>
 
         <div class="ddb-card p-3 space-y-2 hesavi-overview-panel ${activePanel === 'journal' ? 'is-active' : ''}">

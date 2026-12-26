@@ -40,6 +40,7 @@ import {
   setInitiativeValue,
   sortInitiativeByRoll,
   startCombat,
+  summarizePartyLoot,
   toggleQuestDone,
   updateHiddenMonsterFields,
   updateHiddenMonsterHp,
@@ -719,4 +720,23 @@ test('8. Live HP sync (including 0 HP & DM/Spectator), adjustCombatantHp, setCom
     await closeCampaignSession();
     assert.equal(globalThis.__hesaviCampaignDiceBridge, null);
   });
+});
+
+test('9. summarizePartyLoot totals quantities and converts pp/gp/ep/sp/cp values accurately', () => {
+  assert.deepEqual(summarizePartyLoot([]), { rowCount: 0, totalQty: 0, totalGp: 0, formattedGp: '0 gp' });
+  const sum = summarizePartyLoot([
+    { name: 'Jade Figurine', qty: 3, value: '100' },
+    { name: 'Longbow', qty: 1, value: '50 gp' },
+    { name: 'Platinum Bar', qty: 2, value: '1 pp' },
+    { name: 'Silver Ring', qty: 5, value: '5 sp' },
+    { name: 'Copper Bits', qty: 50, value: '1 cp' },
+    { name: 'Electrum Coin', qty: 1, value: '1 ep' },
+    { name: 'Diamond', qty: 1, value: '1,000 gp' },
+    { name: 'Mysterious Letter', qty: 2, value: 'priceless' }
+  ]);
+  assert.equal(sum.rowCount, 8);
+  assert.equal(sum.totalQty, 65);
+  // 300 + 50 + 20 + 2.5 + 0.5 + 0.5 + 1000 + 0 = 1373.5
+  assert.equal(sum.totalGp, 1373.5);
+  assert.equal(sum.formattedGp, '1,373.5 gp');
 });

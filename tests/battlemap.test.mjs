@@ -498,4 +498,8 @@ test('8. Encounter from map tokens, monster grid sizing, DM toolbar order, Fog d
   assert.ok(!dockHtml.includes('sheet') && !dockHtml.includes('statblock'), 'VTT top-left dock must not add extra sheet or statblock buttons');
   const cssSrc = fs.readFileSync(path.join(process.cwd(), 'src/styles/app.css'), 'utf8');
   assert.ok(cssSrc.includes('.hesavi-vtt-wing-left') && cssSrc.includes('.hesavi-vtt-wing-right') && cssSrc.includes('body.in-vtt-maps'), 'VTT wing and body.in-vtt-maps CSS rules must exist');
+  assert.ok(cssSrc.includes('.hesavi-init-card .hesavi-hp-bar') && cssSrc.includes('.hesavi-init-status-text'), 'Mobile initiative banner must hide health bar and status word');
+  assert.ok(cssSrc.includes('.hesavi-vtt-init-banner:not(.hidden) ~ .hesavi-vtt-left-dock,\n      .hesavi-vtt-init-banner:not(.hidden) ~ .hesavi-vtt-pov-banner'), 'Mobile left dock must offset below initiative banner');
+  const appSrc = fs.readFileSync(path.join(process.cwd(), 'src/legacy/compendium-app.js'), 'utf8');
+  assert.ok(!appSrc.includes('monster-drawer-cond-add'), 'Monster statblock wing drawer must not include condition dropdown');
 });

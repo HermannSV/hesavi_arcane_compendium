@@ -1172,8 +1172,8 @@ export function mountBattlemapView(container, initialSess, app) {
               ${hpStatus ? `
                 <div class="hesavi-hp-bar"><div class="hesavi-hp-fill" style="width:${hpStatus.pct}%;background:${barColor};"></div></div>
                 <div class="flex items-center justify-between gap-1 text-[11px] leading-none ui-num font-bold">
-                  ${canSeeExact ? `<span class="text-slate-200 truncate">${dispHp}/${dispMaxHp}</span>` : `<span class="hesavi-init-status-${hpStatus.tone} truncate">${esc(hpStatus.label)}</span>`}
-                  ${canSeeExact ? `<span class="hesavi-init-status-${hpStatus.tone} shrink-0">${esc(hpStatus.label)}</span>` : ''}
+                  ${canSeeExact ? `<span class="hesavi-init-hp-val hesavi-init-status-${hpStatus.tone} truncate">${dispHp}/${dispMaxHp}</span>` : `<span class="hesavi-init-status-${hpStatus.tone} truncate">${esc(hpStatus.label)}</span>`}
+                  ${canSeeExact ? `<span class="hesavi-init-status-text hesavi-init-status-${hpStatus.tone} shrink-0">${esc(hpStatus.label)}</span>` : ''}
                 </div>
               ` : `<div class="text-[11px] text-slate-400 truncate">${e.type === 'npc' ? 'NPC' : 'PC'}</div>`}
             </button>
@@ -2168,16 +2168,7 @@ export function mountBattlemapView(container, initialSess, app) {
     tokenBarEl.querySelector('#vtt-tok-open-sheet')?.addEventListener('click', () => { if (app && app.openCampaignCharacterDrawer) app.openCampaignCharacterDrawer(tok.charId); });
     tokenBarEl.querySelector('#vtt-tok-open-mon')?.addEventListener('click', () => {
       if (!canViewStat) return;
-      openMonsterStat(tok.monsterName, canEdit ? {
-        tokenId: tok.id,
-        tokenName: tok.name,
-        conditions: Array.isArray(tok.conditions) ? tok.conditions.slice() : [],
-        onToggleCondition: (cond) => {
-          const cur = Array.isArray(tok.conditions) ? tok.conditions : [];
-          const next = cur.includes(cond) ? cur.filter((x) => x !== cond) : cur.concat(cond);
-          return applyConditions(next);
-        }
-      } : null);
+      openMonsterStat(tok.monsterName);
     });
     if (canEdit) {
       tokenBarEl.querySelector('#vtt-tok-cond-add')?.addEventListener('change', (ev) => {
