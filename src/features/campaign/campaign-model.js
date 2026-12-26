@@ -431,6 +431,112 @@ export function findMatchingMonsterInitEntry(entries, monsterName) {
     || null;
 }
 
+export function findMatchingPcInitEntry(entries, { charId = '', name = '' } = {}) {
+  if (!Array.isArray(entries)) return null;
+  const cid = String(charId || '').trim();
+  const targetName = String(name || '').trim().toLowerCase();
+  if (cid) {
+    const byChar = entries.find((e) => e && e.charId && String(e.charId) === cid);
+    if (byChar) return byChar;
+    const byPcId = entries.find((e) => e && e.id === `pc_${cid}`);
+    if (byPcId) return byPcId;
+  }
+  if (targetName) {
+    const byPcName = entries.find((e) => e && e.type === 'pc' && String(e.name || '').trim().toLowerCase() === targetName);
+    if (byPcName) return byPcName;
+    if (!cid) {
+      const byAnyName = entries.find((e) => e && String(e.name || '').trim().toLowerCase() === targetName);
+      if (byAnyName) return byAnyName;
+    }
+  }
+  return null;
+}
+
+export function applyInitiativeRollToCampaign(sharedDoc, dmOnlyDoc, rollItem, {
+  linkedCh = null,
+  roster = [],
+  bestiary = [],
+  isDM = false,
+  playerName = ''
+} = {}) {
+  if (!sharedDoc || !rollItem) return { target: 'none', entry: null };
+  const initState = getInitiativeState(sharedDoc);
+  const total = Number(rollItem.total) || 0;
+  const isMonsterRoll = Boolean(rollItem.isMonsterRoll) || /monster/i.test(String(rollItem.label || ''));
+  const actor = (rollItem.charName && rollItem.charName !== 'Quick Roll')
+    ? String(rollItem.charName).trim()
+    : (linkedCh ? String(linkedCh.name || '').trim() : String(playerName || (isDM ? 'DM' : 'Adventurer')).trim());
+
+  if (isMonsterRoll) {
+    const cleanName = String(rollItem.charName || actor || 'Monster').trim();
+    const existing = findMatchingMonsterInitEntry(initState.entries, cleanName);
+    if (existing) {
+      const updated = upsertInitiativeEntry(sharedDoc, {
+        id: existing.id,
+        name: existing.name,
+        init: total,
+        type: 'npc'
+      });
+      return { target: 'public', entry: updated };
+    }
+    if (dmOnlyDoc) {
+      const hiddenList = getHiddenMonsters(dmOnlyDoc).map((hm) => Object.assign({}, hm, { type: 'npc' }));
+      const hiddenMatch = findMatchingMonsterInitEntry(hiddenList, cleanName);
+      if (hiddenMatch) {
+        setHiddenMonsterInit(dmOnlyDoc, hiddenMatch.id, total);
+        return { target: 'hidden', entry: Object.assign({}, hiddenMatch, { init: total }) };
+      }
+    }
+    if (!initState.bannerActive) return { target: 'none', entry: null };
+    const mon = (Array.isArray(bestiary) ? bestiary : []).find((m) => m && m.name && m.name.toLowerCase() === cleanName.toLowerCase()) || null;
+    const hpMatch = mon && String(mon.hp || '').match(/\d+/);
+    const created = upsertInitiativeEntry(sharedDoc, {
+      id: `npc_roll_${cleanName.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
+      name: cleanName,
+      init: total,
+      initMod: mon ? Math.floor(((Number(mon.dex) || 10) - 10) / 2) : 0,
+      hp: hpMatch ? Math.max(1, parseInt(hpMatch[0], 10) || 10) : null,
+      maxHp: hpMatch ? Math.max(1, parseInt(hpMatch[0], 10) || 10) : null,
+      ac: mon ? (Number(mon.ac) || null) : null,
+      type: 'npc',
+      monsterName: mon ? mon.name : cleanName
+    });
+    return { target: 'public', entry: created };
+  }
+
+  const targetCharId = String(rollItem.charId || (linkedCh ? linkedCh.id : '') || '').trim();
+  const existingPc = findMatchingPcInitEntry(initState.entries, { charId: targetCharId, name: actor });
+  if (existingPc) {
+    const updated = upsertInitiativeEntry(sharedDoc, {
+      id: existingPc.id,
+      name: existingPc.name,
+      init: total,
+      type: existingPc.type || 'pc',
+      charId: existingPc.charId || targetCharId
+    });
+    return { target: 'public', entry: updated };
+  }
+
+  if (!initState.bannerActive) return { target: 'none', entry: null };
+  const rosterList = Array.isArray(roster) ? roster : [];
+  const matchedCard = (targetCharId && rosterList.find((c) => c && c.id === targetCharId))
+    || rosterList.find((c) => c && String(c.name || '').trim().toLowerCase() === actor.toLowerCase())
+    || null;
+  const resolvedCharId = targetCharId || (matchedCard ? String(matchedCard.id || '') : '');
+  const card = matchedCard || (linkedCh ? { id: linkedCh.id, hp: null, maxHp: null, ac: null } : null);
+  const created = upsertInitiativeEntry(sharedDoc, {
+    id: resolvedCharId ? `pc_${resolvedCharId}` : `init_${actor.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
+    name: matchedCard ? matchedCard.name : actor,
+    init: total,
+    hp: card && card.hp !== undefined ? card.hp : null,
+    maxHp: card && card.maxHp !== undefined ? card.maxHp : null,
+    ac: card && card.ac !== undefined ? card.ac : null,
+    type: resolvedCharId ? 'pc' : (isDM ? 'npc' : 'pc'),
+    charId: resolvedCharId
+  });
+  return { target: 'public', entry: created };
+}
+
 export function upsertInitiativeEntry(sharedDoc, raw) {
   if (!raw || !raw.name) return null;
   const initMap = sharedDoc.getMap('initiative');

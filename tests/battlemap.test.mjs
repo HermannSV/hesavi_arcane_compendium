@@ -497,12 +497,13 @@ test('8. Encounter from map tokens, monster grid sizing, DM toolbar order, Fog d
   const dmRailStart = viewSrc.indexOf('aria-label="DM tools"');
   const dmRailEnd = viewSrc.indexOf('aria-label="Player tools"');
   const dmRail = viewSrc.slice(dmRailStart, dmRailEnd);
-  const orderIds = ['vtt-btn-assets', 'vtt-btn-fog-mode', 'vtt-btn-fit', 'vtt-btn-encounter', 'vtt-btn-tokens', 'vtt-btn-init-menu', 'vtt-btn-draw', 'vtt-btn-pov'];
+  const orderIds = ['vtt-btn-assets', 'vtt-btn-fit', 'vtt-btn-fog-mode', 'vtt-btn-encounter', 'vtt-btn-tokens', 'vtt-btn-init-menu', 'vtt-btn-draw', 'vtt-btn-pov'];
   const indices = orderIds.map((id) => dmRail.indexOf(`id="${id}"`));
   indices.forEach((idx, i) => assert.ok(idx > 0, `DM rail must contain #${orderIds[i]}`));
   for (let i = 1; i < indices.length; i++) {
     assert.ok(indices[i] > indices[i - 1], `#${orderIds[i]} must appear after #${orderIds[i - 1]} in DM rail`);
   }
+  assert.ok(dmRail.includes('Map Library &middot;'), '#vtt-btn-assets must be labeled Map Library');
   assert.ok(!viewSrc.includes('id="vtt-btn-grid"'), 'Standalone Grid button must be removed (moved into Assets)');
   assert.ok(viewSrc.includes('id="vtt-fog-dropdown"'), 'Fog sub-options must use dropdown');
   assert.ok(viewSrc.includes('id="vtt-init-from-map"'), 'Encounter Designer must offer + From Map import');

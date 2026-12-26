@@ -374,7 +374,7 @@ export function mountBattlemapView(container, initialSess, app) {
 
   function spawnTokenAtCenter(raw, hidden = false) {
     const map = getActiveMap();
-    if (!map) { toast('Load or create a map first in Assets.'); return null; }
+    if (!map) { toast('Load or create a map first in Map Library.'); return null; }
     const hasVisibleCanvas = Boolean(wrapEl && wrapEl.clientWidth >= 20 && wrapEl.clientHeight >= 20);
     const w = hasVisibleCanvas
       ? screenToWorld(wrapEl.clientWidth / 2, wrapEl.clientHeight / 2)
@@ -717,7 +717,7 @@ export function mountBattlemapView(container, initialSess, app) {
       ctx.fillStyle = '#64748b';
       ctx.font = '700 13px Inter, sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText(isDM ? 'Upload a map or create a Blank Grid in Assets above.' : 'Waiting for the DM to share a battlemap...', w / 2, h / 2);
+      ctx.fillText(isDM ? 'Upload a map or create a Blank Grid in Map Library above.' : 'Waiting for the DM to share a battlemap...', w / 2, h / 2);
       return;
     }
 
@@ -1688,7 +1688,8 @@ export function mountBattlemapView(container, initialSess, app) {
         ${effDM ? `
           <div class="hesavi-vtt-dm-rail" role="group" aria-label="DM tools">
             <span class="hesavi-vtt-dm-tag">DM</span>
-            <button type="button" id="vtt-btn-assets" class="hesavi-vtt-tool-btn ${ui.drawer === 'assets' ? 'is-open' : ''}" title="Maps, Grid &amp; Fog settings">Assets &middot; ${esc(storageLabel)}</button>
+            <button type="button" id="vtt-btn-assets" class="hesavi-vtt-tool-btn ${ui.drawer === 'assets' ? 'is-open' : ''}" title="Maps, Grid &amp; Fog settings">Map Library &middot; ${esc(storageLabel)}</button>
+            <button type="button" id="vtt-btn-fit" class="hesavi-vtt-tool-btn" title="Fit map to screen">Fit</button>
             <div class="hesavi-vtt-tool-menu">
               <button type="button" id="vtt-btn-fog-mode" class="hesavi-vtt-tool-btn inline-flex items-center gap-1 ${isFogTool ? 'is-active' : ''}" aria-haspopup="menu" aria-expanded="${Boolean(ui.fogMenuOpen)}">
                 <span>Fog${isFogTool ? (ui.tool === 'fog-hide' ? ': Hide' : ': Reveal') : ''}</span>
@@ -1713,7 +1714,6 @@ export function mountBattlemapView(container, initialSess, app) {
                 </div>
               ` : ''}
             </div>
-            <button type="button" id="vtt-btn-fit" class="hesavi-vtt-tool-btn" title="Fit map to screen">Fit</button>
             <button type="button" id="vtt-btn-encounter" class="hesavi-vtt-tool-btn ${ui.drawer === 'encounter' ? 'is-open' : ''}">Encounter${totalInit > 0 ? ` (${totalInit})` : ''}</button>
             <button type="button" id="vtt-btn-tokens" class="hesavi-vtt-tool-btn ${ui.drawer === 'tokens' ? 'is-open' : ''}">+ Token</button>
             <div class="hesavi-vtt-tool-menu">
@@ -2593,7 +2593,7 @@ export function mountBattlemapView(container, initialSess, app) {
               <button type="button" id="vtt-drawer-close" class="px-2 py-1 rounded bg-[#232833] border border-[#384152] text-[10px] font-bold text-slate-300">Close</button>
             </div>
           </div>
-          ${!activeMap ? `<div class="text-[11px] text-amber-300">Create or upload a map first in Assets.</div>` : `
+          ${!activeMap ? `<div class="text-[11px] text-amber-300">Create or upload a map first in Map Library.</div>` : `
             ${roster.length > 0 ? `<div class="flex flex-wrap items-center gap-1.5"><span class="text-[10px] font-bold uppercase text-slate-400">Party:</span>${roster.map((c) => `<button type="button" data-spawn-roster="${esc(c.id)}" class="px-2 py-1 rounded-lg bg-[#14171f] border border-sky-500/40 text-[11px] font-bold text-sky-200">+ ${esc(c.name)}</button>`).join('')}</div>` : ''}
             ${initEntries.length > 0 ? `<div class="flex flex-wrap items-center gap-1.5"><span class="text-[10px] font-bold uppercase text-slate-400">Initiative:</span>${initEntries.map((en) => `<button type="button" data-spawn-init="${esc(en.id)}" class="px-2 py-1 rounded-lg bg-[#14171f] border ${en.type === 'npc' ? 'border-rose-500/40 text-rose-200' : 'border-sky-500/40 text-sky-200'} text-[11px] font-bold">+ ${esc(en.name)}</button>`).join('')}</div>` : ''}
             <div class="space-y-1.5 pt-2 border-t border-[#2a303c]">

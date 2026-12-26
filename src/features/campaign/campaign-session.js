@@ -2,9 +2,9 @@ import { applyDocUpdate, encodeDocState, openCampaignDocs } from '../../sync/crd
 import { connectP2PRoom } from '../../sync/p2p-transport.js';
 import { createOfflineQrHost, joinOfflineQrHost, renderQrSvg } from '../../sync/offline-qr-transport.js';
 import {
+  applyInitiativeRollToCampaign,
   buildPartyCardSnapshot,
   clearSharedDiceFeed,
-  findMatchingMonsterInitEntry,
   getCampaignCharacterSheet,
   getCampaignMeta,
   getInitiativeState,
@@ -16,7 +16,6 @@ import {
   updateInitiativeHp,
   updatePartyRosterHp,
   upsertCampaignCharacterSheet,
-  upsertInitiativeEntry,
   upsertPartyRosterCard
 } from './campaign-model.js';
 
@@ -469,6 +468,19 @@ function handleLocalRollHook(rollItem, app) {
     ? rollItem.charName
     : (linkedCh ? linkedCh.name : (_session.record.playerName || (_session.record.role === 'dm' ? 'DM' : 'Adventurer')));
 
+  let initOutcome = null;
+  if (/initiative/i.test(`${rollItem.title || ''} ${rollItem.label || ''}`)) {
+    const dbMons = (app && app.DB && Array.isArray(app.DB.monsters)) ? app.DB.monsters : [];
+    initOutcome = applyInitiativeRollToCampaign(_session.sharedDoc, _session.dmOnlyDoc, rollItem, {
+      linkedCh,
+      roster: getPartyRoster(_session.sharedDoc),
+      bestiary: dbMons,
+      isDM: _session.record.role === 'dm',
+      playerName: _session.record.playerName || ''
+    });
+    if (initOutcome.target === 'hidden') return;
+  }
+
   if (rollItem.id) _localPushedRollIds.add(rollItem.id);
   pushSharedDiceRoll(_session.sharedDoc, {
     id: rollItem.id,
@@ -484,50 +496,6 @@ function handleLocalRollHook(rollItem, app) {
     isNat1: rollItem.isNat1,
     isCritDamage: rollItem.isCritDamage
   });
-
-  if (/initiative/i.test(`${rollItem.title || ''} ${rollItem.label || ''}`)) {
-    if (!getInitiativeState(_session.sharedDoc).bannerActive) return;
-    const isMonsterRoll = Boolean(rollItem.isMonsterRoll) || /monster/i.test(String(rollItem.label || ''));
-    if (isMonsterRoll) {
-      const cleanName = String(rollItem.charName || actor || 'Monster').trim();
-      const existing = findMatchingMonsterInitEntry(getInitiativeState(_session.sharedDoc).entries, cleanName);
-      if (existing) {
-        upsertInitiativeEntry(_session.sharedDoc, {
-          id: existing.id,
-          name: existing.name,
-          init: Number(rollItem.total) || 0,
-          type: 'npc'
-        });
-      } else {
-        const dbMons = (app && app.DB && Array.isArray(app.DB.monsters)) ? app.DB.monsters : [];
-        const mon = dbMons.find((m) => m && m.name && m.name.toLowerCase() === cleanName.toLowerCase()) || null;
-        const hpMatch = mon && String(mon.hp || '').match(/\d+/);
-        upsertInitiativeEntry(_session.sharedDoc, {
-          id: `npc_roll_${cleanName.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
-          name: cleanName,
-          init: Number(rollItem.total) || 0,
-          initMod: mon ? Math.floor(((Number(mon.dex) || 10) - 10) / 2) : 0,
-          hp: hpMatch ? Math.max(1, parseInt(hpMatch[0], 10) || 10) : null,
-          maxHp: hpMatch ? Math.max(1, parseInt(hpMatch[0], 10) || 10) : null,
-          ac: mon ? (Number(mon.ac) || null) : null,
-          type: 'npc',
-          monsterName: mon ? mon.name : cleanName
-        });
-      }
-    } else {
-      const card = linkedCh ? buildPartyCardSnapshot(linkedCh, app, _session.record.playerName) : null;
-      upsertInitiativeEntry(_session.sharedDoc, {
-        id: linkedCh ? `pc_${linkedCh.id}` : `init_${actor.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
-        name: actor,
-        init: Number(rollItem.total) || 0,
-        hp: card ? card.hp : null,
-        maxHp: card ? card.maxHp : null,
-        ac: card ? card.ac : null,
-        type: (_session.record.role === 'dm' && !linkedCh) ? 'npc' : 'pc',
-        charId: linkedCh ? linkedCh.id : ''
-      });
-    }
-  }
 }
 
 export async function closeCampaignSession({ clearActiveKey = true } = {}) {

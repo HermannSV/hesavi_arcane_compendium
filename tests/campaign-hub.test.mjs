@@ -7,6 +7,7 @@ import {
   MAX_DICE_FEED,
   MAX_ROSTER_AVATAR_BYTES,
   addSharedListItem,
+  applyInitiativeRollToCampaign,
   buildPartyCardSnapshot,
   clearInitiative,
   clearSharedDiceFeed,
@@ -17,6 +18,7 @@ import {
   endCombat,
   exportCampaignSnapshotData,
   findMatchingMonsterInitEntry,
+  findMatchingPcInitEntry,
   getActivePartyRoster,
   getCampaignCharacterSheet,
   getCampaignMeta,
@@ -797,4 +799,71 @@ test('11. Party Roster enable/disable, remove, and synced characterSheets LWW + 
   removePartyRosterCard(doc, 'c_a');
   assert.equal(getCampaignCharacterSheet(doc, 'c_a'), null, 'Removing from roster must delete synced sheet');
   assert.deepEqual(getPartyRoster(doc).map((c) => c.id), ['c_b']);
+});
+
+test('12. Initiative rolls from PC sheets and hidden monster statblocks update existing entries instead of adding duplicate NPCs', () => {
+  const shared = new Y.Doc();
+  const dmOnly = new Y.Doc();
+  setInitiativeBannerActive(shared, true);
+  upsertPartyRosterCard(shared, { id: 'c_emen', name: 'Emen', level: 10, hp: 110, maxHp: 110, ac: 20 });
+  upsertPartyRosterCard(shared, { id: 'c_lyra', name: 'Lyra', level: 10, hp: 65, maxHp: 65, ac: 16 });
+  upsertInitiativeEntry(shared, { id: 'pc_c_emen', charId: 'c_emen', name: 'Emen', hp: 110, maxHp: 110, ac: 20, init: 12, type: 'pc' });
+  upsertInitiativeEntry(shared, { id: 'tok_no_char', name: 'Kylian', hp: 66, maxHp: 66, ac: 19, init: 8, type: 'pc' });
+  upsertHiddenMonster(dmOnly, { id: 'hid_ambush', name: 'Assassin', monsterName: 'Assassin', hp: 78, maxHp: 78, ac: 15, init: null });
+
+  assert.equal(findMatchingPcInitEntry(getInitiativeState(shared).entries, { charId: 'c_emen', name: 'Emen' })?.id, 'pc_c_emen');
+  assert.equal(findMatchingPcInitEntry(getInitiativeState(shared).entries, { charId: 'c_kylian', name: 'kylian' })?.id, 'tok_no_char');
+
+  // DM rolls Initiative from Emen's character sheet (linkedCh = null)
+  const r1 = applyInitiativeRollToCampaign(shared, dmOnly, {
+    charId: 'c_emen',
+    charName: 'Emen',
+    title: 'Initiative',
+    label: 'Initiative',
+    total: 19
+  }, { linkedCh: null, roster: getPartyRoster(shared), isDM: true });
+  assert.equal(r1.target, 'public');
+  assert.equal(r1.entry.id, 'pc_c_emen');
+  assert.equal(r1.entry.type, 'pc');
+  assert.equal(r1.entry.init, 19);
+  assert.equal(getInitiativeState(shared).entries.length, 2, 'Must update Emen in place without adding an NPC');
+
+  // DM rolls Initiative from Kylian's sheet when entry lacked charId -> updates & backfills charId
+  const r2 = applyInitiativeRollToCampaign(shared, dmOnly, {
+    charId: 'c_kylian',
+    charName: 'Kylian',
+    title: 'Initiative',
+    label: 'Initiative',
+    total: 21
+  }, { linkedCh: null, roster: getPartyRoster(shared), isDM: true });
+  assert.equal(r2.entry.id, 'tok_no_char');
+  assert.equal(r2.entry.type, 'pc');
+  assert.equal(r2.entry.init, 21);
+  assert.equal(r2.entry.charId, 'c_kylian');
+  assert.equal(getInitiativeState(shared).entries.length, 2);
+
+  // DM rolls Initiative from Lyra's sheet (in roster, not yet in initiative) -> adds as PC, never NPC
+  const r3 = applyInitiativeRollToCampaign(shared, dmOnly, {
+    charId: 'c_lyra',
+    charName: 'Lyra',
+    title: 'Initiative',
+    label: 'Initiative',
+    total: 15
+  }, { linkedCh: null, roster: getPartyRoster(shared), isDM: true });
+  assert.equal(r3.entry.id, 'pc_c_lyra');
+  assert.equal(r3.entry.type, 'pc');
+  assert.equal(r3.entry.init, 15);
+  assert.equal(getInitiativeState(shared).entries.length, 3);
+
+  // DM rolls Initiative from hidden Assassin statblock -> updates hidden monster, never leaks public NPC
+  const r4 = applyInitiativeRollToCampaign(shared, dmOnly, {
+    charName: 'Assassin',
+    isMonsterRoll: true,
+    title: 'Assassin Initiative',
+    label: 'Monster Initiative',
+    total: 22
+  }, { linkedCh: null, roster: getPartyRoster(shared), isDM: true });
+  assert.equal(r4.target, 'hidden');
+  assert.equal(getHiddenMonsters(dmOnly)[0].init, 22);
+  assert.equal(getInitiativeState(shared).entries.length, 3, 'Hidden monster roll must not create a public NPC entry');
 });

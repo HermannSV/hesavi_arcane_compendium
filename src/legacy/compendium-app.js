@@ -9186,8 +9186,10 @@ function rollDiceExpr(title, label, dieSides, count, bonus, advDisState, advDisR
     ? ' • ADVANTAGE'
     : (effectiveState === 'dis' ? ' • DISADVANTAGE' : (effectiveState === 'canceled' ? ' • CANCELED' : ''));
   const activeCharForLog = ((state.activeTab === 'characters' || isCampaignCharDrawerOpen()) && ch) ? ch : null;
+  const isQuickLabel = ['quick dice', 'custom roll'].includes(String(label || '').toLowerCase());
   recordRollLogEntry({
-    charName: activeCharForLog ? activeCharForLog.name : (ch && String(label || '').toLowerCase() !== 'quick dice' && String(label || '').toLowerCase() !== 'custom roll' ? ch.name : 'Quick Roll'),
+    charId: activeCharForLog ? activeCharForLog.id : (ch && !isQuickLabel ? ch.id : ''),
+    charName: activeCharForLog ? activeCharForLog.name : (ch && !isQuickLabel ? ch.name : 'Quick Roll'),
     title: (title || 'Roll') + (effectiveReason ? ` (${effectiveReason})` : ''),
     label: (label || 'Dice Roll') + stateBadgeText,
     formula,
@@ -9285,6 +9287,7 @@ function recordRollLogEntry(entry) {
     id: 'roll_' + now.getTime() + '_' + Math.random().toString(36).slice(2, 7),
     timestamp: now.toISOString(),
     timeDisplay: formatRollTimestamp(now.toISOString()),
+    charId: entry.charId || '',
     charName: entry.charName || 'Quick Roll',
     title: entry.title || 'Dice Roll',
     label: entry.label || 'Roll',
