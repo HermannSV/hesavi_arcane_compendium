@@ -1207,11 +1207,24 @@ export function mountBattlemapView(container, initialSess, app) {
     initBannerEl.classList.remove('hidden');
     const localCharIds = new Set(((app && app.state && app.state.characters) || []).map((c) => c && c.id).filter(Boolean));
     const rollDieSvg = '<svg class="w-3 h-3" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.2" fill="currentColor" stroke="none"/><circle cx="15.5" cy="8.5" r="1.2" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="8.5" cy="15.5" r="1.2" fill="currentColor" stroke="none"/><circle cx="15.5" cy="15.5" r="1.2" fill="currentColor" stroke="none"/></svg>';
+    const playSvg = '<svg class="w-3 h-3" aria-hidden="true" fill="currentColor" viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4"/></svg>';
+    const stopSvg = '<svg class="w-2.5 h-2.5" aria-hidden="true" fill="currentColor" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2"/></svg>';
+    const sortSvg = '<svg class="w-3 h-3" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" viewBox="0 0 24 24"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="15" y2="12"/><line x1="4" y1="18" x2="10" y2="18"/></svg>';
+    const hasEntries = initState.entries.length > 0;
+    const canSort = effDM && initState.entries.length > 1;
     initBannerEl.innerHTML = `
       <div class="hesavi-vtt-init-banner-cap">
-        <span class="px-1.5 py-0.5 rounded bg-[#232833] border border-[#384152] text-[11px] font-extrabold text-amber-300 ui-num">${initState.combatStarted ? `R${initState.round}` : 'Init'}</span>
-        ${effDM && initState.combatStarted && initState.entries.length > 0 ? `
-          <button type="button" id="vtt-banner-prev" class="w-7 h-7 rounded bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-xs font-extrabold text-slate-200" aria-label="Previous turn">&lsaquo;</button>
+        <div class="hesavi-vtt-init-cap-stack">
+          <span class="px-1.5 py-0.5 rounded bg-[#232833] border border-[#384152] text-[10px] font-extrabold text-amber-300 ui-num text-center leading-none">${initState.combatStarted ? `R${initState.round}` : 'Init'}</span>
+          ${effDM && hasEntries ? (initState.combatStarted
+            ? `<button type="button" id="vtt-banner-prev" class="hesavi-vtt-init-cap-btn" aria-label="Previous turn" title="Previous Turn">&lsaquo;</button>`
+            : `<button type="button" id="vtt-banner-start" class="hesavi-vtt-init-cap-btn is-start" aria-label="Start combat" title="Start Combat">${playSvg}</button>`) : ''}
+        </div>
+        ${effDM && hasEntries && (initState.combatStarted || canSort) ? `
+          <div class="hesavi-vtt-init-cap-stack">
+            ${initState.combatStarted ? `<button type="button" id="vtt-banner-end" class="hesavi-vtt-init-cap-btn is-end" aria-label="End combat" title="End Combat">${stopSvg}</button>` : ''}
+            ${canSort ? `<button type="button" id="vtt-banner-sort" class="hesavi-vtt-init-cap-btn" aria-label="Sort by initiative" title="Sort by Initiative">${sortSvg}</button>` : ''}
+          </div>
         ` : ''}
       </div>
       <div class="hesavi-vtt-init-strip">
@@ -1258,6 +1271,9 @@ export function mountBattlemapView(container, initialSess, app) {
       </div>
     `;
 
+    initBannerEl.querySelector('#vtt-banner-start')?.addEventListener('click', () => { startCombat(sess.sharedDoc); renderChrome(); scheduleDraw(); });
+    initBannerEl.querySelector('#vtt-banner-end')?.addEventListener('click', () => { endCombat(sess.sharedDoc); renderChrome(); scheduleDraw(); });
+    initBannerEl.querySelector('#vtt-banner-sort')?.addEventListener('click', () => { sortInitiativeByRoll(sess.sharedDoc); renderChrome(); });
     initBannerEl.querySelector('#vtt-banner-prev')?.addEventListener('click', () => { advanceInitiativeTurn(sess.sharedDoc, -1); renderInitBanner(); scheduleDraw(); });
     initBannerEl.querySelector('#vtt-banner-next')?.addEventListener('click', () => { advanceInitiativeTurn(sess.sharedDoc, 1); renderInitBanner(); scheduleDraw(); });
     initBannerEl.querySelector('#vtt-banner-collapse')?.addEventListener('click', () => { ui.initBannerCollapsed = true; renderInitBanner(); });

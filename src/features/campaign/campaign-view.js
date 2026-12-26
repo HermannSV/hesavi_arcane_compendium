@@ -96,12 +96,16 @@ function findCompendiumItems(app, query, limit = 8) {
   return prefix.concat(contains).slice(0, limit);
 }
 
-function resolveCompendiumItemName(app, lootItem) {
-  if (!lootItem) return '';
+function resolveCompendiumItem(app, lootItem) {
+  if (!lootItem) return null;
   const items = getCompendiumItems(app);
   const target = String(lootItem.compendiumName || lootItem.name || '').trim().toLowerCase();
-  if (!target) return '';
-  const found = items.find((it) => it && String(it.name || '').trim().toLowerCase() === target);
+  if (!target) return null;
+  return items.find((it) => it && String(it.name || '').trim().toLowerCase() === target) || null;
+}
+
+function resolveCompendiumItemName(app, lootItem) {
+  const found = resolveCompendiumItem(app, lootItem);
   return found ? String(found.name) : '';
 }
 
@@ -882,7 +886,7 @@ function bindActiveEvents(root, sess, app) {
       return;
     }
     lootSuggest.innerHTML = matches.map((it) => {
-      const meta = [it.subType || it.category, it.rarity && it.rarity !== 'Mundane' ? it.rarity : ''].filter(Boolean).join(' · ');
+      const meta = [it.subType || it.category, it.rarity && it.rarity !== 'Mundane' ? it.rarity : '', it.cost || ''].filter(Boolean).join(' · ');
       return `<button type="button" role="option" data-loot-pick="${esc(it.name)}" data-loot-cost="${esc(it.cost || '')}" class="hesavi-camp-loot-option">
         <span class="font-bold truncate">${esc(it.name)}</span>
         ${meta ? `<span class="text-[10px] text-slate-400 shrink-0">${esc(meta)}</span>` : ''}
@@ -906,6 +910,16 @@ function bindActiveEvents(root, sess, app) {
     if (selectedCompendiumName && lootNameInput.value.trim().toLowerCase() !== selectedCompendiumName.toLowerCase()) {
       selectedCompendiumName = '';
     }
+    if (lootValueInput && (!lootValueInput.value.trim() || lootValueInput.dataset.prefilled === '1')) {
+      const exact = resolveCompendiumItem(app, { name: lootNameInput.value });
+      if (exact && exact.cost) {
+        lootValueInput.value = String(exact.cost).trim().slice(0, 40);
+        lootValueInput.dataset.prefilled = '1';
+      } else if (lootValueInput.dataset.prefilled === '1') {
+        lootValueInput.value = '';
+        delete lootValueInput.dataset.prefilled;
+      }
+    }
     renderLootSuggestions(lootNameInput.value);
   });
   lootNameInput?.addEventListener('focus', () => {
@@ -920,11 +934,13 @@ function bindActiveEvents(root, sess, app) {
   root.querySelector('#camp-loot-form')?.addEventListener('submit', (e) => {
     e.preventDefault();
     const name = lootNameInput?.value || '';
-    const compendiumName = selectedCompendiumName || resolveCompendiumItemName(app, { name });
+    const matchedItem = resolveCompendiumItem(app, { name, compendiumName: selectedCompendiumName });
+    const compendiumName = selectedCompendiumName || (matchedItem ? String(matchedItem.name) : '');
+    const value = String(lootValueInput?.value || '').trim() || String((matchedItem && matchedItem.cost) || '').trim().slice(0, 40);
     addSharedListItem(sess.sharedDoc, 'partyLoot', {
       name,
       qty: Number(lootQtyInput?.value || 1),
-      value: lootValueInput?.value || '',
+      value,
       compendiumName
     });
     renderCampaignRoot(root, app);

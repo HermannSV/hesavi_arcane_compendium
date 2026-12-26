@@ -574,5 +574,7 @@ test('9. Token-aligned auras (normalization, geometry) and deleteBattlemapTokens
   const delStart = viewSrc.indexOf("querySelector('#vtt-tok-del')");
   const delBlock = viewSrc.slice(delStart, viewSrc.indexOf('function renderChrome', delStart));
   assert.ok(delBlock.includes('removeInitiativeEntry(') && delBlock.includes('removeHiddenMonster('), '#vtt-tok-del must remove unreferenced public/hidden encounter entries');
+  assert.ok(viewSrc.includes('id="vtt-banner-start"') && viewSrc.includes('id="vtt-banner-end"') && viewSrc.includes('id="vtt-banner-sort"'), 'Initiative banner must include Start, End, and Sort icon buttons');
+  assert.ok(cssSrc.includes('.hesavi-vtt-init-cap-stack') && cssSrc.includes('.hesavi-init-score:not(.hesavi-init-score-roll)'), 'Banner cap stack and mobile initiative score hide rule must exist');
   assert.ok(cssSrc.includes('.hesavi-vtt-aura-chip') && cssSrc.includes('.hesavi-vtt-aura-panel'), 'Aura chip and panel CSS must exist');
 });

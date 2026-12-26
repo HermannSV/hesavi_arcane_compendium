@@ -8912,12 +8912,19 @@ function showPartyRollToast(roll) {
   updateRollToastActionsHtml(rollTitle, rollFormula, rollTotal);
   if (totalEl) {
     totalEl.textContent = rollTotal;
+    const isCritText = rollTotal === 'Critical Success' || rollTotal === 'Critical Failure' || String(rollTotal).length > 5;
     if (roll.isNat20 || roll.isCritDamage || roll.tone === 'crit') {
-      totalEl.className = 'text-3xl font-extrabold text-emerald-400 leading-none mt-1';
+      totalEl.className = isCritText
+        ? 'text-sm sm:text-base font-extrabold text-emerald-400 leading-tight mt-1.5 text-right whitespace-nowrap shrink-0'
+        : 'text-3xl font-extrabold text-emerald-400 leading-none mt-1';
     } else if (roll.isNat1 || roll.tone === 'fumble') {
-      totalEl.className = 'text-3xl font-extrabold text-rose-500 leading-none mt-1';
+      totalEl.className = isCritText
+        ? 'text-sm sm:text-base font-extrabold text-rose-500 leading-tight mt-1.5 text-right whitespace-nowrap shrink-0'
+        : 'text-3xl font-extrabold text-rose-500 leading-none mt-1';
     } else {
-      totalEl.className = 'text-3xl font-extrabold text-amber-400 leading-none mt-1';
+      totalEl.className = isCritText
+        ? 'text-sm sm:text-base font-extrabold text-amber-400 leading-tight mt-1.5 text-right shrink-0'
+        : 'text-3xl font-extrabold text-amber-400 leading-none mt-1';
     }
   }
   toast.classList.remove('hidden');

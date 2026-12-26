@@ -1324,6 +1324,8 @@ test('Wave 2 UI declutter, toast tones, sync status, statblocks, presets, VTT to
   const lootSummaryIdx = campViewSrc.indexOf('id="camp-loot-summary"');
   const lootFormIdx = campViewSrc.indexOf('id="camp-loot-form"');
   assert.ok(lootSummaryIdx > 0 && lootFormIdx > lootSummaryIdx, 'Party Loot summary row must appear above #camp-loot-form');
+  assert.ok(campViewSrc.includes('function resolveCompendiumItem(') && campViewSrc.includes('matchedItem.cost'), 'Party Loot must auto-fill compendium item cost while keeping value editable');
+  assert.ok(appSrc.includes("const isCritText = rollTotal === 'Critical Success' || rollTotal === 'Critical Failure'"), 'showPartyRollToast must render Critical Success/Failure with compact text');
 
   // F16: Homebrew Workshop & Spell Picker use centered .ui-sheet-modal-card without duplicate select
   assert.ok(!appSrc.includes('Homebrew Category</label>'));
