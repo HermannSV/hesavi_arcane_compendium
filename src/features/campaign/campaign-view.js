@@ -922,7 +922,9 @@ function bindActiveEvents(root, sess, app) {
   root.querySelectorAll('[data-loot-open]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const name = btn.getAttribute('data-loot-open');
-      if (name && typeof app.showItemModalByName === 'function') app.showItemModalByName(name);
+      if (!name) return;
+      if (typeof app.openCampaignItemDrawer === 'function') app.openCampaignItemDrawer(name);
+      else if (typeof app.showItemModalByName === 'function') app.showItemModalByName(name);
     });
   });
   root.querySelectorAll('[data-loot-qty]').forEach((btn) => {

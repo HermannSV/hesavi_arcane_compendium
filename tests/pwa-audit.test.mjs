@@ -1315,9 +1315,10 @@ test('Wave 2 UI declutter, toast tones, sync status, statblocks, presets, VTT to
 
   // F15: VTT toolbar uses .is-open for drawers/toggles, contextual Fog dropdown, and unified Ruler dropdown
   assert.ok(vttJs.includes('id="vtt-btn-fog-mode"') && vttJs.includes('id="vtt-fog-dropdown"') && vttJs.includes('id="vtt-btn-ruler"') && vttJs.includes('id="vtt-view-bar"'));
-  assert.ok(appCss.includes('.ui-floating-modal') && appSrc.includes('class="ui-floating-modal" role="dialog" aria-modal="false"'));
+  assert.ok(appCss.includes('.ui-floating-modal') && appCss.includes('--ui-side-float-w') && appSrc.includes('class="ui-floating-modal" role="dialog" aria-modal="false"'));
   assert.ok(!appSrc.includes('class="ui-side-backdrop"'), 'Campaign and Compendium overlays must use non-blocking floating modals');
   assert.ok(appSrc.includes('function showPartyRollToast(') && appSrc.includes('_seenCampaignRollIds'));
+  assert.ok(appSrc.includes('function openCampaignItemDrawer(') && appSrc.includes('openCampaignItemDrawer,') && appSrc.includes('showItemModalByName,'), 'Party Loot item drawer and modal must be exposed on HesaviApp');
 
   // F16: Homebrew Workshop & Spell Picker use centered .ui-sheet-modal-card without duplicate select
   assert.ok(!appSrc.includes('Homebrew Category</label>'));

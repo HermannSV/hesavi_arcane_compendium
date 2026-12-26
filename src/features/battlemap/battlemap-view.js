@@ -202,15 +202,29 @@ export function mountBattlemapView(container, initialSess, app) {
       <div id="vtt-view-bar" class="empty:hidden"></div>
       <div id="vtt-drawer" class="empty:hidden"></div>
       <div id="vtt-workspace" class="hesavi-vtt-workspace">
+        <div id="vtt-wing-left" class="hesavi-vtt-wing hesavi-vtt-wing-left empty:hidden" aria-label="VTT left drawer"></div>
         <div id="vtt-canvas-wrap" class="hesavi-vtt-canvas-wrap flex-1">
           <canvas id="vtt-canvas" class="hesavi-vtt-canvas"></canvas>
           <div id="vtt-init-banner" class="hesavi-vtt-init-banner hidden" role="region" aria-label="Initiative Tracker"></div>
           <button type="button" id="vtt-init-toggle-pill" class="hesavi-vtt-init-toggle-pill hidden" aria-expanded="false" aria-controls="vtt-init-banner"></button>
           <button type="button" id="vtt-pov-banner" class="hesavi-vtt-pov-banner hidden">Viewing as Player &middot; Exit POV</button>
+          <div id="vtt-left-dock" class="hesavi-vtt-left-dock" role="group" aria-label="Quick panels">
+            <button type="button" id="vtt-dock-dice" class="hesavi-vtt-left-dock-btn" aria-label="Dice Roller" aria-pressed="false" title="Dice Roller">
+              <svg class="w-4 h-4 shrink-0" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><polygon points="12 2 21 7 21 17 12 22 3 17 3 7 12 2"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>
+            </button>
+            <button type="button" id="vtt-dock-log" class="hesavi-vtt-left-dock-btn" aria-label="Dice Log" aria-pressed="false" title="Live Dice Log">
+              <svg class="w-4 h-4 shrink-0" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="14" y2="17"/></svg>
+              <span id="vtt-dock-log-badge" class="ui-num text-[10px] font-extrabold leading-none">0</span>
+            </button>
+            <button type="button" id="vtt-dock-compendium" class="hesavi-vtt-left-dock-btn" aria-label="Compendium" aria-pressed="false" title="Compendium">
+              <svg class="w-4 h-4 shrink-0" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
+            </button>
+          </div>
           <div id="vtt-badge-tl" class="hesavi-vtt-overlay-badge hesavi-vtt-badge-tl hidden"></div>
           <div id="vtt-badge-br" class="hesavi-vtt-overlay-badge hesavi-vtt-badge-tr ui-num">100%</div>
           <div id="vtt-token-bar" class="hesavi-vtt-token-popover hidden" role="dialog" aria-label="Token inspector"></div>
         </div>
+        <div id="vtt-wing-right" class="hesavi-vtt-wing hesavi-vtt-wing-right empty:hidden" aria-label="VTT right drawer"></div>
       </div>
     </div>
   `;
@@ -1062,7 +1076,7 @@ export function mountBattlemapView(container, initialSess, app) {
 
   function onKeyDown(e) {
     if (e.key !== 'Escape') return;
-    const hasOpenOverlay = app && app.state && (app.state.campaignDrawer || app.state.sourcebooksModalOpen || app.state.sheetEditModal || app.state.inlinePanel);
+    const hasOpenOverlay = app && app.state && (app.state.campaignDrawer || app.state.vttLeftWing || app.state.sourcebooksModalOpen || app.state.sheetEditModal || app.state.inlinePanel);
     if (hasOpenOverlay) return;
     if (ui.rulerMenuOpen || ui.drawMenuOpen || ui.fogMenuOpen) {
       e.preventDefault();
@@ -2383,7 +2397,29 @@ export function mountBattlemapView(container, initialSess, app) {
     refreshStorage();
   });
 
+  const wingLeftEl = container.querySelector('#vtt-wing-left');
+  const wingRightEl = container.querySelector('#vtt-wing-right');
+  const leftDockEl = container.querySelector('#vtt-left-dock');
+  leftDockEl?.addEventListener('pointerdown', stopCanvasEvent);
+  leftDockEl?.addEventListener('wheel', stopCanvasEvent, { passive: true });
+  wingLeftEl?.addEventListener('pointerdown', stopCanvasEvent);
+  wingLeftEl?.addEventListener('wheel', stopCanvasEvent, { passive: true });
+  wingRightEl?.addEventListener('pointerdown', stopCanvasEvent);
+  wingRightEl?.addEventListener('wheel', stopCanvasEvent, { passive: true });
+  leftDockEl?.querySelector('#vtt-dock-dice')?.addEventListener('click', () => {
+    if (app && typeof app.toggleVttLeftWing === 'function') app.toggleVttLeftWing('dice');
+  });
+  leftDockEl?.querySelector('#vtt-dock-log')?.addEventListener('click', () => {
+    if (app && typeof app.toggleVttLeftWing === 'function') app.toggleVttLeftWing('log');
+  });
+  leftDockEl?.querySelector('#vtt-dock-compendium')?.addEventListener('click', () => {
+    if (app && typeof app.toggleVttLeftWing === 'function') app.toggleVttLeftWing('compendium');
+  });
+  if (typeof document !== 'undefined' && document.body) document.body.classList.add('in-vtt-maps');
+
   renderChrome();
+  if (app && typeof app.renderVttLeftWing === 'function') app.renderVttLeftWing();
+  if (app && typeof app.renderCampaignSidePanel === 'function') app.renderCampaignSidePanel();
   const initialActive = getActiveMap();
   if (initialActive) { ensureMapBlob(initialActive); fitCameraToMap(initialActive); }
   refreshStorage();
@@ -2403,6 +2439,7 @@ export function mountBattlemapView(container, initialSess, app) {
     },
     destroy() {
       destroyed = true;
+      if (typeof document !== 'undefined' && document.body) document.body.classList.remove('in-vtt-maps');
       clearTimeout(clearInitTimer);
       unsubEphemeral();
       unsubBlobs();

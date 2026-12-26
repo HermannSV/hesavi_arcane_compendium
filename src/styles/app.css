@@ -14,6 +14,12 @@
       --ddb-gold: #eab308;
       --ddb-text: #f4f4f5;
       --ddb-text-muted: #a1a1aa;
+      --ui-side-float-w: min(352px, calc(100vw - 1.5rem));
+    }
+    @media (min-width: 640px) {
+      :root {
+        --ui-side-float-w: min(352px, calc(100vw - 2.5rem));
+      }
     }
     select {
       color-scheme: dark;
@@ -846,11 +852,13 @@
     }
     .ui-floating-modal {
       position: fixed;
-      top: calc(4.25rem + env(safe-area-inset-top, 0px));
+      top: auto;
+      bottom: 1rem;
       right: 0.75rem;
-      bottom: 4.5rem;
       z-index: 45;
-      width: min(400px, calc(100vw - 1.5rem));
+      width: var(--ui-side-float-w);
+      height: min(74dvh, calc(100dvh - 5.5rem));
+      max-height: calc(100dvh - 5.5rem);
       background-color: var(--ddb-bg);
       border: 1px solid var(--ddb-border);
       border-radius: 0.9rem;
@@ -860,13 +868,19 @@
       box-shadow: 0 20px 50px rgba(0, 0, 0, 0.65);
       animation: ui-slide-in 180ms cubic-bezier(0.16, 1, 0.3, 1);
     }
+    @media (min-width: 640px) {
+      .ui-floating-modal {
+        right: 1.25rem;
+      }
+    }
     @media (max-width: 639px) {
       .ui-floating-modal {
-        top: calc(3.75rem + env(safe-area-inset-top, 0px));
-        left: 0.5rem;
-        right: 0.5rem;
+        left: 0.75rem;
+        right: 0.75rem;
         bottom: 4.5rem;
         width: auto;
+        height: min(70dvh, calc(100dvh - 8.5rem));
+        max-height: calc(100dvh - 8.5rem);
       }
     }
     .ui-floating-modal .ui-side-panel-header {
@@ -875,32 +889,32 @@
     .ui-floating-modal .ui-side-panel-body {
       padding: 0.65rem 0.75rem calc(1.5rem + env(safe-area-inset-bottom, 0px));
     }
-    /* Keep character sheets and compendium in a clean mobile viewport inside the ~400px floating modal */
-    .ui-floating-modal .ddb-card {
+    /* Keep character sheets and compendium in a clean mobile viewport inside floating modals & VTT wings */
+    :is(.ui-floating-modal, .hesavi-vtt-wing) .ddb-card {
       padding: 0.65rem !important;
     }
-    .ui-floating-modal .ddb-card-alt {
+    :is(.ui-floating-modal, .hesavi-vtt-wing) .ddb-card-alt {
       padding: 0.55rem !important;
     }
-    .ui-floating-modal .sm\:grid-cols-6 {
+    :is(.ui-floating-modal, .hesavi-vtt-wing) .sm\:grid-cols-6 {
       grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
     }
-    .ui-floating-modal .sm\:grid-cols-3,
-    .ui-floating-modal .sm\:grid-cols-4,
-    .ui-floating-modal .md\:grid-cols-2,
-    .ui-floating-modal .lg\:grid-cols-3 {
+    :is(.ui-floating-modal, .hesavi-vtt-wing) .sm\:grid-cols-3,
+    :is(.ui-floating-modal, .hesavi-vtt-wing) .sm\:grid-cols-4,
+    :is(.ui-floating-modal, .hesavi-vtt-wing) .md\:grid-cols-2,
+    :is(.ui-floating-modal, .hesavi-vtt-wing) .lg\:grid-cols-3 {
       grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
     }
-    .ui-floating-modal .sm\:grid-cols-2 {
+    :is(.ui-floating-modal, .hesavi-vtt-wing) .sm\:grid-cols-2 {
       grid-template-columns: repeat(1, minmax(0, 1fr)) !important;
     }
-    .ui-floating-modal .sm\:hidden {
+    :is(.ui-floating-modal, .hesavi-vtt-wing) .sm\:hidden {
       display: inline !important;
     }
-    .ui-floating-modal .hidden.sm\:inline {
+    :is(.ui-floating-modal, .hesavi-vtt-wing) .hidden.sm\:inline {
       display: none !important;
     }
-    .ui-floating-modal .stat-hex {
+    :is(.ui-floating-modal, .hesavi-vtt-wing) .stat-hex {
       min-height: 5rem !important;
       padding: 0.4rem !important;
     }
@@ -1352,6 +1366,8 @@
       display: flex;
       flex-direction: column;
       min-height: 0;
+      width: var(--ui-side-float-w);
+      max-width: 100%;
       max-height: min(68dvh, calc(100dvh - 9.5rem - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)));
     }
     @media (min-width: 768px) {
@@ -1837,7 +1853,7 @@
       height: min(72dvh, 640px);
       min-height: 440px;
       display: flex;
-      overflow: hidden;
+      overflow: visible;
     }
     .hesavi-vtt-fullscreen .hesavi-vtt-workspace {
       height: auto;
@@ -1845,9 +1861,140 @@
       flex: 1 1 auto;
     }
     .hesavi-vtt-workspace .hesavi-vtt-canvas-wrap {
+      position: relative;
+      z-index: 2;
       min-height: 0;
       min-width: 0;
       height: 100%;
+    }
+    /* VTT Slide-Out Wing Drawers (emerge from behind the canvas edges) */
+    .hesavi-vtt-wing {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      z-index: 1;
+      width: var(--ui-side-float-w);
+      display: flex;
+      flex-direction: column;
+      background-color: var(--ddb-bg);
+      border: 1px solid var(--ddb-border);
+      overflow: hidden;
+      box-shadow: 0 18px 44px rgba(0, 0, 0, 0.55);
+    }
+    .hesavi-vtt-wing:empty {
+      display: none;
+    }
+    .hesavi-vtt-wing-left {
+      right: 100%;
+      border-right: none;
+      border-radius: 0.75rem 0 0 0.75rem;
+      animation: vtt-wing-out-left 200ms cubic-bezier(0.16, 1, 0.3, 1);
+    }
+    .hesavi-vtt-wing-right {
+      left: 100%;
+      border-left: none;
+      border-radius: 0 0.75rem 0.75rem 0;
+      animation: vtt-wing-out-right 200ms cubic-bezier(0.16, 1, 0.3, 1);
+    }
+    @keyframes vtt-wing-out-left {
+      from { transform: translateX(18%); opacity: 0.55; }
+      to { transform: translateX(0); opacity: 1; }
+    }
+    @keyframes vtt-wing-out-right {
+      from { transform: translateX(-18%); opacity: 0.55; }
+      to { transform: translateX(0); opacity: 1; }
+    }
+    @media (max-width: 1859px) {
+      .hesavi-vtt-wing {
+        z-index: 25;
+        border: 1px solid var(--ddb-border);
+      }
+      .hesavi-vtt-wing-left {
+        left: 0;
+        right: auto;
+        border-radius: 0.75rem 0 0 0.75rem;
+      }
+      .hesavi-vtt-wing-right {
+        right: 0;
+        left: auto;
+        border-radius: 0 0.75rem 0.75rem 0;
+      }
+    }
+    .hesavi-vtt-fullscreen .hesavi-vtt-wing {
+      z-index: 25;
+      border: 1px solid var(--ddb-border);
+    }
+    .hesavi-vtt-fullscreen .hesavi-vtt-wing-left {
+      left: 0;
+      right: auto;
+      border-radius: 0.75rem 0 0 0.75rem;
+    }
+    .hesavi-vtt-fullscreen .hesavi-vtt-wing-right {
+      right: 0;
+      left: auto;
+      border-radius: 0 0.75rem 0.75rem 0;
+    }
+    .hesavi-vtt-wing .ui-drawer-panel {
+      width: 100%;
+      max-width: 100%;
+      height: 100%;
+      max-height: 100%;
+      border-radius: 0;
+      border-width: 0;
+      box-shadow: none;
+    }
+    .hesavi-vtt-wing .ui-side-panel-header {
+      padding: 0.55rem 0.75rem;
+    }
+    .hesavi-vtt-wing .ui-side-panel-body {
+      padding: 0.65rem 0.75rem 1.25rem;
+    }
+    /* Keep global bottom-left dock hidden in VTT Maps (keep #roll-toast visible) */
+    body.in-vtt-maps #bottom-right-stack .ui-fab-dock,
+    body.in-vtt-maps #bottom-right-drawers {
+      display: none !important;
+    }
+    /* Top-left canvas icon dock (Dice / Log / Compendium) */
+    .hesavi-vtt-left-dock {
+      position: absolute;
+      top: 0.625rem;
+      left: 0.625rem;
+      z-index: 14;
+      display: inline-flex;
+      align-items: center;
+      gap: 0.15rem;
+      padding: 0.2rem;
+      border-radius: 9999px;
+      background: color-mix(in srgb, var(--ddb-header-bg) 92%, transparent);
+      border: 1px solid var(--ddb-border);
+      box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
+      backdrop-filter: blur(6px);
+    }
+    .hesavi-vtt-left-dock-btn {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 0.22rem;
+      height: 1.85rem;
+      min-width: 1.85rem;
+      padding: 0 0.4rem;
+      border-radius: 9999px;
+      color: var(--ddb-text-muted);
+      font-size: 0.6875rem;
+      font-weight: 800;
+      transition: background-color 120ms ease, color 120ms ease;
+    }
+    .hesavi-vtt-left-dock-btn:hover {
+      background: var(--ddb-card-alt);
+      color: var(--ddb-text);
+    }
+    .hesavi-vtt-left-dock-btn.is-active {
+      background: var(--ddb-red);
+      color: var(--ddb-accent-ink);
+    }
+    .hesavi-vtt-left-dock-btn.is-live-feed:not(.is-active) {
+      color: #6ee7b7;
     }
     /* BG3-Style Top-of-Canvas Initiative Banner */
     .hesavi-vtt-init-banner {
@@ -1994,6 +2141,9 @@
       white-space: nowrap;
       cursor: pointer;
     }
+    .hesavi-vtt-init-banner:not(.hidden) ~ .hesavi-vtt-left-dock {
+      top: 4.9rem;
+    }
     .hesavi-vtt-init-banner:not(.hidden) ~ .hesavi-vtt-pov-banner {
       top: 4.9rem;
     }
@@ -2001,14 +2151,20 @@
     .hesavi-vtt-init-banner:not(.hidden) ~ .hesavi-vtt-badge-tr {
       top: 4.9rem;
     }
+    .hesavi-vtt-left-dock ~ .hesavi-vtt-badge-tl {
+      top: 3.1rem;
+    }
+    .hesavi-vtt-init-banner:not(.hidden) ~ .hesavi-vtt-left-dock ~ .hesavi-vtt-badge-tl {
+      top: 7.4rem;
+    }
     .hesavi-vtt-init-toggle-pill:not(.hidden) ~ .hesavi-vtt-badge-tr {
       top: 3.1rem;
     }
     .hesavi-vtt-pov-banner:not(.hidden) ~ .hesavi-vtt-badge-tl {
-      top: 2.75rem;
+      top: 5.15rem;
     }
     .hesavi-vtt-init-banner:not(.hidden) ~ .hesavi-vtt-pov-banner:not(.hidden) ~ .hesavi-vtt-badge-tl {
-      top: 7.0rem;
+      top: 9.45rem;
     }
     .hesavi-vtt-token-popover {
       position: absolute;

@@ -187,6 +187,7 @@ const state = {
   searchDrawerOpen: false,
   sourcebooksModalOpen: false,
   campaignDrawer: null,
+  vttLeftWing: null,
   sheetEditModal: null,
   characters: [],
   charSearch: '',
@@ -8769,6 +8770,14 @@ function updateGameLogBadge() {
   if (badge) {
     badge.textContent = String(count);
   }
+  const vttBadge = document.getElementById('vtt-dock-log-badge');
+  if (vttBadge) {
+    vttBadge.textContent = String(count);
+  }
+  const vttLogBtn = document.getElementById('vtt-dock-log');
+  if (vttLogBtn) {
+    vttLogBtn.classList.toggle('is-live-feed', Boolean(bridge));
+  }
   const btn = document.getElementById('btn-game-log');
   if (btn) {
     const isOpen = Boolean(state.gameLogDrawerOpen);
@@ -8825,6 +8834,9 @@ function recordRollLogEntry(entry) {
   }
   if (state.gameLogDrawerOpen || state.diceDrawerOpen) {
     renderGlobalInlineDrawers();
+  }
+  if (state.vttLeftWing === 'log' || state.vttLeftWing === 'dice') {
+    renderVttLeftWing();
   }
 }
 
@@ -8947,6 +8959,9 @@ function onCampaignDiceFeedUpdated() {
   }
   if (state.gameLogDrawerOpen) {
     renderGlobalInlineDrawers();
+  }
+  if (state.vttLeftWing === 'log') {
+    renderVttLeftWing();
   }
 }
 
@@ -9887,7 +9902,7 @@ function toggleCompendiumExpand(cat, key) {
   state.expandedCompendium[k] = !state.expandedCompendium[k];
   saveSessionViewState();
   const searchEl = document.getElementById('global-search-results');
-  if ((state.activeTab === 'search' || state.searchDrawerOpen) && searchEl) {
+  if ((state.activeTab === 'search' || state.searchDrawerOpen || state.vttLeftWing === 'compendium') && searchEl) {
     searchEl.innerHTML = renderGlobalSearchResults();
     return;
   }
@@ -9904,7 +9919,7 @@ function toggleSubItemExpand(subKey) {
   state.expandedSubItems[subKey] = !state.expandedSubItems[subKey];
   saveSessionViewState();
   const searchEl = document.getElementById('global-search-results');
-  if ((state.activeTab === 'search' || state.searchDrawerOpen) && searchEl) {
+  if ((state.activeTab === 'search' || state.searchDrawerOpen || state.vttLeftWing === 'compendium') && searchEl) {
     searchEl.innerHTML = renderGlobalSearchResults();
     return;
   }
@@ -10119,28 +10134,23 @@ function closeModal() {
   renderGlobalInlineDrawers();
 }
 
-function renderGlobalInlineDrawers() {
-  const container = document.getElementById('global-inline-drawers');
-  const bottomRightContainer = document.getElementById('bottom-right-drawers');
-  const topBlocks = [];
-  const bottomRightBlocks = [];
-
-  if (state.diceDrawerOpen) {
-    const pool = getCustomDicePool();
-    const isMulti = pool.length > 1;
-    const modVal = Math.max(-50, Math.min(99, parseInt(state.customDiceMod, 10) || 0));
-    const isCrit = Boolean(state.customDiceCrit);
-    const expr = formatCustomDicePoolExpr(pool, modVal);
-    const ctaText = (isCrit ? 'Crit Roll ' : 'Roll ') + expr;
-    bottomRightBlocks.push(`
-      <div id="quick-dice-drawer-panel" class="ui-drawer-panel w-72 sm:w-80 max-w-[calc(100vw-1.5rem)] bg-[#181c24] border-2 border-[#c53131] rounded-2xl shadow-2xl p-3 space-y-2.5 origin-bottom-right">
+function renderQuickDicePanelHtml({ inVttWing = false } = {}) {
+  const pool = getCustomDicePool();
+  const isMulti = pool.length > 1;
+  const modVal = Math.max(-50, Math.min(99, parseInt(state.customDiceMod, 10) || 0));
+  const isCrit = Boolean(state.customDiceCrit);
+  const expr = formatCustomDicePoolExpr(pool, modVal);
+  const ctaText = (isCrit ? 'Crit Roll ' : 'Roll ') + expr;
+  const closeExpr = inVttWing ? 'closeVttLeftWing()' : 'toggleDiceModal()';
+  return `
+      <div id="quick-dice-drawer-panel" class="ui-drawer-panel bg-[#181c24] border-2 border-[#c53131] rounded-2xl shadow-2xl p-3 space-y-2.5 origin-bottom-right">
         <div class="flex items-center justify-between border-b border-[#2a303c] pb-2 shrink-0">
           <div>
             <h3 class="text-sm font-extrabold text-white">Quick Dice Roller</h3>
             <p class="text-[11px] text-slate-400">Tap any die to roll immediately</p>
           </div>
           <div class="flex items-center gap-1.5">
-            <button type="button" onclick="toggleDiceModal()" class="px-2.5 py-1 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-xs font-bold text-amber-400">Close &#x25BE;</button>
+            <button type="button" onclick="${closeExpr}" class="px-2.5 py-1 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-xs font-bold text-amber-400">${inVttWing ? '&times; Close' : 'Close &#x25BE;'}</button>
           </div>
         </div>
         <div class="ui-drawer-body space-y-2.5">
@@ -10193,23 +10203,23 @@ function renderGlobalInlineDrawers() {
         </div>
         </div>
       </div>
-    `);
-  }
+  `;
+}
 
-  if (state.gameLogDrawerOpen) {
-    const bridge = globalThis.__hesaviCampaignDiceBridge || null;
-    const localItems = Array.isArray(state.rollLog) ? state.rollLog.slice(0, MAX_ROLL_LOG) : [];
-    const partyItems = bridge && typeof bridge.getFeed === 'function' ? bridge.getFeed() : [];
-    const isParty = Boolean(bridge && state.gameLogMode !== 'local');
-    const localById = isParty ? new Map(localItems.map(it => [it.id, it])) : null;
-    const logItems = isParty ? partyItems : localItems;
-    const maxCount = isParty ? 50 : MAX_ROLL_LOG;
-    const isDM = Boolean(bridge && typeof bridge.isDM === 'function' && bridge.isDM());
-    const privRolls = Boolean(bridge && typeof bridge.getDmPrivateRolls === 'function' && bridge.getDmPrivateRolls());
-    const campName = bridge && typeof bridge.getCampaignName === 'function' ? String(bridge.getCampaignName() || 'Campaign') : '';
-
-    bottomRightBlocks.push(`
-      <div id="game-log-drawer-panel" class="ui-drawer-panel w-72 sm:w-80 max-w-[calc(100vw-1.5rem)] bg-[#181c24] border-2 ${isParty ? 'border-emerald-500/60' : 'border-[#c53131]'} rounded-2xl shadow-2xl p-3 space-y-2 origin-bottom-right">
+function renderGameLogPanelHtml({ inVttWing = false } = {}) {
+  const bridge = globalThis.__hesaviCampaignDiceBridge || null;
+  const localItems = Array.isArray(state.rollLog) ? state.rollLog.slice(0, MAX_ROLL_LOG) : [];
+  const partyItems = bridge && typeof bridge.getFeed === 'function' ? bridge.getFeed() : [];
+  const isParty = Boolean(bridge && state.gameLogMode !== 'local');
+  const localById = isParty ? new Map(localItems.map(it => [it.id, it])) : null;
+  const logItems = isParty ? partyItems : localItems;
+  const maxCount = isParty ? 50 : MAX_ROLL_LOG;
+  const isDM = Boolean(bridge && typeof bridge.isDM === 'function' && bridge.isDM());
+  const privRolls = Boolean(bridge && typeof bridge.getDmPrivateRolls === 'function' && bridge.getDmPrivateRolls());
+  const campName = bridge && typeof bridge.getCampaignName === 'function' ? String(bridge.getCampaignName() || 'Campaign') : '';
+  const closeExpr = inVttWing ? 'closeVttLeftWing()' : 'toggleGameLogDrawer()';
+  return `
+      <div id="game-log-drawer-panel" class="ui-drawer-panel bg-[#181c24] border-2 ${isParty ? 'border-emerald-500/60' : 'border-[#c53131]'} rounded-2xl shadow-2xl p-3 space-y-2 origin-bottom-right">
         <div class="flex items-center justify-between gap-2 border-b border-[#2a303c] pb-2 shrink-0">
           <div class="min-w-0">
             <div class="flex items-center gap-2 flex-wrap">
@@ -10222,7 +10232,7 @@ function renderGlobalInlineDrawers() {
             ${!isParty && localItems.length > 0 ? `
               <button type="button" onclick="clearRollLog()" class="px-2 py-1 rounded-lg bg-rose-950/60 hover:bg-rose-900/70 border border-rose-700/50 text-[10px] font-bold text-rose-300">Clear</button>
             ` : ''}
-            <button type="button" onclick="toggleGameLogDrawer()" class="px-2.5 py-1 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-xs font-bold text-amber-400">Close &#x25BE;</button>
+            <button type="button" onclick="${closeExpr}" class="px-2.5 py-1 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-xs font-bold text-amber-400">${inVttWing ? '&times; Close' : 'Close &#x25BE;'}</button>
           </div>
         </div>
         ${bridge ? `
@@ -10297,8 +10307,17 @@ function renderGlobalInlineDrawers() {
           </div>
         `}
       </div>
-    `);
-  }
+  `;
+}
+
+function renderGlobalInlineDrawers() {
+  const container = document.getElementById('global-inline-drawers');
+  const bottomRightContainer = document.getElementById('bottom-right-drawers');
+  const topBlocks = [];
+  const bottomRightBlocks = [];
+
+  if (state.diceDrawerOpen) bottomRightBlocks.push(renderQuickDicePanelHtml({ inVttWing: false }));
+  if (state.gameLogDrawerOpen) bottomRightBlocks.push(renderGameLogPanelHtml({ inVttWing: false }));
 
   if (state.homebrewDrawerOpen && window._hbDraft) {
     topBlocks.push(`
@@ -10331,6 +10350,9 @@ function renderGlobalInlineDrawers() {
   }
   if (bottomRightContainer) {
     bottomRightContainer.innerHTML = bottomRightBlocks.join('');
+  }
+  if (state.vttLeftWing === 'dice' || state.vttLeftWing === 'log') {
+    renderVttLeftWing();
   }
   if (state.inlinePanel && state.inlinePanel.r20Meta) {
     const m = state.inlinePanel.r20Meta;
@@ -10381,58 +10403,160 @@ function openCampaignMonsterDrawer(monsterName, context = null) {
   renderCampaignSidePanel();
 }
 
+function openCampaignItemDrawer(itemName) {
+  const cleanName = String(itemName || '').trim();
+  if (!cleanName) return;
+  if (!(DB.items || []).some(i => i && i.name && i.name.toLowerCase() === cleanName.toLowerCase())) return;
+  state.activeTab = 'campaign';
+  state.searchDrawerOpen = false;
+  state.campaignDrawer = { type: 'item', itemName: cleanName };
+  renderCampaignSidePanel();
+}
+
 function closeCampaignDrawer() {
   state.campaignDrawer = null;
   state.openSheetDrawer = null;
   const root = document.getElementById('campaign-side-panel-root');
   if (root) root.innerHTML = '';
+  const wingRight = document.getElementById('vtt-wing-right');
+  if (wingRight) wingRight.innerHTML = '';
   restoreModalFocus();
+}
+
+function updateVttDockButtons() {
+  const active = state.vttLeftWing || null;
+  const map = [
+    ['vtt-dock-dice', active === 'dice'],
+    ['vtt-dock-log', active === 'log'],
+    ['vtt-dock-compendium', active === 'compendium']
+  ];
+  map.forEach(([id, isOn]) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.classList.toggle('is-active', isOn);
+    el.setAttribute('aria-pressed', String(isOn));
+  });
+}
+
+function toggleVttLeftWing(mode) {
+  if (!['dice', 'log', 'compendium'].includes(mode)) return;
+  state.vttLeftWing = state.vttLeftWing === mode ? null : mode;
+  renderVttLeftWing();
+  if (state.vttLeftWing === 'compendium') {
+    setTimeout(() => {
+      const wing = document.getElementById('vtt-wing-left');
+      wing?.querySelector('#global-search-input')?.focus();
+    }, 40);
+  }
+}
+
+function closeVttLeftWing() {
+  state.vttLeftWing = null;
+  renderVttLeftWing();
+}
+
+function renderVttLeftWing() {
+  updateVttDockButtons();
+  updateGameLogBadge();
+  const el = document.getElementById('vtt-wing-left');
+  if (!el) return;
+  const mode = state.vttLeftWing;
+  if (state.activeTab !== 'campaign' || !mode) {
+    el.innerHTML = '';
+    return;
+  }
+  let prevScroll = 0;
+  let searchFocus = null;
+  try {
+    const prevBody = el.querySelector('.ui-side-panel-body, .ui-drawer-body');
+    if (prevBody && typeof prevBody.scrollTop === 'number') prevScroll = prevBody.scrollTop;
+    const act = document.activeElement;
+    if (act && el.contains(act) && act.id === 'global-search-input') {
+      searchFocus = { start: act.selectionStart, end: act.selectionEnd };
+    }
+  } catch (_) {}
+
+  if (mode === 'dice') {
+    el.innerHTML = renderQuickDicePanelHtml({ inVttWing: true });
+  } else if (mode === 'log') {
+    el.innerHTML = renderGameLogPanelHtml({ inVttWing: true });
+  } else if (mode === 'compendium') {
+    el.innerHTML = `
+      <div class="ui-side-panel-header">
+        <h2 class="text-sm font-extrabold text-white">Compendium</h2>
+        <button type="button" onclick="closeVttLeftWing()" class="h-7 px-2.5 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-xs font-bold text-slate-200 hover:text-white shrink-0" aria-label="Close Compendium Wing">&times; Close</button>
+      </div>
+      <div class="ui-side-panel-body">
+        ${renderSearchTab({ inDrawer: true })}
+      </div>
+    `;
+  }
+
+  try {
+    const nextBody = el.querySelector('.ui-side-panel-body, .ui-drawer-body');
+    if (nextBody && prevScroll > 0) nextBody.scrollTop = prevScroll;
+    if (searchFocus) {
+      const inp = el.querySelector('#global-search-input');
+      if (inp) {
+        inp.focus();
+        try { inp.setSelectionRange(searchFocus.start, searchFocus.end); } catch (_) {}
+      }
+    }
+  } catch (_) {}
 }
 
 function renderCampaignSidePanel() {
   const root = document.getElementById('campaign-side-panel-root');
-  if (!root) return;
+  const wingRight = document.getElementById('vtt-wing-right');
+  const inWing = Boolean(wingRight);
+  const target = wingRight || root;
+  if (!target) return;
   const drawer = state.campaignDrawer;
   if (state.activeTab !== 'campaign' || !drawer) {
-    root.innerHTML = '';
+    if (root) root.innerHTML = '';
+    if (wingRight) wingRight.innerHTML = '';
     return;
   }
+  if (inWing && root) root.innerHTML = '';
+  if (!inWing && wingRight) wingRight.innerHTML = '';
 
   let prevScroll = 0;
   try {
-    const prevBody = root.querySelector('.ui-side-panel-body');
+    const prevBody = target.querySelector('.ui-side-panel-body');
     if (prevBody && typeof prevBody.scrollTop === 'number') prevScroll = prevBody.scrollTop;
   } catch (_) {}
+
+  const wrapPanel = (label, innerHtml) => inWing
+    ? innerHtml
+    : `<div class="ui-floating-modal" role="dialog" aria-modal="false" aria-label="${escHtml(label)}">${innerHtml}</div>`;
 
   if (drawer.type === 'character') {
     const ch = (state.characters || []).find(c => c.id === drawer.charId);
     if (!ch) {
-      root.innerHTML = '';
+      target.innerHTML = '';
       state.campaignDrawer = null;
       return;
     }
     const safeId = escJsAttr(ch.id);
-    root.innerHTML = `
-      <div class="ui-floating-modal" role="dialog" aria-modal="false" aria-label="${escHtml(ch.name)} Character Sheet">
-        <div class="ui-side-panel-header">
-          <div class="min-w-0 flex items-center gap-2 flex-wrap">
-            <h2 class="text-sm font-extrabold text-white truncate">${escHtml(ch.name || 'Hero')}</h2>
-            <span class="ui-chip-muted text-amber-300">Lvl ${ch.level || 1}</span>
-          </div>
-          <div class="flex items-center gap-1.5 shrink-0">
-            <button type="button" onclick="closeCampaignDrawer(); openCharacterSheet('${safeId}');" class="h-8 px-2.5 rounded-lg bg-[#14171f] hover:bg-[#232833] border border-[#2e3543] text-[11px] font-bold text-amber-300">Full Tab</button>
-            <button type="button" onclick="closeCampaignDrawer()" class="h-8 px-3 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-xs font-bold text-slate-200 hover:text-white" aria-label="Close Character Drawer">&times; Close</button>
-          </div>
+    target.innerHTML = wrapPanel(`${ch.name} Character Sheet`, `
+      <div class="ui-side-panel-header">
+        <div class="min-w-0 flex items-center gap-2 flex-wrap">
+          <h2 class="text-sm font-extrabold text-white truncate">${escHtml(ch.name || 'Hero')}</h2>
+          <span class="ui-chip-muted text-amber-300">Lvl ${ch.level || 1}</span>
         </div>
-        <div class="ui-side-panel-body">
-          ${renderCharacterSheetView(ch, { inDrawer: true })}
+        <div class="flex items-center gap-1.5 shrink-0">
+          <button type="button" onclick="closeCampaignDrawer(); openCharacterSheet('${safeId}');" class="h-7 px-2 rounded-lg bg-[#14171f] hover:bg-[#232833] border border-[#2e3543] text-[11px] font-bold text-amber-300">Full Tab</button>
+          <button type="button" onclick="closeCampaignDrawer()" class="h-7 px-2.5 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-xs font-bold text-slate-200 hover:text-white" aria-label="Close Character Drawer">&times; Close</button>
         </div>
       </div>
-    `;
+      <div class="ui-side-panel-body">
+        ${renderCharacterSheetView(ch, { inDrawer: true })}
+      </div>
+    `);
   } else if (drawer.type === 'monster') {
     const m = (DB.monsters || []).find(x => x && x.name && x.name.toLowerCase() === String(drawer.monsterName || '').toLowerCase());
     if (!m) {
-      root.innerHTML = '';
+      target.innerHTML = '';
       state.campaignDrawer = null;
       return;
     }
@@ -10454,30 +10578,28 @@ function renderCampaignSidePanel() {
         ` : `<div class="text-[11px] text-slate-400">No active conditions.</div>`}
       </div>
     ` : '';
-    root.innerHTML = `
-      <div class="ui-floating-modal" role="dialog" aria-modal="false" aria-label="${escHtml(m.name)} Stat Block">
-        <div class="ui-side-panel-header">
-          <div class="min-w-0 flex items-center gap-2 flex-wrap">
-            <h2 class="text-sm font-extrabold text-white truncate">${escHtml(m.name)}</h2>
-            <span class="ui-chip-muted text-amber-300">CR ${escHtml(m.cr)} ${escHtml(m.type || '')}</span>
-          </div>
-          <button type="button" onclick="closeCampaignDrawer()" class="h-8 px-3 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-xs font-bold text-slate-200 hover:text-white shrink-0" aria-label="Close Monster Drawer">&times; Close</button>
+    target.innerHTML = wrapPanel(`${m.name} Stat Block`, `
+      <div class="ui-side-panel-header">
+        <div class="min-w-0 flex items-center gap-2 flex-wrap">
+          <h2 class="text-sm font-extrabold text-white truncate">${escHtml(m.name)}</h2>
+          <span class="ui-chip-muted text-amber-300">CR ${escHtml(m.cr)} ${escHtml(m.type || '')}</span>
         </div>
-        <div class="ui-side-panel-body">
-          ${condHtml}
-          ${renderMonsterStatblockHtml(m)}
-        </div>
+        <button type="button" onclick="closeCampaignDrawer()" class="h-7 px-2.5 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-xs font-bold text-slate-200 hover:text-white shrink-0" aria-label="Close Monster Drawer">&times; Close</button>
       </div>
-    `;
+      <div class="ui-side-panel-body">
+        ${condHtml}
+        ${renderMonsterStatblockHtml(m)}
+      </div>
+    `);
     if (ctx) {
-      root.querySelector('#monster-drawer-cond-add')?.addEventListener('change', (ev) => {
+      target.querySelector('#monster-drawer-cond-add')?.addEventListener('change', (ev) => {
         const val = String(ev.target.value || '').trim();
         if (!val) return;
         const next = ctx.onToggleCondition(val);
         if (Array.isArray(next)) ctx.conditions = next;
         renderCampaignSidePanel();
       });
-      root.querySelectorAll('[data-monster-cond-toggle]').forEach((btn) => {
+      target.querySelectorAll('[data-monster-cond-toggle]').forEach((btn) => {
         btn.addEventListener('click', () => {
           const val = btn.getAttribute('data-monster-cond-toggle');
           const next = ctx.onToggleCondition(val);
@@ -10486,10 +10608,33 @@ function renderCampaignSidePanel() {
         });
       });
     }
+  } else if (drawer.type === 'item') {
+    const it = (DB.items || []).find(i => i && i.name && i.name.toLowerCase() === String(drawer.itemName || '').toLowerCase());
+    if (!it) {
+      target.innerHTML = '';
+      state.campaignDrawer = null;
+      return;
+    }
+    const ch = getActiveOrFirstChar();
+    target.innerHTML = wrapPanel(`${it.name} Item Details`, `
+      <div class="ui-side-panel-header">
+        <div class="min-w-0 flex items-center gap-2 flex-wrap">
+          <h2 class="text-sm font-extrabold text-white truncate">${escHtml(it.name)}</h2>
+          <span class="ui-chip-muted text-amber-300">${escHtml(it.category || it.subType || 'Item')}</span>
+        </div>
+        <button type="button" onclick="closeCampaignDrawer()" class="h-7 px-2.5 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-xs font-bold text-slate-200 hover:text-white shrink-0" aria-label="Close Item Drawer">&times; Close</button>
+      </div>
+      <div class="ui-side-panel-body space-y-3">
+        ${renderItemDetailBodyHtml(it)}
+        <div class="pt-2 border-t border-[#2a303c] flex flex-wrap items-center gap-2">
+          ${renderItemDetailFooterHtml(it, ch, 'closeCampaignDrawer()')}
+        </div>
+      </div>
+    `);
   }
 
   try {
-    const nextBody = root.querySelector('.ui-side-panel-body');
+    const nextBody = target.querySelector('.ui-side-panel-body');
     if (nextBody && prevScroll > 0) nextBody.scrollTop = prevScroll;
   } catch (_) {}
 }
@@ -10656,6 +10801,10 @@ document.addEventListener('keydown', (e) => {
     closeCampaignDrawer();
     return;
   }
+  if (e.key === 'Escape' && state && state.vttLeftWing) {
+    closeVttLeftWing();
+    return;
+  }
   if (e.key === 'Escape' && state && state.searchDrawerOpen) {
     closeSearchSidePanel();
     return;
@@ -10722,7 +10871,10 @@ function switchMainTab(tab) {
   state.openInvDrawer = null;
   state.openSpellsPicker = false;
   state.homebrewDrawerOpen = false;
-  if (tab !== 'campaign') state.campaignDrawer = null;
+  if (tab !== 'campaign') {
+    state.campaignDrawer = null;
+    state.vttLeftWing = null;
+  }
   state.activeTab = tab;
   if (tab === 'settings') {
     refreshStorageEstimate();
@@ -12394,7 +12546,7 @@ function updateGlobalSearch(val, clearInputEl) {
   if (clr) clr.classList.toggle('hidden', !val);
   const sumEl = document.getElementById('compendium-category-summary');
   if (sumEl) {
-    sumEl.innerHTML = renderCompendiumCategorySummaryHtml(Boolean(state.searchDrawerOpen && isActiveSheetView()));
+    sumEl.innerHTML = renderCompendiumCategorySummaryHtml(Boolean((state.searchDrawerOpen && isActiveSheetView()) || state.vttLeftWing === 'compendium'));
   }
   const el = document.getElementById('global-search-results');
   if (el) el.innerHTML = renderGlobalSearchResults();
@@ -14094,11 +14246,8 @@ function showSpellModal(spellKey) {
   injectModalRoll20Button(sp.name, 'spell', sp);
 }
 
-function showItemModalByName(itemName) {
-  const it = DB.items.find(i => i.name.toLowerCase() === (itemName || '').toLowerCase());
-  if (!it) return;
-  const ch = getActiveOrFirstChar();
-  const body = `
+function renderItemDetailBodyHtml(it) {
+  return `
     <div class="space-y-3">
       <div class="flex flex-wrap gap-2">
         <span class="px-2.5 py-1 rounded bg-[#232833] text-xs font-bold text-amber-400">${escHtml(it.subType)}</span>
@@ -14113,12 +14262,21 @@ function showItemModalByName(itemName) {
       <div class="text-[11px] text-slate-400">Source: ${escHtml(it.source)}</div>
     </div>
   `;
-  const footer = `
+}
+
+function renderItemDetailFooterHtml(it, ch, closeExpr = 'closeModal()') {
+  return `
     ${it.isHomebrew ? `<button type="button" onclick="openHomebrewCreatorModal('item', '${escJsAttr(it.key)}')" class="px-3 py-1.5 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-amber-500/50 text-xs font-bold text-amber-300">Edit Homebrew</button><button type="button" onclick="if(!armInlineConfirm(this))return; deleteHomebrewEntry('items', '${escJsAttr(it.key)}')" class="px-3 py-1.5 rounded-lg bg-rose-950 hover:bg-rose-800 border border-rose-700 text-xs font-bold text-rose-200">Delete</button>` : ''}
     ${ch ? `<button type="button" onclick="addItemToChar('${escJsAttr(ch.id)}', '${escJsAttr(it.name)}')" class="px-3.5 py-1.5 rounded-lg ddb-btn-primary text-xs font-bold">+ Add to ${escHtml(ch.name)}'s Inventory</button>` : ''}
-    <button type="button" onclick="closeModal()" class="px-4 py-1.5 rounded-lg bg-[#262b36] hover:bg-[#323846] text-xs font-semibold text-slate-200">Close</button>
+    <button type="button" onclick="${closeExpr}" class="px-4 py-1.5 rounded-lg bg-[#262b36] hover:bg-[#323846] text-xs font-semibold text-slate-200">Close</button>
   `;
-  openModal(it.name, it.category, body, footer);
+}
+
+function showItemModalByName(itemName) {
+  const it = DB.items.find(i => i.name.toLowerCase() === (itemName || '').toLowerCase());
+  if (!it) return;
+  const ch = getActiveOrFirstChar();
+  openModal(it.name, it.category, renderItemDetailBodyHtml(it), renderItemDetailFooterHtml(it, ch, 'closeModal()'));
   injectModalRoll20Button(it.name, 'item', it);
 }
 
@@ -22440,6 +22598,7 @@ function renderApp() {
   }
   renderSearchSidePanel();
   if (typeof renderCampaignSidePanel === 'function') renderCampaignSidePanel();
+  if (typeof renderVttLeftWing === 'function') renderVttLeftWing();
   if (typeof renderSheetEditModal === 'function') renderSheetEditModal();
   if (typeof renderSourcebooksModal === 'function') renderSourcebooksModal();
   restoreActiveInputFocus(focusSnap);
@@ -24803,6 +24962,10 @@ const __HESAVI_GLOBALS = {
   openInventoryManagerModal,
   openCampaignCharacterDrawer,
   openCampaignMonsterDrawer,
+  openCampaignItemDrawer,
+  toggleVttLeftWing,
+  closeVttLeftWing,
+  renderVttLeftWing,
   openListingsCategory,
   openModal,
   openSearchSidePanel,
@@ -25140,6 +25303,9 @@ globalThis.HesaviApp = {
   recordDeletionTombstone: recordVaultTombstone,
   onCampaignDiceFeedUpdated,
   renderCampaignSidePanel,
+  renderVttLeftWing,
+  toggleVttLeftWing,
+  closeVttLeftWing,
   onLocalDataChanged,
   emitLocalDataChanged,
   saveCharacters,
@@ -25163,10 +25329,12 @@ globalThis.HesaviApp = {
   openCharacterSheet,
   openCampaignCharacterDrawer,
   openCampaignMonsterDrawer,
+  openCampaignItemDrawer,
   closeCampaignDrawer,
   openSourcebooksModal,
   closeSourcebooksModal,
   showMonsterModal,
+  showItemModalByName,
   rollDiceExpr,
   parseMonsterTraitRolls,
   rollMonsterExpr,
