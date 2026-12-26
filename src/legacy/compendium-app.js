@@ -10904,7 +10904,7 @@ function resolveSpellForWing(spellKey) {
     const base = DB.spells.find(s => s.key === itemMatch[2]);
     return base ? Object.assign({}, base, { variantKey: raw, baseKey: base.key }) : null;
   }
-  const upMatch = raw.match(/^(.+)__up(\d+)$/);
+  const upMatch = raw.match(/^(.+)__lvl(\d+)$/);
   if (upMatch) {
     const base = DB.spells.find(s => s.key === upMatch[1]);
     return base ? createUpcastSpellVariant(base, Number(upMatch[2])) : null;
@@ -15600,7 +15600,7 @@ function toggleSpellExpand(spellKey, ctx, charId, ev) {
     key: spellKey,
     ctx: ctx || 'search',
     charId: charId || (ctx === 'sheet' ? state.activeCharacterId : null),
-    title: sp ? sp.name : 'Spell',
+    title: sp ? (sp.displayName || sp.name) : 'Spell',
     subtitle: sp ? `${sp.level === 0 ? 'Cantrip' : 'Lvl ' + sp.level} ${sp.school}` : ''
   };
   const e = ev || (typeof window !== 'undefined' ? window.event : null);

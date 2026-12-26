@@ -1650,5 +1650,15 @@ test('Unified Left/Right Side-Wing Drawers: x-position routing, Compendium evict
   // 5. Nested item with free opposite wing opens on opposite side
   sb.openNestedWingItem('right', { kind: 'spell', key: 'bane', ctx: 'search', title: 'Bane' });
   assert.equal(sb.state.wings.left.key, 'bane', 'Nested item should use free opposite wing on desktop');
+
+  // 6. Upcastable __lvl<N> and itemsp_<idx>_<key> spell keys resolve cleanly in wing drawers
+  sb.DB.spells = [
+    { key: 'cure-wounds', name: 'Cure Wounds', level: 1, school: 'Evocation', castingTime: '1 Action', range: 'Touch', components: 'V, S', duration: 'Instant', saveOrAttack: 'Healing', effect: '1d8+mod', classes: ['Bard', 'Cleric'], description: 'Heals 1d8 + modifier. At Higher Levels: When you cast this spell using a spell slot of 2nd level or higher, the healing increases by 1d8 for each slot level above 1st.', source: 'PHB' }
+  ];
+  const cwVar = sb.createUpcastSpellVariant(sb.DB.spells[0], 2);
+  assert.equal(cwVar.variantKey, 'cure-wounds__lvl2');
+  sb.toggleSpellExpand(cwVar.variantKey, 'sheet', null, { clientX: 1200, clientY: 120 });
+  assert.equal(sb.state.wings.right.title, 'Cure Wounds Lvl 2');
+  assert.ok(!sb.document.getElementById('wing-right-root')?.innerHTML?.includes('Spell not found'));
 });
 
