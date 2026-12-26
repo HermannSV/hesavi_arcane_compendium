@@ -18579,20 +18579,32 @@ function renderCharacterSheetView(ch, opts) {
 
     sectionHtml = `
       <div class="space-y-3.5">
-        <div class="ui-pill-strip" role="tablist" aria-label="Turn Action Filter">
-          ${[
+        ${(() => {
+          const combatTabs = [
             { id: 'all', label: 'All' },
             { id: 'Action', label: 'Action' },
             { id: 'Bonus Action', label: 'Bonus' },
             { id: 'Reaction', label: 'Reaction' },
             { id: 'Combat Ability', label: 'Other' }
-          ].map(tab => `
-            <button type="button" role="tab" aria-selected="${activeFilter === tab.id}" onclick="state.combatActionFilter='${tab.id}'; renderApp();" class="ui-pill ${activeFilter === tab.id ? 'active' : ''}">
-              <span>${escHtml(tab.label)}</span>
-              <span class="ui-num opacity-75">${countsByType[tab.id] || 0}</span>
-            </button>
-          `).join('')}
+          ];
+          return `
+        <div class="ui-filter-select-wrap items-center justify-between gap-2 panel-selector-bar px-2.5 py-1 rounded-lg">
+          <label for="sheet-combat-filter-select" class="text-[10px] font-bold uppercase tracking-wider text-slate-400 shrink-0">Filter</label>
+          <select id="sheet-combat-filter-select" onchange="state.combatActionFilter=this.value; renderApp();" class="panel-selector-select flex-1 min-w-0 h-7 px-2 text-xs font-bold rounded cursor-pointer">
+            ${combatTabs.map(tab => `<option value="${tab.id}" ${activeFilter === tab.id ? 'selected' : ''}>${escHtml(tab.label)} (${countsByType[tab.id] || 0})</option>`).join('')}
+          </select>
         </div>
+        <div class="ui-filter-pills-wrap">
+          <div class="ui-pill-strip" role="tablist" aria-label="Turn Action Filter">
+            ${combatTabs.map(tab => `
+              <button type="button" role="tab" aria-selected="${activeFilter === tab.id}" onclick="state.combatActionFilter='${tab.id}'; renderApp();" class="ui-pill ${activeFilter === tab.id ? 'active' : ''}">
+                <span>${escHtml(tab.label)}</span>
+                <span class="ui-num opacity-75">${countsByType[tab.id] || 0}</span>
+              </button>
+            `).join('')}
+          </div>
+        </div>`;
+        })()}
 
         <div class="ddb-card p-2.5 sm:p-3 space-y-2">
           <div onclick="toggleContainerCollapse('sec_saves_compact')" class="flex items-center justify-between gap-2 border-b border-[#2a303c] pb-1.5 collapsible-header" role="button" tabindex="0">
@@ -19033,20 +19045,32 @@ function renderCharacterSheetView(ch, opts) {
 
     sectionHtml = `
       <div class="space-y-3.5">
-        <div class="ui-pill-strip" role="tablist" aria-label="Spell Action Economy Filter">
-          ${[
+        ${(() => {
+          const spellTabs = [
             { id: 'all', label: 'All' },
             { id: 'Action', label: 'Action' },
             { id: 'Bonus Action', label: 'Bonus' },
             { id: 'Reaction', label: 'Reaction' },
             { id: 'Ritual / Longer', label: 'Ritual' }
-          ].map(tab => `
-            <button type="button" role="tab" aria-selected="${activeSpellActionFilter === tab.id}" onclick="state.spellActionFilter='${tab.id}'; renderApp();" class="ui-pill ${activeSpellActionFilter === tab.id ? 'active' : ''}">
-              <span>${escHtml(tab.label)}</span>
-              <span class="ui-num opacity-75">${spellCountsByAction[tab.id] || 0}</span>
-            </button>
-          `).join('')}
+          ];
+          return `
+        <div class="ui-filter-select-wrap items-center justify-between gap-2 panel-selector-bar px-2.5 py-1 rounded-lg">
+          <label for="sheet-spell-filter-select" class="text-[10px] font-bold uppercase tracking-wider text-slate-400 shrink-0">Filter</label>
+          <select id="sheet-spell-filter-select" onchange="state.spellActionFilter=this.value; renderApp();" class="panel-selector-select flex-1 min-w-0 h-7 px-2 text-xs font-bold rounded cursor-pointer">
+            ${spellTabs.map(tab => `<option value="${tab.id}" ${activeSpellActionFilter === tab.id ? 'selected' : ''}>${escHtml(tab.label)} (${spellCountsByAction[tab.id] || 0})</option>`).join('')}
+          </select>
         </div>
+        <div class="ui-filter-pills-wrap">
+          <div class="ui-pill-strip" role="tablist" aria-label="Spell Action Economy Filter">
+            ${spellTabs.map(tab => `
+              <button type="button" role="tab" aria-selected="${activeSpellActionFilter === tab.id}" onclick="state.spellActionFilter='${tab.id}'; renderApp();" class="ui-pill ${activeSpellActionFilter === tab.id ? 'active' : ''}">
+                <span>${escHtml(tab.label)}</span>
+                <span class="ui-num opacity-75">${spellCountsByAction[tab.id] || 0}</span>
+              </button>
+            `).join('')}
+          </div>
+        </div>`;
+        })()}
 
         <div class="grid grid-cols-3 gap-1.5 sm:gap-2.5 text-center items-stretch">
           <div class="ddb-card p-2 sm:p-3 flex flex-col items-center justify-center">
@@ -19708,13 +19732,12 @@ function renderCharacterSheetView(ch, opts) {
       </div>
       ` : ''}
 
-      <!-- Mobile Portrait & 1-Column Full Width Horizontal Pill Tabs -->
-      <div class="ui-pill-strip ${useDualView ? 'single-only-when-dual' : ''}" role="tablist" aria-label="Character Sheet Sections">
-        ${SHEET_SECTIONS.map(sec => `
-          <button type="button" role="tab" aria-selected="${state.sheetSection === sec.id}" onclick="state.sheetSection='${sec.id}'; state.openSheetDrawer=null; renderApp(); scrollActivePillIntoView();" class="ui-pill ${state.sheetSection === sec.id ? 'active' : ''}">
-            ${escHtml(sec.shortLabel)}
-          </button>
-        `).join('')}
+      <!-- Mobile Portrait, Drawer & 1-Column Section Selector -->
+      <div class="flex items-center justify-between gap-2 panel-selector-bar px-2.5 py-1 rounded-lg ${useDualView ? 'single-only-when-dual' : ''}">
+        <label for="sheet-section-select" class="text-[10px] font-bold uppercase tracking-wider text-slate-400 shrink-0">Section</label>
+        <select id="sheet-section-select" onchange="state.sheetSection=this.value; state.openSheetDrawer=null; renderApp();" class="panel-selector-select flex-1 min-w-0 h-7 px-2 text-xs font-bold rounded cursor-pointer">
+          ${SHEET_SECTIONS.map(sec => `<option value="${sec.id}" ${state.sheetSection === sec.id ? 'selected' : ''}>${escHtml(getSheetSectionOptionLabel(sec, ch))}</option>`).join('')}
+        </select>
       </div>
 
       ${useDualView ? `

@@ -2559,3 +2559,39 @@
         margin-left: auto;
       }
     }
+
+    /* Overlay DM Drawers (Assets, Encounter, + Token) on top of the VTT canvas */
+    .hesavi-vtt-drawer-overlay {
+      position: absolute;
+      top: 0.5rem;
+      left: 0.5rem;
+      right: 0.5rem;
+      z-index: 26;
+      max-height: calc(100% - 1rem);
+      overflow-y: auto;
+      -webkit-overflow-scrolling: touch;
+      border-radius: 0.75rem;
+      box-shadow: 0 18px 44px rgba(0, 0, 0, 0.7);
+    }
+
+    /* Responsive dropdown vs pill strip for Actions / Spells economy filters */
+    .ui-filter-select-wrap {
+      display: none;
+    }
+    .ui-filter-pills-wrap {
+      display: block;
+    }
+    @media (max-width: 767px) {
+      .ui-filter-select-wrap {
+        display: flex;
+      }
+      .ui-filter-pills-wrap {
+        display: none;
+      }
+    }
+    :is(.ui-floating-modal, .hesavi-vtt-wing) .ui-filter-select-wrap {
+      display: flex;
+    }
+    :is(.ui-floating-modal, .hesavi-vtt-wing) .ui-filter-pills-wrap {
+      display: none;
+    }

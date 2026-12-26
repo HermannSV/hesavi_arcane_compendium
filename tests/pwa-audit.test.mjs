@@ -1319,6 +1319,11 @@ test('Wave 2 UI declutter, toast tones, sync status, statblocks, presets, VTT to
   assert.ok(!appSrc.includes('class="ui-side-backdrop"'), 'Campaign and Compendium overlays must use non-blocking floating modals');
   assert.ok(appSrc.includes('function showPartyRollToast(') && appSrc.includes('_seenCampaignRollIds'));
   assert.ok(appSrc.includes('function openCampaignItemDrawer(') && appSrc.includes('openCampaignItemDrawer,') && appSrc.includes('showItemModalByName,'), 'Party Loot item drawer and modal must be exposed on HesaviApp');
+  assert.ok(appSrc.includes('id="sheet-section-select"') && appSrc.includes('id="sheet-combat-filter-select"') && appSrc.includes('id="sheet-spell-filter-select"'), 'Single-column sheet section and Actions/Spells filters must provide dropdown selectors');
+  const campViewSrc = fs.readFileSync(new URL('../src/features/campaign/campaign-view.js', import.meta.url), 'utf8');
+  const lootSummaryIdx = campViewSrc.indexOf('id="camp-loot-summary"');
+  const lootFormIdx = campViewSrc.indexOf('id="camp-loot-form"');
+  assert.ok(lootSummaryIdx > 0 && lootFormIdx > lootSummaryIdx, 'Party Loot summary row must appear above #camp-loot-form');
 
   // F16: Homebrew Workshop & Spell Picker use centered .ui-sheet-modal-card without duplicate select
   assert.ok(!appSrc.includes('Homebrew Category</label>'));

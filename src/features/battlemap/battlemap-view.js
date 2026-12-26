@@ -200,7 +200,6 @@ export function mountBattlemapView(container, initialSess, app) {
     <div id="vtt-shell" class="hesavi-vtt-shell">
       <div id="vtt-toolbar" class="hesavi-vtt-toolbar"></div>
       <div id="vtt-view-bar" class="empty:hidden"></div>
-      <div id="vtt-drawer" class="empty:hidden"></div>
       <div id="vtt-workspace" class="hesavi-vtt-workspace">
         <div id="vtt-wing-left" class="hesavi-vtt-wing hesavi-vtt-wing-left empty:hidden" aria-label="VTT left drawer"></div>
         <div id="vtt-canvas-wrap" class="hesavi-vtt-canvas-wrap flex-1">
@@ -223,6 +222,7 @@ export function mountBattlemapView(container, initialSess, app) {
           <div id="vtt-badge-tl" class="hesavi-vtt-overlay-badge hesavi-vtt-badge-tl hidden"></div>
           <div id="vtt-badge-br" class="hesavi-vtt-overlay-badge hesavi-vtt-badge-tr ui-num">100%</div>
           <div id="vtt-token-bar" class="hesavi-vtt-token-popover hidden" role="dialog" aria-label="Token inspector"></div>
+          <div id="vtt-drawer" class="hesavi-vtt-drawer-overlay empty:hidden"></div>
         </div>
         <div id="vtt-wing-right" class="hesavi-vtt-wing hesavi-vtt-wing-right empty:hidden" aria-label="VTT right drawer"></div>
       </div>
@@ -2391,6 +2391,8 @@ export function mountBattlemapView(container, initialSess, app) {
   const wingLeftEl = container.querySelector('#vtt-wing-left');
   const wingRightEl = container.querySelector('#vtt-wing-right');
   const leftDockEl = container.querySelector('#vtt-left-dock');
+  drawerEl?.addEventListener('pointerdown', stopCanvasEvent);
+  drawerEl?.addEventListener('wheel', stopCanvasEvent, { passive: true });
   leftDockEl?.addEventListener('pointerdown', stopCanvasEvent);
   leftDockEl?.addEventListener('wheel', stopCanvasEvent, { passive: true });
   wingLeftEl?.addEventListener('pointerdown', stopCanvasEvent);

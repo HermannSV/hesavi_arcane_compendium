@@ -502,4 +502,9 @@ test('8. Encounter from map tokens, monster grid sizing, DM toolbar order, Fog d
   assert.ok(cssSrc.includes('.hesavi-vtt-init-banner:not(.hidden) ~ .hesavi-vtt-left-dock,\n      .hesavi-vtt-init-banner:not(.hidden) ~ .hesavi-vtt-pov-banner'), 'Mobile left dock must offset below initiative banner');
   const appSrc = fs.readFileSync(path.join(process.cwd(), 'src/legacy/compendium-app.js'), 'utf8');
   assert.ok(!appSrc.includes('monster-drawer-cond-add'), 'Monster statblock wing drawer must not include condition dropdown');
+  const drawerIdx = viewSrc.indexOf('id="vtt-drawer"');
+  const tokBarIdx = viewSrc.indexOf('id="vtt-token-bar"');
+  const wingRightIdx = viewSrc.indexOf('id="vtt-wing-right"');
+  assert.ok(drawerIdx > tokBarIdx && drawerIdx < wingRightIdx, '#vtt-drawer must be overlaid inside #vtt-canvas-wrap after #vtt-token-bar');
+  assert.ok(viewSrc.includes('class="hesavi-vtt-drawer-overlay empty:hidden"') && cssSrc.includes('.hesavi-vtt-drawer-overlay'), 'DM drawer overlay class and CSS rule must exist');
 });
