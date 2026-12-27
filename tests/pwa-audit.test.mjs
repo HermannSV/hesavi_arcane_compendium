@@ -693,12 +693,19 @@ test('16. Mobile compact vitals default, clickable pills, and abbreviated intera
   assert.ok(trackersHtml.includes('>LR<') && trackersHtml.includes('data-full-label="Long Rest"'));
   assert.ok(trackersHtml.includes('>SR<') && trackersHtml.includes('data-full-label="Short Rest"'));
   assert.ok(trackersHtml.includes('hesavi-tracker-grid') && trackersHtml.includes('hesavi-tracker-card'));
+  assert.ok(trackersHtml.includes('hesavi-tracker-main') && trackersHtml.includes('hesavi-tracker-title-group') && trackersHtml.includes('hesavi-tracker-controls'));
   assert.ok(trackersHtml.includes('hesavi-tracker-pip is-available') && trackersHtml.includes('aria-pressed="false"'));
+  assert.ok(trackersHtml.includes('hesavi-tracker-bar-inline') && trackersHtml.includes('hesavi-tracker-pool-foot'));
   assert.ok(trackersHtml.includes('hesavi-tracker-actions'));
-  assert.ok(appCss.includes('.hesavi-tracker-grid') && appCss.includes('.hesavi-tracker-card'));
+  assert.ok(appCss.includes('.hesavi-tracker-grid') && appCss.includes('.hesavi-tracker-card') && appCss.includes('.hesavi-tracker-main'));
   assert.ok(appCss.includes('.hesavi-tracker-pip.is-available') && appCss.includes('.hesavi-tracker-pip.is-spent'));
+  assert.ok(appCss.includes('.hesavi-tracker-bar-inline') && appCss.includes('.hesavi-tracker-pool-foot'));
   assert.ok(appCss.includes('.hesavi-tracker-actions') && appCss.includes('@media (prefers-reduced-motion: reduce)'));
   assert.ok(/\.hesavi-tracker-pip[\s\S]*transition:\s*none/.test(appCss));
+  assert.equal(vm.runInContext('state.collapsedContainers.sec_saves_compact', mob.sandbox), false, 'Saving Throws should default to expanded');
+  vm.runInContext("state.sheetSection = 'actions'; renderApp();", mob.sandbox);
+  const actionsHtml = mob.elements['app-main'].innerHTML;
+  assert.ok(actionsHtml.includes("toggleContainerCollapse('sec_saves_compact')") && actionsHtml.includes('Roll Strength Saving Throw'), 'Saving Throws buttons should render expanded by default');
 
   mob.sandbox.showAbbrTagPopover({ getAttribute: (k) => (k === 'data-full-label' ? 'Bonus Action' : null) }, false);
   assert.equal(mob.elements['ui-tag-tooltip'].textContent, 'Bonus Action');
