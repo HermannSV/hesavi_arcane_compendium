@@ -10968,7 +10968,7 @@ function openCompendiumWingEntry(kind, key, ev, opts) {
     openNestedWingItem(wingEl.id === 'wing-left-root' ? 'left' : 'right', descriptor);
     return;
   }
-  const side = (opts && opts.side) ? opts.side : 'right';
+  const side = (opts && opts.side) ? opts.side : resolveWingSideFromClick(e);
   openWingDrawer(side, descriptor, opts);
 }
 
@@ -15611,8 +15611,7 @@ function toggleSpellExpand(spellKey, ctx, charId, ev) {
     openNestedWingItem(wingEl.id === 'wing-left-root' ? 'left' : 'right', descriptor);
     return;
   }
-  const side = descriptor.ctx === 'search' ? 'right' : resolveWingSideFromClick(e);
-  openWingDrawer(side, descriptor);
+  openWingDrawer(resolveWingSideFromClick(e), descriptor);
 }
 
 function removeSpellFromSheet(charId, spellKey) {
@@ -21346,7 +21345,7 @@ function renderCharacterSheetView(ch, opts) {
           <div class="dual-capable-cols sheet-dual-columns">
             <!-- Left / Primary Panel -->
             <div class="space-y-2 min-w-0" data-wing-side="left">
-              <div class="flex items-center justify-between gap-2 panel-selector-bar px-2.5 py-1 rounded-lg">
+              <div class="dual-capable-flex items-center justify-between gap-2 panel-selector-bar px-2.5 py-1 rounded-lg">
                 <label for="sheet-left-pane-select" class="text-[10px] font-bold uppercase tracking-wider text-slate-400 shrink-0">Left Pane</label>
                 <select id="sheet-left-pane-select" onchange="state.sheetSection=this.value; renderApp();" class="panel-selector-select flex-1 min-w-0 h-7 px-2 text-xs font-bold rounded cursor-pointer">
                   ${SHEET_SECTIONS.map(sec => `<option value="${sec.id}" ${state.sheetSection === sec.id ? 'selected' : ''}>${escHtml(getSheetSectionOptionLabel(sec, ch))}</option>`).join('')}

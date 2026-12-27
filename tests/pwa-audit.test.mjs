@@ -1661,16 +1661,23 @@ test('Unified Left/Right Side-Wing Drawers: x-position routing, Compendium evict
   assert.equal(sb.state.wings.right.title, 'Cure Wounds Lvl 2');
   assert.ok(!sb.document.getElementById('wing-right-root')?.innerHTML?.includes('Spell not found'));
 
-  // 7. Standalone Compendium entries & search spells default to right wing even on left-half click
+  // 7. Standalone Compendium entries & search spells route by click side (left col -> left wing, right col -> right wing)
   sb.closeAllWingDrawers({ rerender: false });
   sb.toggleSpellExpand('cure-wounds', 'search', null, { clientX: 120, clientY: 120 });
-  assert.equal(sb.state.wings.right?.key, 'cure-wounds', 'Compendium search spell should default to right wing');
-  assert.equal(sb.state.wings.left, null, 'Left wing should stay closed on standalone Compendium click');
+  assert.equal(sb.state.wings.left?.key, 'cure-wounds', 'Left-half Compendium spell click should open left wing');
+  assert.equal(sb.state.wings.right, null);
   sb.DB.monsters = [{ key: 'goblin', name: 'Goblin', cr: '1/4', type: 'Humanoid', size: 'Small', ac: 15, hp: '7 (2d6)', speed: '30 ft.', source: 'MM' }];
-  sb.openCompendiumWingEntry('monster', 'goblin', { clientX: 120, clientY: 120 });
-  assert.equal(sb.state.wings.right?.key, 'goblin', 'Compendium entry should default to right wing');
-  assert.equal(sb.state.wings.left, null);
+  sb.openCompendiumWingEntry('monster', 'goblin', { clientX: 1200, clientY: 120 });
+  assert.equal(sb.state.wings.right?.key, 'goblin', 'Right-half Compendium entry click should open right wing');
+  assert.equal(sb.state.wings.left?.key, 'cure-wounds', 'Both wings should stay open simultaneously');
   const gridHtml = sb.renderGlobalSearchResults();
   assert.ok(gridHtml.includes('grid grid-cols-1 sm:grid-cols-2 gap-2'), 'Compendium list should use 2-column desktop grid');
+
+  // 8. Mobile Character Sheet must hide LEFT PANE selector bar (only SECTION shows on mobile portrait)
+  const appSrc = fs.readFileSync(new URL('../src/legacy/compendium-app.js', import.meta.url), 'utf8');
+  assert.ok(
+    appSrc.includes('dual-capable-flex items-center justify-between gap-2 panel-selector-bar px-2.5 py-1 rounded-lg">\n                <label for="sheet-left-pane-select"'),
+    'LEFT PANE selector bar must use dual-capable-flex so it hides on mobile portrait'
+  );
 });
 
