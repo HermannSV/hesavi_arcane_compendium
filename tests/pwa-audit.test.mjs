@@ -692,6 +692,13 @@ test('16. Mobile compact vitals default, clickable pills, and abbreviated intera
   const trackersHtml = mob.sandbox.renderFeatureTrackersCard(pal, true, 'all');
   assert.ok(trackersHtml.includes('>LR<') && trackersHtml.includes('data-full-label="Long Rest"'));
   assert.ok(trackersHtml.includes('>SR<') && trackersHtml.includes('data-full-label="Short Rest"'));
+  assert.ok(trackersHtml.includes('hesavi-tracker-grid') && trackersHtml.includes('hesavi-tracker-card'));
+  assert.ok(trackersHtml.includes('hesavi-tracker-pip is-available') && trackersHtml.includes('aria-pressed="false"'));
+  assert.ok(trackersHtml.includes('hesavi-tracker-actions'));
+  assert.ok(appCss.includes('.hesavi-tracker-grid') && appCss.includes('.hesavi-tracker-card'));
+  assert.ok(appCss.includes('.hesavi-tracker-pip.is-available') && appCss.includes('.hesavi-tracker-pip.is-spent'));
+  assert.ok(appCss.includes('.hesavi-tracker-actions') && appCss.includes('@media (prefers-reduced-motion: reduce)'));
+  assert.ok(/\.hesavi-tracker-pip[\s\S]*transition:\s*none/.test(appCss));
 
   mob.sandbox.showAbbrTagPopover({ getAttribute: (k) => (k === 'data-full-label' ? 'Bonus Action' : null) }, false);
   assert.equal(mob.elements['ui-tag-tooltip'].textContent, 'Bonus Action');

@@ -4225,121 +4225,115 @@ function renderFeatureTrackersCard(ch, compactMode, actionEconomyFilter) {
         ` : ''}
 
       ${trackers.length === 0 ? `<div class="text-xs text-slate-400 py-2">${filterVal !== 'all' ? `No ${escHtml(filterVal)} resource trackers on this character.` : 'No active feature trackers shown. Tap "Edit Trackers" to enable character features or add a custom tracker!'}</div>` : `
-        <div class="grid grid-cols-1 ${compactMode ? 'sm:grid-cols-2' : 'sm:grid-cols-2'} gap-2.5">
-          ${trackers.map(tr => {
-            const rechBadge = tr.recharge === 'short'
-              ? renderAbbrTag('SR', 'Short Rest', 'bg-amber-500/20 border-amber-500/40 text-amber-300')
-              : (tr.recharge === 'long'
-                  ? renderAbbrTag('LR', 'Long Rest', 'bg-emerald-500/20 border-emerald-500/40 text-emerald-300')
-                  : renderAbbrTag('DN', 'Dawn Recharge', 'bg-purple-500/20 border-purple-500/40 text-purple-300'));
-
-            if (tr.isPortent) {
-              const pRolls = Array.isArray(ch.portentRolls) && ch.portentRolls.length === tr.max ? ch.portentRolls : null;
+        <div class="hesavi-tracker-grid">
+          ${(() => {
+            const pipAvailSvg = '<svg width="10" height="10" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true"><path d="M6 1.2 10.8 6 6 10.8 1.2 6Z"/></svg>';
+            const pipSpentSvg = '<svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M3 3l6 6M9 3l-6 6"/></svg>';
+            const dieIconSvg = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><rect x="2.2" y="2.2" width="11.6" height="11.6" rx="2.4"/><circle cx="5.5" cy="5.5" r="0.9" fill="currentColor" stroke="none"/><circle cx="8" cy="8" r="0.9" fill="currentColor" stroke="none"/><circle cx="10.5" cy="10.5" r="0.9" fill="currentColor" stroke="none"/></svg>';
+            const renderActionBtn = (tr, act, aIdx) => {
+              const isBuffOn = Boolean(act.toggleKey && (ch.activeToggles || {})[act.toggleKey]);
+              const isRoll = Boolean(act.rollDie || tr.rollDie);
               return `
-                <div class="ddb-card-alt p-3 space-y-2">
-                  <div class="flex items-center justify-between gap-2">
-                    <div class="flex items-center gap-1.5 flex-wrap">
-                      <span class="font-bold text-xs text-white">${escHtml(tr.name)}</span>
-                      ${renderActionTypeBadge(tr.actionType)}
-                    </div>
-                    <div class="flex items-center gap-1">${rechBadge}</div>
-                  </div>
-                  <div class="text-[11px] text-slate-400">${escHtml(tr.desc)}</div>
-                  <div class="flex items-center justify-between gap-2 pt-1">
-                    <div class="flex items-center gap-2">
-                      ${pRolls ? pRolls.map((pr, pIdx) => `
-                        <button type="button" onclick="toggleUsePortentDie('${ch.id}', ${pIdx})" class="px-3 py-1.5 rounded-lg border font-extrabold text-sm transition-all ${pr.used ? 'bg-[#14171f] border-slate-700 text-slate-500 line-through' : 'bg-amber-500/20 border-amber-400 text-amber-300 hover:bg-amber-500/30'}" title="Tap to expend or restore this Portent roll">
-                          d20: ${pr.val}
-                        </button>
-                      `).join('') : `<span class="text-xs text-slate-400 italic">Not rolled yet today</span>`}
-                    </div>
-                    <button type="button" onclick="rollPortentDiceForChar('${ch.id}')" class="px-2.5 py-1.5 rounded-lg ddb-btn-primary text-[11px] font-bold">Roll ${tr.max}d20</button>
-                  </div>
-                </div>
+                <button type="button" onclick="activateTrackerOption('${ch.id}', '${tr.key}', ${aIdx})" title="${escHtml(act.desc || tr.desc)}" class="hesavi-tracker-action-btn ${isBuffOn ? 'is-buff-on' : (isRoll ? 'is-roll' : '')}">
+                  ${isRoll && !isBuffOn ? dieIconSvg : ''}<span>${escHtml(act.label)}${isBuffOn ? ' (Active)' : ''}</span>
+                </button>
               `;
-            }
-
-            if (tr.isPool || tr.max > 8) {
-              const pct = Math.max(0, Math.min(100, Math.round((tr.remaining / tr.max) * 100)));
-              return `
-                <div class="ddb-card-alt p-3 space-y-2">
-                  <div class="flex items-center justify-between gap-2">
-                    <div class="min-w-0">
-                      <div class="flex items-center gap-1.5 flex-wrap">
-                        <span class="font-bold text-xs text-white">${escHtml(tr.name)}</span>
-                        ${renderActionTypeBadge(tr.actionType)}
-                        ${rechBadge}
-                      </div>
-                    </div>
-                    <div class="flex items-center gap-1.5 shrink-0">
-                      <span class="text-sm font-extrabold text-amber-400">${tr.remaining} / ${tr.max}</span>
-                      ${tr.isCustom ? `<button type="button" onclick="removeCustomTracker('${ch.id}', ${tr.customIdx})" class="text-rose-400 hover:text-rose-300 text-xs font-bold px-1">&times;</button>` : ''}
-                    </div>
-                  </div>
-                  <div class="w-full h-2 rounded-full bg-[#14171f] overflow-hidden border border-[#2e3543]">
-                    <div class="h-full bg-gradient-to-r from-[#c53131] to-amber-500 transition-all" style="width:${pct}%"></div>
-                  </div>
-                  ${!compactMode ? `<div class="text-[11px] text-slate-400 line-clamp-2">${escHtml(tr.desc)}</div>` : ''}
-                  <div class="flex flex-wrap items-center justify-between gap-1.5 pt-1">
-                    <div class="flex items-center gap-1">
-                      <button type="button" onclick="adjustFeatureUseCount('${ch.id}', '${tr.key}', 1, ${tr.max})" class="px-2 py-1 rounded bg-[#14171f] hover:bg-rose-950 border border-[#323949] text-[11px] font-bold text-rose-300">-1</button>
-                      ${tr.max >= 10 ? `<button type="button" onclick="adjustFeatureUseCount('${ch.id}', '${tr.key}', 5, ${tr.max})" class="px-2 py-1 rounded bg-[#14171f] hover:bg-rose-950 border border-[#323949] text-[11px] font-bold text-rose-300">-5</button>` : ''}
-                      <button type="button" onclick="adjustFeatureUseCount('${ch.id}', '${tr.key}', -1, ${tr.max})" class="px-2 py-1 rounded bg-[#14171f] hover:bg-emerald-950 border border-[#323949] text-[11px] font-bold text-emerald-300">+1</button>
-                      <button type="button" onclick="adjustFeatureUseCount('${ch.id}', '${tr.key}', -${tr.max}, ${tr.max})" class="px-2 py-1 rounded bg-[#14171f] hover:bg-[#232833] border border-[#323949] text-[10px] font-semibold text-slate-300">Reset</button>
-                    </div>
-                    <div class="flex items-center gap-1 flex-wrap justify-end">
-                      ${tr.key === 'paladin-lay-on-hands' ? `<button type="button" onclick="spendLayOnHandsModal('${ch.id}')" class="px-2.5 py-1 rounded ddb-btn-primary text-[11px] font-bold">Lay on Hands (Heal / Cure)</button>` : getTrackerActivationActions(ch, tr).map((act, aIdx) => {
-                        const isBuffOn = Boolean(act.toggleKey && (ch.activeToggles || {})[act.toggleKey]);
-                        return `<button type="button" onclick="activateTrackerOption('${ch.id}', '${tr.key}', ${aIdx})" title="${escHtml(act.desc || tr.desc)}" class="px-2 py-1 rounded-lg border text-[10px] font-bold transition-all ${isBuffOn ? 'bg-emerald-600/25 border-emerald-400 text-emerald-200 shadow' : 'bg-[#232833] hover:bg-[#c53131] border-[#384152] text-amber-300 hover:text-white'}">${escHtml(act.label)}${isBuffOn ? ' (Active)' : ''}</button>`;
-                      }).join('')}
-                    </div>
+            };
+            const renderHead = (tr, rechBadge, countText, isEmpty) => `
+              <div class="hesavi-tracker-head">
+                <div class="min-w-0">
+                  <div class="hesavi-tracker-title">${escHtml(tr.name)}</div>
+                  <div class="hesavi-tracker-meta">
+                    ${renderActionTypeBadge(tr.actionType)}
+                    ${rechBadge}
                   </div>
                 </div>
-              `;
-            }
-
-            const trActions = getTrackerActivationActions(ch, tr);
-            return `
-              <div class="ddb-card-alt p-3 space-y-2 flex flex-col justify-between">
-                <div>
-                  <div class="flex items-center justify-between gap-2">
-                    <div class="flex items-center gap-1.5 flex-wrap min-w-0">
-                      <span class="font-bold text-xs text-white truncate">${escHtml(tr.name)}</span>
-                      ${renderActionTypeBadge(tr.actionType)}
-                      ${rechBadge}
-                    </div>
-                    <div class="flex items-center gap-1.5 shrink-0">
-                      <span class="text-xs font-extrabold ${tr.remaining > 0 ? 'text-amber-400' : 'text-rose-400'}">${tr.remaining}/${tr.max}</span>
-                      ${tr.isCustom ? `<button type="button" onclick="removeCustomTracker('${ch.id}', ${tr.customIdx})" class="text-rose-400 hover:text-rose-300 text-xs font-bold px-1">&times;</button>` : ''}
-                    </div>
-                  </div>
-                  ${!compactMode ? `<div class="text-[11px] text-slate-400 mt-1 line-clamp-2">${escHtml(tr.desc)}</div>` : ''}
-                </div>
-                <div class="flex flex-wrap items-center justify-between gap-2 pt-1.5">
-                  <div class="flex items-center gap-1.5 flex-wrap">
-                    ${Array.from({ length: tr.max }, (_, pIdx) => {
-                      const isSpent = pIdx < tr.used;
-                      return `
-                        <button type="button" onclick="toggleFeatureUsePip('${ch.id}', '${tr.key}', ${pIdx})" class="w-6 h-6 rounded-lg border flex items-center justify-center text-xs font-extrabold transition-all ${isSpent ? 'bg-[#c53131] border-[#ef4444] text-white shadow-inner' : 'bg-[#14171f] border-[#384152] text-slate-400 hover:border-amber-400'}" title="${isSpent ? 'Expended (Tap to restore)' : 'Available (Tap to spend)'}">
-                          ${isSpent ? '×' : '•'}
-                        </button>
-                      `;
-                    }).join('')}
-                  </div>
-                  <div class="flex items-center gap-1.5 flex-wrap justify-end">
-                    ${trActions.map((act, aIdx) => {
-                      const isBuffOn = Boolean(act.toggleKey && (ch.activeToggles || {})[act.toggleKey]);
-                      return `
-                        <button type="button" onclick="activateTrackerOption('${ch.id}', '${tr.key}', ${aIdx})" title="${escHtml(act.desc || tr.desc)}" class="px-2.5 py-1 rounded-lg border text-[11px] font-bold transition-all shrink-0 ${isBuffOn ? 'bg-emerald-600/25 border-emerald-400 text-emerald-200 shadow' : (act.rollDie || tr.rollDie ? 'bg-[#232833] hover:bg-[#c53131] border-[#384152] text-amber-300 hover:text-white' : 'bg-[#232833] hover:bg-[#c53131] border-[#384152] text-slate-200 hover:text-white')}">
-                          ${escHtml(act.label)}${isBuffOn ? ' (Active)' : ''}
-                        </button>
-                      `;
-                    }).join('')}
-                  </div>
+                <div class="hesavi-tracker-count-wrap">
+                  <span class="hesavi-tracker-count${isEmpty ? ' is-empty' : ''}">${countText}</span>
+                  ${tr.isCustom ? `<button type="button" onclick="removeCustomTracker('${ch.id}', ${tr.customIdx})" class="text-rose-400 hover:text-rose-300 text-xs font-bold px-1" aria-label="Delete ${escHtml(tr.name)}">&times;</button>` : ''}
                 </div>
               </div>
             `;
-          }).join('')}
+
+            return trackers.map(tr => {
+              const rechBadge = tr.recharge === 'short'
+                ? renderAbbrTag('SR', 'Short Rest', 'bg-amber-500/20 border-amber-500/40 text-amber-300')
+                : (tr.recharge === 'long'
+                    ? renderAbbrTag('LR', 'Long Rest', 'bg-emerald-500/20 border-emerald-500/40 text-emerald-300')
+                    : renderAbbrTag('DN', 'Dawn Recharge', 'bg-purple-500/20 border-purple-500/40 text-purple-300'));
+
+              if (tr.isPortent) {
+                const pRolls = Array.isArray(ch.portentRolls) && ch.portentRolls.length === tr.max ? ch.portentRolls : null;
+                const pRem = pRolls ? pRolls.filter(r => !r.used).length : 0;
+                return `
+                  <div class="hesavi-tracker-card">
+                    ${renderHead(tr, rechBadge, `${pRem}/${tr.max}`, pRem === 0)}
+                    ${!compactMode && tr.desc ? `<div class="hesavi-tracker-desc line-clamp-2">${escHtml(tr.desc)}</div>` : ''}
+                    <div class="hesavi-tracker-actions">
+                      ${pRolls ? pRolls.map((pr, pIdx) => `
+                        <button type="button" onclick="toggleUsePortentDie('${ch.id}', ${pIdx})" class="hesavi-tracker-die-chip${pr.used ? ' is-spent' : ''}" aria-pressed="${Boolean(pr.used)}" aria-label="Portent d20 ${pr.val} (${pr.used ? 'expended' : 'available'})" title="Tap to expend or restore this Portent roll">
+                          d20: ${pr.val}
+                        </button>
+                      `).join('') : `<span class="hesavi-tracker-desc italic">Not rolled yet today</span>`}
+                      <button type="button" onclick="rollPortentDiceForChar('${ch.id}')" class="hesavi-tracker-action-btn is-roll">${dieIconSvg}<span>Roll ${tr.max}d20</span></button>
+                    </div>
+                  </div>
+                `;
+              }
+
+              if (tr.isPool || tr.max > 8) {
+                const pct = Math.max(0, Math.min(100, Math.round((tr.remaining / tr.max) * 100)));
+                const poolActions = tr.key === 'paladin-lay-on-hands' ? [] : getTrackerActivationActions(ch, tr);
+                const hasFooter = tr.key === 'paladin-lay-on-hands' || poolActions.length > 0;
+                return `
+                  <div class="hesavi-tracker-card">
+                    ${renderHead(tr, rechBadge, `${tr.remaining}/${tr.max}`, tr.remaining === 0)}
+                    <div class="hesavi-tracker-bar" role="progressbar" aria-valuenow="${tr.remaining}" aria-valuemin="0" aria-valuemax="${tr.max}">
+                      <div class="hesavi-tracker-bar-fill" style="width:${pct}%"></div>
+                    </div>
+                    ${!compactMode && tr.desc ? `<div class="hesavi-tracker-desc line-clamp-2">${escHtml(tr.desc)}</div>` : ''}
+                    <div class="hesavi-tracker-steppers">
+                      <button type="button" onclick="adjustFeatureUseCount('${ch.id}', '${tr.key}', 1, ${tr.max})" class="hesavi-tracker-step-btn is-spend">-1</button>
+                      ${tr.max >= 10 ? `<button type="button" onclick="adjustFeatureUseCount('${ch.id}', '${tr.key}', 5, ${tr.max})" class="hesavi-tracker-step-btn is-spend">-5</button>` : ''}
+                      <button type="button" onclick="adjustFeatureUseCount('${ch.id}', '${tr.key}', -1, ${tr.max})" class="hesavi-tracker-step-btn is-restore">+1</button>
+                      <button type="button" onclick="adjustFeatureUseCount('${ch.id}', '${tr.key}', -${tr.max}, ${tr.max})" class="hesavi-tracker-step-btn is-reset">Reset</button>
+                    </div>
+                    ${hasFooter ? `
+                      <div class="hesavi-tracker-actions">
+                        ${tr.key === 'paladin-lay-on-hands'
+                          ? `<button type="button" onclick="spendLayOnHandsModal('${ch.id}')" class="hesavi-tracker-action-btn is-roll">Lay on Hands (Heal / Cure)</button>`
+                          : poolActions.map((act, aIdx) => renderActionBtn(tr, act, aIdx)).join('')}
+                      </div>
+                    ` : ''}
+                  </div>
+                `;
+              }
+
+              const trActions = getTrackerActivationActions(ch, tr);
+              return `
+                <div class="hesavi-tracker-card">
+                  ${renderHead(tr, rechBadge, `${tr.remaining}/${tr.max}`, tr.remaining === 0)}
+                  ${!compactMode && tr.desc ? `<div class="hesavi-tracker-desc line-clamp-2">${escHtml(tr.desc)}</div>` : ''}
+                  <div class="hesavi-tracker-pips">
+                    ${Array.from({ length: tr.max }, (_, pIdx) => {
+                      const isSpent = pIdx < tr.used;
+                      const stateLabel = isSpent ? 'Expended (Tap to restore)' : 'Available (Tap to spend)';
+                      return `
+                        <button type="button" onclick="toggleFeatureUsePip('${ch.id}', '${tr.key}', ${pIdx})" class="hesavi-tracker-pip ${isSpent ? 'is-spent' : 'is-available'}" aria-pressed="${isSpent}" aria-label="${escHtml(tr.name)} charge ${pIdx + 1} of ${tr.max}: ${stateLabel}" title="${stateLabel}">
+                          ${isSpent ? pipSpentSvg : pipAvailSvg}
+                        </button>
+                      `;
+                    }).join('')}
+                  </div>
+                  ${trActions.length > 0 ? `
+                    <div class="hesavi-tracker-actions">
+                      ${trActions.map((act, aIdx) => renderActionBtn(tr, act, aIdx)).join('')}
+                    </div>
+                  ` : ''}
+                </div>
+              `;
+            }).join('');
+          })()}
         </div>
       `}
       </div>
