@@ -591,6 +591,14 @@ test('9. Token-aligned auras (normalization, geometry) and deleteBattlemapTokens
   const delStart = viewSrc.indexOf("querySelector('#vtt-tok-del')");
   const delBlock = viewSrc.slice(delStart, viewSrc.indexOf('function renderChrome', delStart));
   assert.ok(delBlock.includes('removeInitiativeEntry(') && delBlock.includes('removeHiddenMonster('), '#vtt-tok-del must remove unreferenced public/hidden encounter entries');
+  const tokBarStart = viewSrc.indexOf('function renderTokenActionBar(');
+  const tokBarSrc = viewSrc.slice(tokBarStart, viewSrc.indexOf('function renderChrome', tokBarStart));
+  const resolveInitIdx = tokBarSrc.indexOf('const resolveLiveInitId =');
+  const resolveHidIdx = tokBarSrc.indexOf('const resolveHiddenMonId =');
+  const canEditHandlerIdx = tokBarSrc.indexOf('if (canEdit) {', tokBarSrc.indexOf('positionTokenPopover(activeMap);'));
+  assert.ok(resolveInitIdx > 0 && resolveInitIdx < canEditHandlerIdx, 'resolveLiveInitId must be declared outside if (canEdit) so #vtt-tok-del can call it');
+  assert.ok(resolveHidIdx > 0 && resolveHidIdx < canEditHandlerIdx, 'resolveHiddenMonId must be declared outside if (canEdit) so #vtt-tok-del can call it');
+  assert.ok(delBlock.includes('confirmDeleteTokenId') && !delBlock.includes('dataset.confirmArmed'), '#vtt-tok-del must use closure-backed confirmDeleteTokenId instead of DOM dataset');
   assert.ok(viewSrc.includes('id="vtt-btn-init-menu"') && viewSrc.includes('id="vtt-init-dropdown"') && viewSrc.includes('id="vtt-init-menu-start"') && viewSrc.includes('id="vtt-init-menu-end"') && viewSrc.includes('id="vtt-init-menu-sort"'), 'DM header Init dropdown must include Start, End, and Sort controls');
   assert.ok(!viewSrc.includes('id="vtt-banner-start"') && !viewSrc.includes('id="vtt-banner-end"') && !viewSrc.includes('id="vtt-banner-sort"'), 'Start, End, and Sort controls must be removed from initiative banner');
   assert.ok(cssSrc.includes('.hesavi-vtt-init-cap-stack') && cssSrc.includes('.hesavi-init-score:not(.hesavi-init-score-roll)'), 'Banner cap stack and mobile initiative score hide rule must exist');

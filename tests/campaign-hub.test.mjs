@@ -795,10 +795,24 @@ test('11. Party Roster enable/disable, remove, and synced characterSheets LWW + 
   assert.equal(getCampaignCharacterSheet(restored, 'c_a').level, 6);
   assert.equal(getPartyRoster(restored).find((c) => c.id === 'c_a').disabled, true);
 
-  // Removing from roster purges synced sheet
-  removePartyRosterCard(doc, 'c_a');
+  // Removing from roster purges synced sheet, initiative card(s), and public/hidden map tokens
+  const dmOnly = new Y.Doc();
+  upsertInitiativeEntry(doc, { id: 'pc_c_a', charId: 'c_a', name: 'Aria', type: 'pc', init: 14 });
+  upsertInitiativeEntry(doc, { id: 'legacy_aria', name: 'Aria', type: 'pc', init: 12 });
+  upsertInitiativeEntry(doc, { id: 'pc_c_b', charId: 'c_b', name: 'Bram', type: 'pc', init: 18 });
+  doc.getMap('battlemapTokens').set('tok_aria_pub', { id: 'tok_aria_pub', mapId: 'm1', type: 'pc', charId: 'c_a', initId: 'pc_c_a', name: 'Aria' });
+  doc.getMap('battlemapTokens').set('tok_aria_leg', { id: 'tok_aria_leg', mapId: 'm1', type: 'pc', initId: 'legacy_aria', name: 'Aria' });
+  doc.getMap('battlemapTokens').set('tok_bram', { id: 'tok_bram', mapId: 'm1', type: 'pc', charId: 'c_b', initId: 'pc_c_b', name: 'Bram' });
+  dmOnly.getMap('dmHiddenTokens').set('tok_aria_hid', { id: 'tok_aria_hid', mapId: 'm1', type: 'pc', charId: 'c_a', initId: 'pc_c_a', name: 'Aria' });
+
+  removePartyRosterCard(doc, 'c_a', dmOnly);
   assert.equal(getCampaignCharacterSheet(doc, 'c_a'), null, 'Removing from roster must delete synced sheet');
   assert.deepEqual(getPartyRoster(doc).map((c) => c.id), ['c_b']);
+  assert.deepEqual(getInitiativeState(doc).entries.map((e) => e.id), ['pc_c_b'], 'Removing from roster must delete matching PC initiative cards');
+  assert.equal(doc.getMap('battlemapTokens').has('tok_aria_pub'), false, 'Public PC token must be deleted');
+  assert.equal(doc.getMap('battlemapTokens').has('tok_aria_leg'), false, 'Legacy-linked PC token must be deleted');
+  assert.equal(dmOnly.getMap('dmHiddenTokens').has('tok_aria_hid'), false, 'Hidden PC token must be deleted');
+  assert.equal(doc.getMap('battlemapTokens').has('tok_bram'), true, 'Unrelated PC token must remain');
 });
 
 test('12. Initiative rolls from PC sheets and hidden monster statblocks update existing entries instead of adding duplicate NPCs', () => {

@@ -175,6 +175,8 @@ export function mountBattlemapView(container, initialSess, app) {
   };
 
   let clearInitTimer = null;
+  let confirmDeleteTokenId = null;
+  let confirmDeleteTokenTimer = null;
   const cam = { x: 0, y: 0, zoom: 1, initializedForMapId: '' };
   const imgCache = new Map();
   const avatarImgCache = new Map();
@@ -2736,7 +2738,7 @@ export function mountBattlemapView(container, initialSess, app) {
                 <option value="${dmCtrlVal}" ${curCtrlVal === dmCtrlVal ? 'selected' : ''}>DM</option>
                 ${controllerOpts.map((c) => `<option value="${esc(c.id)}" ${curCtrlVal === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}
               </select>
-              <button type="button" id="vtt-tok-del" class="hesavi-vtt-tok-icon-btn bg-rose-950/70 border-rose-500/40 text-rose-200 ml-auto" aria-label="Delete token" title="Delete token">${iconTrash}</button>
+              <button type="button" id="vtt-tok-del" class="hesavi-vtt-tok-icon-btn ${confirmDeleteTokenId === tok.id ? 'bg-rose-600 border-rose-400 text-white' : 'bg-rose-950/70 border-rose-500/40 text-rose-200'} ml-auto" aria-label="${confirmDeleteTokenId === tok.id ? 'Confirm delete token' : 'Delete token'}" title="Delete token">${confirmDeleteTokenId === tok.id ? 'Confirm?' : iconTrash}</button>
             ` : ''}
           </div>
         ` : ''}
@@ -2866,16 +2868,20 @@ export function mountBattlemapView(container, initialSess, app) {
       });
     }
     positionTokenPopover(activeMap);
+    if (confirmDeleteTokenId && confirmDeleteTokenId !== tok.id) {
+      clearTimeout(confirmDeleteTokenTimer);
+      confirmDeleteTokenId = null;
+    }
+    const resolveLiveInitId = () => resolveTokenInitId(tok, getInitiativeState(sess.sharedDoc).entries);
+    const resolveHiddenMonId = () => {
+      if (!effDM || !tok.initId) return '';
+      const hiddenMap = sess.dmOnlyDoc && sess.dmOnlyDoc.getMap('hiddenMonsters');
+      if (!hiddenMap) return '';
+      if (hiddenMap.has(tok.initId)) return tok.initId;
+      const stripped = tok.initId.replace(/^npc_/, '');
+      return hiddenMap.has(stripped) ? stripped : '';
+    };
     if (canEdit) {
-      const resolveLiveInitId = () => resolveTokenInitId(tok, getInitiativeState(sess.sharedDoc).entries);
-      const resolveHiddenMonId = () => {
-        if (!effDM || !tok.initId) return '';
-        const hiddenMap = sess.dmOnlyDoc && sess.dmOnlyDoc.getMap('hiddenMonsters');
-        if (!hiddenMap) return '';
-        if (hiddenMap.has(tok.initId)) return tok.initId;
-        const stripped = tok.initId.replace(/^npc_/, '');
-        return hiddenMap.has(stripped) ? stripped : '';
-      };
       tokenBarEl.querySelector('#vtt-tok-name-input')?.addEventListener('change', (ev) => {
         const nextName = String(ev.target.value || '').trim().slice(0, 60);
         if (!nextName) return;
@@ -2959,20 +2965,21 @@ export function mountBattlemapView(container, initialSess, app) {
         else syncHideTokenAndInit(tok);
         renderChrome(); scheduleDraw();
       });
-      tokenBarEl.querySelector('#vtt-tok-del')?.addEventListener('click', (ev) => {
-        const btn = ev.currentTarget;
-        if (btn && btn.dataset.confirmArmed !== '1') {
-          const orig = btn.innerHTML;
-          btn.dataset.confirmArmed = '1';
-          btn.textContent = 'Confirm?';
-          setTimeout(() => {
-            if (btn.dataset.confirmArmed === '1') {
-              delete btn.dataset.confirmArmed;
-              btn.innerHTML = orig;
+      tokenBarEl.querySelector('#vtt-tok-del')?.addEventListener('click', () => {
+        if (confirmDeleteTokenId !== tok.id) {
+          confirmDeleteTokenId = tok.id;
+          clearTimeout(confirmDeleteTokenTimer);
+          confirmDeleteTokenTimer = setTimeout(() => {
+            if (confirmDeleteTokenId === tok.id) {
+              confirmDeleteTokenId = null;
+              if (!destroyed) renderTokenActionBar(getActiveMap());
             }
           }, 3500);
+          renderTokenActionBar(activeMap);
           return;
         }
+        clearTimeout(confirmDeleteTokenTimer);
+        confirmDeleteTokenId = null;
         const resolvedInitId = resolveLiveInitId();
         const hidId = resolveHiddenMonId();
         const deletedCharId = tok.charId || '';
@@ -3140,6 +3147,7 @@ export function mountBattlemapView(container, initialSess, app) {
       destroyed = true;
       if (typeof document !== 'undefined' && document.body) document.body.classList.remove('in-vtt-maps');
       clearTimeout(clearInitTimer);
+      clearTimeout(confirmDeleteTokenTimer);
       unsubEphemeral();
       unsubBlobs();
       document.removeEventListener('keydown', onKeyDown);

@@ -1,5 +1,5 @@
 import { decodeSnapshotBytes, encodeSnapshotBytes } from '../../sync/snapshot-file.js';
-import { exportBattlemapSnapshotData, importBattlemapSnapshotData } from '../battlemap/battlemap-model.js';
+import { deleteBattlemapTokensByInitId, exportBattlemapSnapshotData, importBattlemapSnapshotData } from '../battlemap/battlemap-model.js';
 
 export const MAX_DICE_FEED = 50;
 export const MAX_ROSTER_AVATAR_BYTES = 45000;
@@ -179,12 +179,38 @@ export function updatePartyRosterHp(sharedDoc, charId, delta) {
   return updated;
 }
 
-export function removePartyRosterCard(sharedDoc, charId) {
+export function removePartyRosterCard(sharedDoc, charId, dmOnlyDoc = null) {
   if (!sharedDoc || !charId) return;
   const id = String(charId);
+  const roster = sharedDoc.getMap('roster');
+  const existingCard = roster.get(id);
+  const cardName = existingCard && existingCard.name ? String(existingCard.name).trim().toLowerCase() : '';
+  const removedInitIds = new Set([`pc_${id}`]);
   sharedDoc.transact(() => {
-    sharedDoc.getMap('roster').delete(id);
+    roster.delete(id);
     sharedDoc.getMap('characterSheets').delete(id);
+    const initMap = sharedDoc.getMap('initiative');
+    const cur = getInitiativeState(sharedDoc);
+    const activeId = cur.entries[cur.activeIndex] ? cur.entries[cur.activeIndex].id : null;
+    const nextEntries = cur.entries.filter((e) => {
+      if (!e) return false;
+      const matchChar = Boolean(e.charId && String(e.charId) === id);
+      const matchPcId = e.id === `pc_${id}`;
+      const matchName = Boolean(cardName && e.type === 'pc' && !e.charId && String(e.name || '').trim().toLowerCase() === cardName);
+      if (matchChar || matchPcId || matchName) {
+        if (e.id) removedInitIds.add(String(e.id));
+        return false;
+      }
+      return true;
+    });
+    if (nextEntries.length !== cur.entries.length) {
+      const nextIdx = activeId ? Math.max(0, nextEntries.findIndex((e) => e.id === activeId)) : 0;
+      initMap.set('entries', nextEntries);
+      initMap.set('activeIndex', nextIdx);
+    }
+    removedInitIds.forEach((initId) => {
+      deleteBattlemapTokensByInitId(sharedDoc, dmOnlyDoc, initId, { charId: id });
+    });
     sharedDoc.getMap('meta').set('updatedAt', Date.now());
   });
 }

@@ -926,7 +926,7 @@ function bindActiveEvents(root, sess, app) {
       }
       const charId = btn.getAttribute('data-roster-remove');
       if (!charId) return;
-      removePartyRosterCard(sess.sharedDoc, charId);
+      removePartyRosterCard(sess.sharedDoc, charId, sess.dmOnlyDoc);
       if (sess.record.linkedCharId === charId) setLinkedCharacter('', app);
       app.showStatusToast('Removed from Party Roster.');
       renderCampaignRoot(root, app);
