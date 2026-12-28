@@ -1818,65 +1818,83 @@
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      min-width: 1.5rem;
-      height: 1.5rem;
-      padding: 0 0.25rem;
-      border-radius: 0.375rem;
+      width: var(--tok-h, 2.25rem);
+      min-width: var(--tok-h, 2.25rem);
+      height: var(--tok-h, 2.25rem);
+      padding: 0;
+      border-radius: var(--tok-radius, 0.45rem);
       border: 1px solid var(--ddb-border);
-      background: var(--ddb-card-alt);
-      font-size: 0.6875rem;
+      background-color: var(--ddb-card-alt);
+      color: var(--ddb-text);
+      font-size: var(--tok-font, 1rem);
       font-weight: 700;
+      line-height: 1;
       flex-shrink: 0;
-      transition: border-color 120ms ease, background-color 120ms ease;
+      transition: border-color 120ms ease, background-color 120ms ease, color 120ms ease;
     }
     .hesavi-vtt-tok-icon-btn:hover {
       border-color: var(--ddb-gold);
-      background: var(--ddb-card);
+      background-color: var(--ddb-card);
+    }
+    .hesavi-vtt-tok-icon-btn svg {
+      width: 1rem;
+      height: 1rem;
+      flex-shrink: 0;
+    }
+    .hesavi-vtt-tok-icon-btn.is-confirming {
+      width: auto;
+      padding: 0 0.6rem;
+      font-size: 0.875rem;
+      background-color: #e11d48;
+      border-color: #fb7185;
+      color: #ffffff;
     }
     .hesavi-vtt-cond-chip {
       display: inline-flex;
       align-items: center;
-      gap: 0.2rem;
-      padding: 0.1rem 0.4rem;
+      gap: 0.25rem;
+      padding: 0.2rem 0.5rem;
       border-radius: 9999px;
-      background: rgba(244, 63, 94, 0.18);
-      border: 1px solid rgba(244, 63, 94, 0.5);
+      background-color: rgba(244, 63, 94, 0.16);
+      border: 1px solid rgba(244, 63, 94, 0.48);
       color: #fecdd3;
-      font-size: 0.65rem;
+      font-size: 0.8125rem;
       font-weight: 700;
-      line-height: 1.25;
+      line-height: 1.2;
       cursor: pointer;
     }
     .hesavi-vtt-cond-chip:hover {
-      background: rgba(244, 63, 94, 0.3);
+      background-color: rgba(244, 63, 94, 0.28);
     }
     .hesavi-vtt-aura-chip {
       display: inline-flex;
       align-items: center;
-      gap: 0.22rem;
-      padding: 0.1rem 0.4rem;
+      gap: 0.25rem;
+      padding: 0.2rem 0.5rem;
       border-radius: 9999px;
-      background: rgba(15, 18, 24, 0.9);
+      background-color: var(--ddb-input-bg);
       border: 1px solid var(--ddb-border);
-      color: #e2e8f0;
-      font-size: 0.65rem;
+      color: var(--ddb-text);
+      font-size: 0.8125rem;
       font-weight: 700;
-      line-height: 1.25;
+      line-height: 1.2;
       cursor: pointer;
     }
     .hesavi-vtt-aura-chip:hover {
       border-color: var(--ddb-gold);
     }
+    html.theme-light .hesavi-vtt-cond-chip {
+      color: #9f1239;
+    }
     .hesavi-vtt-aura-panel {
       width: 100%;
-      margin-top: 0.15rem;
-      padding: 0.35rem 0.4rem;
-      border-radius: 0.5rem;
-      background: #0f1218;
-      border: 1px solid #2e3543;
+      padding: var(--tok-pad, 0.5rem);
+      border-radius: var(--tok-radius, 0.45rem);
+      background-color: var(--ddb-input-bg);
+      border: 1px solid var(--ddb-border);
       display: flex;
       flex-direction: column;
-      gap: 0.35rem;
+      gap: var(--tok-gap, 0.375rem);
     }
     .hesavi-vtt-ruler-option {
       width: 100%;
@@ -2314,41 +2332,256 @@
       top: 9.95rem;
     }
     .hesavi-vtt-token-popover {
+      --tok-h: 2.25rem;
+      --tok-font: 1rem;
+      --tok-meta-font: 0.875rem;
+      --tok-gap: 0.375rem;
+      --tok-pad: 0.5rem;
+      --tok-radius: 0.45rem;
       position: absolute;
       z-index: 18;
-      width: min(16.75rem, calc(100% - 1rem));
-      padding: 0.4rem 0.45rem;
-      border-radius: 0.65rem;
-      background: color-mix(in srgb, var(--ddb-header-bg) 96%, transparent);
+      width: min(21.5rem, calc(100% - 1rem));
+      padding: var(--tok-pad);
+      border-radius: 0.7rem;
+      background-color: color-mix(in srgb, var(--ddb-header-bg) 97%, transparent);
       border: 1px solid var(--ddb-border);
-      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.58);
+      box-shadow: 0 14px 34px rgba(0, 0, 0, 0.58);
       backdrop-filter: blur(8px);
+    }
+    .hesavi-vtt-tok-body {
+      display: flex;
+      flex-direction: column;
+      gap: var(--tok-gap);
+      font-size: var(--tok-meta-font);
+      color: var(--ddb-text);
+    }
+    .hesavi-vtt-tok-row {
+      display: flex;
+      align-items: center;
+      gap: var(--tok-gap);
+      min-width: 0;
+    }
+    .hesavi-vtt-tok-divider {
+      padding-top: var(--tok-gap);
+      border-top: 1px solid color-mix(in srgb, var(--ddb-border) 65%, transparent);
+    }
+    .hesavi-vtt-tok-dot {
+      width: 0.625rem;
+      height: 0.625rem;
+      border-radius: 9999px;
+      flex-shrink: 0;
+    }
+    .hesavi-vtt-tok-name-static {
+      flex: 1 1 auto;
+      min-width: 0;
+      font-size: var(--tok-font);
+      font-weight: 800;
+      line-height: 1.25;
+      color: var(--ddb-text);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .hesavi-vtt-tok-input,
+    .hesavi-vtt-tok-select,
+    .hesavi-vtt-tok-btn,
+    .hesavi-vtt-tok-dropdown {
+      height: var(--tok-h);
+      min-height: var(--tok-h);
+      padding: 0 0.5rem;
+      border-radius: var(--tok-radius);
+      background-color: var(--ddb-input-bg);
+      border: 1px solid var(--ddb-border);
+      color: var(--ddb-text);
+      font-size: var(--tok-font);
+      font-weight: 700;
+      line-height: 1.2;
+      transition: border-color 120ms ease, background-color 120ms ease, color 120ms ease;
+    }
+    .hesavi-vtt-tok-input:focus,
+    .hesavi-vtt-tok-select:focus,
+    .hesavi-vtt-tok-dropdown:focus-visible {
+      outline: none;
+      border-color: var(--ddb-gold);
+    }
+    .hesavi-vtt-tok-btn,
+    .hesavi-vtt-tok-dropdown {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 0.25rem;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .hesavi-vtt-tok-btn {
+      background-color: var(--ddb-card-alt);
+    }
+    .hesavi-vtt-tok-btn:hover,
+    .hesavi-vtt-tok-dropdown:hover,
+    .hesavi-vtt-tok-dropdown.is-open {
+      border-color: var(--ddb-gold);
+      color: var(--ddb-gold);
+    }
+    .hesavi-vtt-tok-btn.is-active {
+      background-color: color-mix(in srgb, var(--ddb-gold) 18%, var(--ddb-card-alt));
+      border-color: var(--ddb-gold);
+      color: var(--ddb-gold);
+    }
+    .hesavi-vtt-tok-btn.is-primary {
+      background-color: var(--ddb-red);
+      border-color: var(--ddb-red);
+      color: var(--ddb-accent-ink);
+    }
+    .hesavi-vtt-tok-btn.is-primary:hover {
+      background-color: var(--ddb-red-hover);
+      color: var(--ddb-accent-ink);
+    }
+    .hesavi-vtt-tok-select {
+      min-width: 0;
+      cursor: pointer;
+    }
+    .hesavi-vtt-tok-hp-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.25rem;
+      flex-shrink: 0;
+    }
+    .hesavi-vtt-tok-hp-input {
+      width: 3.625rem;
+      padding: 0 0.25rem;
+      text-align: center;
+      font-variant-numeric: tabular-nums;
+      -moz-appearance: textfield;
+    }
+    .hesavi-vtt-tok-hp-input::-webkit-outer-spin-button,
+    .hesavi-vtt-tok-hp-input::-webkit-inner-spin-button {
+      -webkit-appearance: none;
+      margin: 0;
+    }
+    .hesavi-vtt-tok-hp-input.is-cur {
+      color: #34d399;
+    }
+    .hesavi-vtt-tok-hp-input.is-cur:focus,
+    .hesavi-vtt-tok-hp-input.is-max:focus {
+      border-color: #34d399;
+    }
+    html.theme-light .hesavi-vtt-tok-hp-input.is-cur {
+      color: #065f46;
+    }
+    .hesavi-vtt-tok-meta-lbl {
+      font-size: var(--tok-meta-font);
+      font-weight: 800;
+      letter-spacing: 0.02em;
+      color: var(--ddb-text-muted);
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .hesavi-vtt-tok-ac {
+      margin-left: auto;
+      font-size: var(--tok-meta-font);
+      font-weight: 800;
+      color: var(--ddb-gold);
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .hesavi-vtt-tok-status {
+      font-size: var(--tok-meta-font);
+      font-weight: 800;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .hesavi-vtt-tok-badge {
+      height: 1.5rem;
+      padding: 0 0.4rem;
+      border-radius: 0.35rem;
+      background-color: rgba(245, 158, 11, 0.18);
+      border: 1px solid rgba(245, 158, 11, 0.45);
+      color: #fcd34d;
+      font-size: 0.75rem;
+      font-weight: 800;
+      line-height: 1;
+      text-transform: uppercase;
+      display: inline-flex;
+      align-items: center;
+      flex-shrink: 0;
+    }
+    html.theme-light .hesavi-vtt-tok-badge {
+      color: #92400e;
+    }
+    .hesavi-vtt-tok-select-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      gap: var(--tok-gap);
+      width: 100%;
+    }
+    .hesavi-vtt-tok-chips {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.3rem;
+    }
+    .hesavi-vtt-tok-swatch {
+      width: 1.375rem;
+      height: 1.375rem;
+      border-radius: 9999px;
+      border: 1.5px solid rgba(0, 0, 0, 0.35);
+      flex-shrink: 0;
+      cursor: pointer;
+    }
+    .hesavi-vtt-tok-swatch.is-active {
+      border-color: var(--ddb-text);
+      transform: scale(1.12);
+    }
+    .hesavi-vtt-tok-icon-btn.is-del:not(.is-confirming) {
+      background-color: rgba(244, 63, 94, 0.14);
+      border-color: rgba(244, 63, 94, 0.45);
+      color: #fda4af;
+    }
+    .hesavi-vtt-tok-icon-btn.is-del:not(.is-confirming):hover {
+      background-color: rgba(244, 63, 94, 0.28);
+      border-color: #fb7185;
+    }
+    html.theme-light .hesavi-vtt-tok-icon-btn.is-del:not(.is-confirming) {
+      color: #9f1239;
+    }
+    .hesavi-vtt-tok-icon-btn {
+      cursor: pointer;
+    }
+    .hesavi-vtt-tok-row-wrap {
+      flex-wrap: wrap;
+      row-gap: 0.25rem;
+    }
+    .hesavi-vtt-tok-icon-btn.is-sheet { color: var(--ddb-gold); }
+    .hesavi-vtt-tok-icon-btn.is-stat { color: #38bdf8; }
+    .hesavi-vtt-tok-icon-btn.is-vis { color: var(--ddb-gold); }
+    html.theme-light .hesavi-vtt-tok-icon-btn.is-stat { color: #075985; }
+    .hesavi-vtt-token-popover .hesavi-vtt-tok-size-btn {
+      padding: 0 0.5rem;
+      font-variant-numeric: tabular-nums;
+      flex-shrink: 0;
+    }
+    .hesavi-vtt-token-popover #vtt-tok-controller {
+      flex: 1 1 auto;
+      min-width: 0;
+      color: #7dd3fc;
+    }
+    html.theme-light .hesavi-vtt-token-popover #vtt-tok-controller {
+      color: #075985;
+    }
+    .hesavi-vtt-token-popover #vtt-tok-cond-add {
+      width: 100%;
+      min-width: 0;
+      text-align: left;
+    }
+    .hesavi-vtt-token-popover #vtt-tok-aura-toggle {
+      width: 100%;
+      min-width: 0;
     }
     .hesavi-vtt-token-popover select,
     .hesavi-vtt-token-popover input[type="text"],
     .hesavi-vtt-token-popover input[type="number"] {
-      min-height: 0;
-    }
-    .hesavi-vtt-tok-dropdown {
-      height: 1.5rem;
-      min-height: 1.5rem;
-      padding: 0 0.4rem;
-      border-radius: 0.375rem;
-      background-color: #0f1218;
-      border: 1px solid #323949;
-      color: #cbd5e1;
-      font-size: 0.65rem;
-      font-weight: 700;
-      line-height: 1;
-      display: inline-flex;
-      align-items: center;
-      gap: 0.2rem;
-      cursor: pointer;
-    }
-    .hesavi-vtt-tok-dropdown:hover,
-    .hesavi-vtt-tok-dropdown.is-open {
-      border-color: var(--ddb-gold);
-      color: #fcd34d;
+      font-size: var(--tok-font);
+      min-height: var(--tok-h);
     }
     .hesavi-vtt-init-banner.hidden,
     .hesavi-vtt-init-toggle-pill.hidden,
@@ -2417,7 +2650,6 @@
     }
     @media (max-width: 639px) {
       .hesavi-vtt-token-popover {
-        width: min(19.5rem, calc(100% - 1rem));
         max-height: 55%;
         overflow-y: auto;
       }
@@ -3531,12 +3763,6 @@
     :is(#sheet-edit-modal-root, #sourcebooks-modal-root, #search-side-panel-root, #campaign-side-panel-root, #wing-left-root, #wing-right-root) :is(.text-slate-300, .text-slate-400) {
       color: var(--ddb-text-muted);
     }
-    .hesavi-vtt-aura-panel,
-    .hesavi-vtt-tok-dropdown {
-      background-color: var(--ddb-input-bg);
-      border-color: var(--ddb-border);
-      color: var(--ddb-text);
-    }
     .hesavi-vtt-init-cap-btn {
       background: var(--ddb-card-alt);
       border-color: var(--ddb-border);
@@ -3606,10 +3832,6 @@
 
     /* Coarse Pointer / Touch Target Ergonomics on Phones & Tablets */
     @media (pointer: coarse) {
-      .hesavi-vtt-tok-icon-btn {
-        min-width: 2.25rem;
-        height: 2.25rem;
-      }
       .hesavi-vtt-tool-btn {
         height: 2.5rem;
         padding: 0 0.7rem;

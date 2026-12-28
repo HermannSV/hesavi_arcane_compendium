@@ -343,10 +343,18 @@ test('6. VTT .hidden cascade fix, BG3 Initiative banner, Encounter split, mobile
   assert.ok(!viewSrc.includes('id="vtt-init-form"'), 'Custom encounter form row must be removed');
   assert.ok(!viewSrc.includes('id="vtt-init-fab"'), 'Legacy #vtt-init-fab must be removed');
   assert.ok(!viewSrc.includes('vtt-mobile-tabs'), 'Legacy #vtt-mobile-tabs must be removed');
-  assert.ok(viewSrc.includes('data-vtt-tok-hp-delta'), 'Quick -5/-1/+1/+5 token HP delta steppers should exist');
+  assert.ok(!viewSrc.includes('data-vtt-tok-hp-delta'), 'Quick -5/-1/+1/+5 token HP delta buttons must be removed');
   assert.ok(viewSrc.includes('id="vtt-btn-dm-mobile"'), 'Mobile DM Tools button should exist');
   assert.ok(!viewSrc.includes('vtt-dice-panel'), 'Redundant #vtt-dice-panel must be removed');
   assert.ok(!viewSrc.includes('vtt-mobile-tab-dice'), 'Redundant #vtt-mobile-tab-dice must be removed');
+  assert.ok(css.includes('--tok-h: 2.25rem;') && css.includes('--tok-font: 1rem;'), 'Option B token popover CSS variables must be defined');
+  const tokBarFnStart = viewSrc.indexOf('function renderTokenActionBar');
+  const tokBarFnEnd = viewSrc.indexOf('const applyConditions =', tokBarFnStart);
+  const tokBarMarkup = viewSrc.slice(tokBarFnStart, tokBarFnEnd);
+  assert.ok(tokBarMarkup.includes('inputmode="numeric"'), 'HP inputs must use inputmode="numeric"');
+  assert.ok(tokBarMarkup.includes('hesavi-vtt-tok-input') && tokBarMarkup.includes('hesavi-vtt-tok-btn') && tokBarMarkup.includes('hesavi-vtt-tok-select-grid'), 'Token popover must use standardized Option B classes');
+  assert.ok(!tokBarMarkup.includes('max-width:5.5rem'), 'Controller select must not have inline max-width:5.5rem');
+  assert.ok(!/text-\[(?:9|10)px\]/.test(tokBarMarkup), 'Token popover must not use text-[9px] or text-[10px]');
 
   assert.ok(!/\btop-2\b/.test(viewSrc), 'battlemap-view.js must not use uncompiled top-2');
   assert.ok(!/\bbottom-2\b/.test(viewSrc), 'battlemap-view.js must not use uncompiled bottom-2');
@@ -587,8 +595,8 @@ test('9. Token-aligned auras (normalization, geometry) and deleteBattlemapTokens
   assert.ok(viewSrc.includes('id="vtt-tok-aura-toggle"') && viewSrc.includes('id="vtt-tok-aura-radius"') && viewSrc.includes('id="vtt-tok-aura-confirm"'), 'Token popover must include Aura dropdown controls');
   assert.ok(viewSrc.includes('function syncManualTokenToEncounter(') && viewSrc.includes('deleteBattlemapTokensByInitId('), 'battlemap-view.js must wire encounter add/remove sync');
   assert.ok(viewSrc.includes('data-banner-roll=') && cssSrc.includes('.hesavi-init-score-roll'), 'Unrolled banner cards must offer clickable initiative roll button');
-  assert.ok(viewSrc.includes('id="vtt-tok-cond-add" aria-label="Add condition" class="hesavi-vtt-tok-dropdown"') && viewSrc.includes('id="vtt-tok-aura-toggle" class="hesavi-vtt-tok-dropdown'), '+ Cond and + Aura must share hesavi-vtt-tok-dropdown sizing');
-  assert.ok(cssSrc.includes('.hesavi-vtt-token-popover select,') && cssSrc.includes('min-height: 0;'), 'Token popover must override global select/input min-height');
+  assert.ok(viewSrc.includes('id="vtt-tok-cond-add" aria-label="Add condition" class="hesavi-vtt-tok-select"') && viewSrc.includes('id="vtt-tok-aura-toggle" class="hesavi-vtt-tok-dropdown'), '+ Cond and + Aura must share standardized Option B controls');
+  assert.ok(cssSrc.includes('.hesavi-vtt-token-popover select,') && cssSrc.includes('min-height: var(--tok-h);'), 'Token popover must enforce standardized --tok-h min-height');
   const delStart = viewSrc.indexOf("querySelector('#vtt-tok-del')");
   const delBlock = viewSrc.slice(delStart, viewSrc.indexOf('function renderChrome', delStart));
   assert.ok(delBlock.includes('removeInitiativeEntry(') && delBlock.includes('removeHiddenMonster('), '#vtt-tok-del must remove unreferenced public/hidden encounter entries');
