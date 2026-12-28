@@ -350,9 +350,15 @@ function renderOverviewSubTab(sess, isDM, app) {
               const passPerc = c.passivePerception !== undefined ? c.passivePerception : '—';
               const passInv = c.passiveInvestigation !== undefined ? c.passiveInvestigation : '—';
               const passIns = c.passiveInsight !== undefined ? c.passiveInsight : '—';
+              const classLine = classFormatted ? esc(classFormatted).replace(/•/g, '<span class="hesavi-roster-dot">&bull;</span>') : '';
+              const metaSubParts = [];
+              if (c.raceName) metaSubParts.push(esc(c.raceName));
+              if (c.playerName) metaSubParts.push(`<span class="text-slate-400">${esc(c.playerName)}</span>`);
               const exhSegs = [1, 2, 3, 4, 5, 6].map((n) => `<span class="hesavi-roster-exh-seg ${n <= exhLvl ? (exhLvl >= 4 ? 'is-crit' : 'is-on') : ''}"></span>`).join('');
+              const hasConds = Array.isArray(c.conditions) && c.conditions.length > 0;
+              const hasFooter = sensesList.length > 0 || hasConds || isDM;
               return `
-                <article ${openAttr} class="hesavi-roster-tile hesavi-roster-card ${canOpenSheet ? 'is-clickable' : ''}" ${isDisabled ? 'style="opacity:0.58"' : ''}>
+                <article ${openAttr} class="hesavi-roster-tile hesavi-roster-card ${canOpenSheet ? 'is-clickable' : ''} ${isDisabled ? 'is-disabled' : ''}">
                   <div class="hesavi-roster-card-top">
                     <div class="hesavi-roster-card-id">
                       ${av
@@ -360,60 +366,59 @@ function renderOverviewSubTab(sess, isDM, app) {
                         : `<div class="hesavi-roster-avatar hesavi-roster-avatar-fallback">${esc(String(c.name || '?').slice(0, 2).toUpperCase())}</div>`
                       }
                       <div class="min-w-0 flex-1">
-                        <div class="flex items-center gap-1.5 min-w-0">
-                          <span class="text-sm font-extrabold text-white truncate">${esc(c.name)}</span>
-                          ${c.inspiration ? '<span class="text-amber-300 text-xs shrink-0" title="Heroic Inspiration">&#9733;</span>' : ''}
-                          ${isDisabled ? '<span class="px-1.5 py-0.5 rounded bg-amber-950/70 border border-amber-500/40 text-xs font-bold text-amber-300 shrink-0">Inactive</span>' : ''}
+                        <div class="flex items-center gap-1 min-w-0">
+                          <span class="hesavi-roster-name truncate">${esc(c.name)}</span>
+                          ${c.inspiration ? '<span class="text-amber-300 text-xs shrink-0" title="Heroic Inspiration" aria-label="Has Inspiration">&#9733;</span>' : ''}
+                          ${isDisabled ? '<span class="hesavi-roster-inactive">Off</span>' : ''}
                         </div>
-                        <div class="text-xs text-slate-300 truncate leading-snug">
-                          <span class="font-bold text-amber-400 ui-num">Lvl ${c.level}</span>${c.raceName ? ` <span class="text-slate-500">|</span> ${esc(c.raceName)}` : ''}
+                        <div class="hesavi-roster-meta truncate">
+                          <span class="font-bold text-amber-400 ui-num">L${c.level}</span>${metaSubParts.length ? ` <span class="hesavi-roster-sep">|</span> ${metaSubParts.join(' <span class="hesavi-roster-sep">&middot;</span> ')}` : ''}
                         </div>
-                        ${classFormatted ? `<div class="text-xs text-slate-300 truncate leading-snug">${esc(classFormatted).replace(/•/g, '<span class="hesavi-roster-dot">&bull;</span>')}</div>` : ''}
-                        ${c.playerName ? `<div class="text-xs text-slate-400 truncate leading-snug">Player: ${esc(c.playerName)}</div>` : ''}
+                        ${classLine ? `<div class="hesavi-roster-class truncate">${classLine}</div>` : ''}
                       </div>
                     </div>
                     <div class="hesavi-roster-vitals-col">
-                      <div class="hesavi-roster-hp-pill ${hpToneClass}">
-                        <div class="text-sm font-extrabold ui-num leading-none"><span class="${hpNumClass}">${curHp}</span><span class="text-slate-400">/${maxHp}</span>${c.tempHp > 0 ? `<span class="text-sky-300 text-xs"> +${c.tempHp}</span>` : ''}</div>
-                        <div class="hesavi-roster-micro-lbl">Hit Points</div>
+                      <div class="hesavi-roster-hp-pill ${hpToneClass}" title="Hit Points: ${curHp} of ${maxHp}${c.tempHp > 0 ? ` (+${c.tempHp} temp)` : ''}">
+                        <div class="hesavi-roster-hp-val ui-num"><span class="${hpNumClass}">${curHp}</span><span class="text-slate-400">/${maxHp}</span>${c.tempHp > 0 ? `<span class="text-sky-300">+${c.tempHp}</span>` : ''}</div>
+                        <div class="hesavi-roster-hp-bar"><div class="hesavi-roster-hp-bar-fill ${hpToneClass}" style="width:${pct}%"></div></div>
                       </div>
-                      <div class="hesavi-roster-exh" title="${exhLvl > 0 ? `Exhaustion Level ${exhLvl}` : 'No Exhaustion'}">
+                      <div class="hesavi-roster-exh" title="${exhLvl > 0 ? `Exhaustion Level ${exhLvl}/6` : 'No Exhaustion (0/6)'}">
                         <div class="hesavi-roster-exh-track">${exhSegs}</div>
-                        <span class="hesavi-roster-micro-lbl ${exhLvl > 0 ? 'text-rose-300' : ''}">Exhaustion${exhLvl > 0 ? ` ${exhLvl}` : ''}</span>
+                        ${exhLvl > 0 ? `<span class="hesavi-roster-exh-lbl">EXH ${exhLvl}</span>` : ''}
                       </div>
                     </div>
                   </div>
 
                   <div class="hesavi-roster-stats-row">
-                    <div class="hesavi-roster-stat-cell">
+                    <div class="hesavi-roster-stat-cell" title="Passive Perception">
                       <span class="hesavi-roster-stat-val ui-num">${passPerc}</span>
-                      <span class="hesavi-roster-stat-lbl">Passive<br/>Perception</span>
+                      <span class="hesavi-roster-stat-lbl" aria-label="Passive Perception">PERC</span>
                     </div>
-                    <div class="hesavi-roster-stat-cell">
+                    <div class="hesavi-roster-stat-cell" title="Passive Investigation">
                       <span class="hesavi-roster-stat-val ui-num">${passInv}</span>
-                      <span class="hesavi-roster-stat-lbl">Passive<br/>Investigation</span>
+                      <span class="hesavi-roster-stat-lbl" aria-label="Passive Investigation">INV</span>
                     </div>
-                    <div class="hesavi-roster-stat-cell">
+                    <div class="hesavi-roster-stat-cell" title="Passive Insight">
                       <span class="hesavi-roster-stat-val ui-num">${passIns}</span>
-                      <span class="hesavi-roster-stat-lbl">Passive<br/>Insight</span>
+                      <span class="hesavi-roster-stat-lbl" aria-label="Passive Insight">INS</span>
                     </div>
-                    <div class="hesavi-roster-stat-cell">
+                    <div class="hesavi-roster-stat-cell" title="Armor Class">
                       <span class="hesavi-roster-stat-val ui-num">${c.ac}</span>
-                      <span class="hesavi-roster-stat-lbl">Armor<br/>Class</span>
+                      <span class="hesavi-roster-stat-lbl" aria-label="Armor Class">AC</span>
                     </div>
                   </div>
 
-                  ${(sensesList.length > 0 || (Array.isArray(c.conditions) && c.conditions.length > 0) || isDM) ? `
+                  ${hasFooter ? `
                     <div class="hesavi-roster-footer">
-                      ${sensesList.length > 0 ? `<div class="text-xs text-slate-300 truncate">${esc(sensesList.join(' • '))}</div>` : ''}
-                      ${Array.isArray(c.conditions) && c.conditions.length > 0 ? `
-                        <div class="flex flex-wrap gap-1">${c.conditions.map((cond) => `<span class="px-1.5 py-0.5 rounded bg-rose-950/70 border border-rose-500/40 text-xs font-bold text-rose-200">${esc(cond)}</span>`).join('')}</div>
-                      ` : ''}
+                      <div class="hesavi-roster-footer-main">
+                        ${sensesList.length > 0 ? `<span class="hesavi-roster-senses truncate" title="${esc(sensesList.join(' • '))}">${esc(sensesList.join(' · '))}</span>` : ''}
+                        ${hasConds ? c.conditions.slice(0, 3).map((cond) => `<span class="hesavi-roster-cond">${esc(cond)}</span>`).join('') : ''}
+                        ${hasConds && c.conditions.length > 3 ? `<span class="hesavi-roster-cond">+${c.conditions.length - 3}</span>` : ''}
+                      </div>
                       ${isDM ? `
-                        <div class="pt-1.5 border-t border-[#2a303c] flex items-center justify-end gap-1.5">
-                          ${canOpenSheet ? `<span class="text-xs font-semibold text-amber-300 mr-auto">Open sheet &rarr;</span>` : ''}
-                          <button type="button" data-roster-toggle-disabled="${esc(c.id)}" class="px-2 py-1 rounded border text-xs font-bold ${isDisabled ? 'bg-emerald-950/70 border-emerald-500/40 text-emerald-200' : 'bg-[#1b1f27] border-[#323949] text-slate-300 hover:text-amber-300'}">${isDisabled ? 'Enable' : 'Disable'}</button>
-                          <button type="button" data-roster-remove="${esc(c.id)}" class="px-2 py-1 rounded bg-[#1b1f27] border border-[#323949] text-xs font-bold text-rose-300 hover:border-rose-500/50">Remove</button>
+                        <div class="hesavi-roster-dm-actions">
+                          <button type="button" data-roster-toggle-disabled="${esc(c.id)}" class="hesavi-roster-act-btn ${isDisabled ? 'is-enable' : ''}" aria-label="${isDisabled ? `Enable ${esc(c.name)}` : `Disable ${esc(c.name)}`}">${isDisabled ? 'Enable' : 'Hide'}</button>
+                          <button type="button" data-roster-remove="${esc(c.id)}" class="hesavi-roster-act-btn is-danger" aria-label="Remove ${esc(c.name)}">&times;</button>
                         </div>
                       ` : ''}
                     </div>
