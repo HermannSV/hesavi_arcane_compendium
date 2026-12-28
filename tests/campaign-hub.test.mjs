@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import * as Y from 'yjs';
 import { openCampaignDocs } from '../src/sync/crdt-store.js';
 import { connectP2PRoom } from '../src/sync/p2p-transport.js';
@@ -899,3 +901,24 @@ test('12. Initiative rolls from PC sheets and hidden monster statblocks update e
   assert.equal(getHiddenMonsters(dmOnly)[0].init, 22);
   assert.equal(getInitiativeState(shared).entries.length, 3, 'Hidden monster roll must not create a public NPC entry');
 });
+
+test('13. Party Roster cards use green healthy HP, conditional exhaustion track, and Option A icon + full-word stats', () => {
+  const root = process.cwd();
+  const campSrc = fs.readFileSync(path.join(root, 'src/features/campaign/campaign-view.js'), 'utf8');
+  const css = fs.readFileSync(path.join(root, 'src/styles/app.css'), 'utf8');
+
+  const hpLine = campSrc.match(/const hpNumClass = [^\n]+/);
+  assert.ok(hpLine && hpLine[0].includes('text-emerald-400') && !hpLine[0].includes('text-sky-400'), 'Healthy roster HP number must use emerald green, not sky blue');
+  assert.ok(css.includes('.hesavi-roster-hp-bar-fill.is-healthy { background-color: #10b981; }'), 'Healthy roster HP bar must use emerald green');
+  assert.ok(css.includes('.hesavi-roster-hp-pill.is-healthy { border-color: rgba(16, 185, 129, 0.55); }'), 'Healthy roster HP pill border must use emerald green');
+  assert.ok(css.includes('html.theme-light .hesavi-roster-hp-bar-fill.is-healthy'), 'Light theme override for healthy HP bar must exist');
+
+  assert.ok(campSrc.includes('${exhLvl > 0 ? `') && !campSrc.includes('No Exhaustion (0/6)'), 'Exhaustion track must render only when exhaustion > 0');
+  assert.ok(campSrc.includes('class="hesavi-roster-stat-lbl">Perception</span>'), 'Perception must use full word label');
+  assert.ok(campSrc.includes('class="hesavi-roster-stat-lbl">Investigation</span>'), 'Investigation must use full word label');
+  assert.ok(campSrc.includes('class="hesavi-roster-stat-lbl">Insight</span>'), 'Insight must use full word label');
+  assert.ok(campSrc.includes('class="hesavi-roster-stat-lbl">Armor Class</span>'), 'Armor Class must use full word label');
+  assert.ok(campSrc.includes('class="hesavi-roster-stat-icon"') && css.includes('.hesavi-roster-stat-top'), 'Option A stat icons and top row wrapper must exist');
+  assert.ok(css.includes('grid-template-columns: minmax(0, 1fr) minmax(0, 1.22fr) minmax(0, 0.78fr) minmax(0, 1fr);'), 'Roster stats row must use proportional columns for full labels');
+});
+

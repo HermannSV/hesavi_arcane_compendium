@@ -2794,17 +2794,6 @@
       }
     }
 
-    .hesavi-roster-mosaic {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 0.45rem;
-    }
-    @media (min-width: 640px) {
-      .hesavi-roster-mosaic {
-        grid-template-columns: repeat(auto-fill, minmax(195px, 1fr));
-        gap: 0.55rem;
-      }
-    }
     .hesavi-roster-tile {
       display: flex;
       flex-direction: column;
@@ -3595,7 +3584,7 @@
       justify-content: center;
       text-align: center;
     }
-    .hesavi-roster-hp-pill.is-healthy { border-color: rgba(56, 189, 248, 0.55); }
+    .hesavi-roster-hp-pill.is-healthy { border-color: rgba(16, 185, 129, 0.55); }
     .hesavi-roster-hp-pill.is-bloodied { border-color: rgba(251, 191, 36, 0.6); }
     .hesavi-roster-hp-pill.is-critical { border-color: rgba(244, 63, 94, 0.65); }
     .hesavi-roster-hp-val {
@@ -3616,7 +3605,7 @@
       height: 100%;
       transition: width 180ms ease;
     }
-    .hesavi-roster-hp-bar-fill.is-healthy { background-color: #38bdf8; }
+    .hesavi-roster-hp-bar-fill.is-healthy { background-color: #10b981; }
     .hesavi-roster-hp-bar-fill.is-bloodied { background-color: #fbbf24; }
     .hesavi-roster-hp-bar-fill.is-critical { background-color: #f43f5e; }
     .hesavi-roster-exh {
@@ -3647,17 +3636,35 @@
     }
     .hesavi-roster-stats-row {
       display: grid;
-      grid-template-columns: repeat(4, minmax(0, 1fr));
-      gap: 0.25rem;
-      padding: 0.3rem 0.1rem 0;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1.22fr) minmax(0, 0.78fr) minmax(0, 1fr);
+      gap: 0.2rem;
+      padding: 0.35rem 0.05rem 0;
       border-top: 1px solid color-mix(in srgb, var(--ddb-border) 55%, transparent);
     }
     .hesavi-roster-stat-cell {
       display: flex;
-      align-items: baseline;
+      flex-direction: column;
+      align-items: center;
       justify-content: center;
-      gap: 0.25rem;
+      gap: 0.12rem;
       min-width: 0;
+      text-align: center;
+    }
+    .hesavi-roster-stat-top {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 0.2rem;
+      line-height: 1;
+    }
+    .hesavi-roster-stat-icon {
+      width: 0.78rem;
+      height: 0.78rem;
+      color: var(--ddb-text-muted);
+      flex-shrink: 0;
+    }
+    .hesavi-roster-stat-cell.is-ac .hesavi-roster-stat-icon {
+      color: var(--ddb-gold);
     }
     .hesavi-roster-stat-val {
       font-size: 0.9375rem;
@@ -3667,10 +3674,9 @@
     }
     .hesavi-roster-stat-lbl {
       font-size: 0.625rem;
-      font-weight: 700;
-      line-height: 1;
-      letter-spacing: 0.03em;
-      text-transform: uppercase;
+      font-weight: 600;
+      line-height: 1.1;
+      letter-spacing: 0.01em;
       color: var(--ddb-text-muted);
       white-space: nowrap;
     }
@@ -3746,6 +3752,12 @@
         padding: 0 0.5rem;
       }
     }
+    html.theme-light .hesavi-roster-hp-pill.is-healthy { border-color: rgba(5, 150, 105, 0.6); }
+    html.theme-light .hesavi-roster-hp-pill.is-bloodied { border-color: rgba(217, 119, 6, 0.6); }
+    html.theme-light .hesavi-roster-hp-pill.is-critical { border-color: rgba(225, 29, 72, 0.6); }
+    html.theme-light .hesavi-roster-hp-bar-fill.is-healthy { background-color: #059669; }
+    html.theme-light .hesavi-roster-hp-bar-fill.is-bloodied { background-color: #d97706; }
+    html.theme-light .hesavi-roster-hp-bar-fill.is-critical { background-color: #e11d48; }
     html.theme-light .hesavi-roster-cond {
       color: #9f1239;
     }

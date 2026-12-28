@@ -334,7 +334,7 @@ function renderOverviewSubTab(sess, isDM, app) {
               const curHp = Math.max(0, Number(c.hp || 0));
               const pct = Math.max(0, Math.min(100, Math.round((curHp / maxHp) * 100)));
               const hpToneClass = pct > 50 ? 'is-healthy' : (pct > 25 ? 'is-bloodied' : 'is-critical');
-              const hpNumClass = pct > 50 ? 'text-sky-400' : (pct > 25 ? 'text-amber-400' : 'text-rose-400');
+              const hpNumClass = pct > 50 ? 'text-emerald-400' : (pct > 25 ? 'text-amber-400' : 'text-rose-400');
               const av = safeAvatarUrl(c.avatarDataUrl);
               const isLocalHero = localCharIds.has(c.id);
               const isDisabled = Boolean(c.disabled);
@@ -354,7 +354,13 @@ function renderOverviewSubTab(sess, isDM, app) {
               const metaSubParts = [];
               if (c.raceName) metaSubParts.push(esc(c.raceName));
               if (c.playerName) metaSubParts.push(`<span class="text-slate-400">${esc(c.playerName)}</span>`);
-              const exhSegs = [1, 2, 3, 4, 5, 6].map((n) => `<span class="hesavi-roster-exh-seg ${n <= exhLvl ? (exhLvl >= 4 ? 'is-crit' : 'is-on') : ''}"></span>`).join('');
+              const exhSegs = exhLvl > 0
+                ? [1, 2, 3, 4, 5, 6].map((n) => `<span class="hesavi-roster-exh-seg ${n <= exhLvl ? (exhLvl >= 4 ? 'is-crit' : 'is-on') : ''}"></span>`).join('')
+                : '';
+              const iconPerc = '<svg class="hesavi-roster-stat-icon" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
+              const iconInv = '<svg class="hesavi-roster-stat-icon" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>';
+              const iconIns = '<svg class="hesavi-roster-stat-icon" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.2 1 2V17h6v-.3c0-.8.4-1.5 1-2A7 7 0 0 0 12 2z"/></svg>';
+              const iconAc = '<svg class="hesavi-roster-stat-icon" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>';
               const hasConds = Array.isArray(c.conditions) && c.conditions.length > 0;
               const hasFooter = sensesList.length > 0 || hasConds || isDM;
               return `
@@ -382,29 +388,43 @@ function renderOverviewSubTab(sess, isDM, app) {
                         <div class="hesavi-roster-hp-val ui-num"><span class="${hpNumClass}">${curHp}</span><span class="text-slate-400">/${maxHp}</span>${c.tempHp > 0 ? `<span class="text-sky-300">+${c.tempHp}</span>` : ''}</div>
                         <div class="hesavi-roster-hp-bar"><div class="hesavi-roster-hp-bar-fill ${hpToneClass}" style="width:${pct}%"></div></div>
                       </div>
-                      <div class="hesavi-roster-exh" title="${exhLvl > 0 ? `Exhaustion Level ${exhLvl}/6` : 'No Exhaustion (0/6)'}">
-                        <div class="hesavi-roster-exh-track">${exhSegs}</div>
-                        ${exhLvl > 0 ? `<span class="hesavi-roster-exh-lbl">EXH ${exhLvl}</span>` : ''}
-                      </div>
+                      ${exhLvl > 0 ? `
+                        <div class="hesavi-roster-exh" title="Exhaustion Level ${exhLvl}/6">
+                          <div class="hesavi-roster-exh-track">${exhSegs}</div>
+                          <span class="hesavi-roster-exh-lbl">EXH ${exhLvl}</span>
+                        </div>
+                      ` : ''}
                     </div>
                   </div>
 
                   <div class="hesavi-roster-stats-row">
-                    <div class="hesavi-roster-stat-cell" title="Passive Perception">
-                      <span class="hesavi-roster-stat-val ui-num">${passPerc}</span>
-                      <span class="hesavi-roster-stat-lbl" aria-label="Passive Perception">PERC</span>
+                    <div class="hesavi-roster-stat-cell" title="Passive Perception" aria-label="Passive Perception: ${esc(passPerc)}">
+                      <div class="hesavi-roster-stat-top">
+                        ${iconPerc}
+                        <span class="hesavi-roster-stat-val ui-num">${passPerc}</span>
+                      </div>
+                      <span class="hesavi-roster-stat-lbl">Perception</span>
                     </div>
-                    <div class="hesavi-roster-stat-cell" title="Passive Investigation">
-                      <span class="hesavi-roster-stat-val ui-num">${passInv}</span>
-                      <span class="hesavi-roster-stat-lbl" aria-label="Passive Investigation">INV</span>
+                    <div class="hesavi-roster-stat-cell" title="Passive Investigation" aria-label="Passive Investigation: ${esc(passInv)}">
+                      <div class="hesavi-roster-stat-top">
+                        ${iconInv}
+                        <span class="hesavi-roster-stat-val ui-num">${passInv}</span>
+                      </div>
+                      <span class="hesavi-roster-stat-lbl">Investigation</span>
                     </div>
-                    <div class="hesavi-roster-stat-cell" title="Passive Insight">
-                      <span class="hesavi-roster-stat-val ui-num">${passIns}</span>
-                      <span class="hesavi-roster-stat-lbl" aria-label="Passive Insight">INS</span>
+                    <div class="hesavi-roster-stat-cell" title="Passive Insight" aria-label="Passive Insight: ${esc(passIns)}">
+                      <div class="hesavi-roster-stat-top">
+                        ${iconIns}
+                        <span class="hesavi-roster-stat-val ui-num">${passIns}</span>
+                      </div>
+                      <span class="hesavi-roster-stat-lbl">Insight</span>
                     </div>
-                    <div class="hesavi-roster-stat-cell" title="Armor Class">
-                      <span class="hesavi-roster-stat-val ui-num">${c.ac}</span>
-                      <span class="hesavi-roster-stat-lbl" aria-label="Armor Class">AC</span>
+                    <div class="hesavi-roster-stat-cell is-ac" title="Armor Class" aria-label="Armor Class: ${esc(c.ac)}">
+                      <div class="hesavi-roster-stat-top">
+                        ${iconAc}
+                        <span class="hesavi-roster-stat-val ui-num">${c.ac}</span>
+                      </div>
+                      <span class="hesavi-roster-stat-lbl">Armor Class</span>
                     </div>
                   </div>
 
