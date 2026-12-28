@@ -2437,7 +2437,7 @@ export function mountBattlemapView(container, initialSess, app) {
             <strong class="text-amber-300 uppercase tracking-wider text-xs">DM Battlemap Tools</strong>
             <button type="button" id="vtt-drawer-close" class="h-9 px-3 rounded-lg bg-[#232833] border border-[#384152] text-xs font-bold text-slate-200">Close</button>
           </div>
-          <div class="grid grid-cols-2 gap-2">
+          <div class="hesavi-vtt-dm-grid">
             <button type="button" id="vtt-mob-assets" class="min-h-[44px] px-3 rounded-lg bg-[#1b1f27] border border-[#323949] font-bold text-white text-left">Map Library</button>
             <button type="button" id="vtt-mob-fit" class="min-h-[44px] px-3 rounded-lg bg-[#1b1f27] border border-[#323949] font-bold text-white text-left">Fit Map</button>
             <button type="button" id="vtt-mob-encounter" class="min-h-[44px] px-3 rounded-lg bg-[#1b1f27] border border-[#323949] font-bold text-white text-left">Encounter${totalInit > 0 ? ` (${totalInit})` : ''}</button>

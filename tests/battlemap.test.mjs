@@ -354,6 +354,14 @@ test('6. VTT .hidden cascade fix, BG3 Initiative banner, Encounter split, mobile
   assert.ok(tokBarMarkup.includes('inputmode="numeric"'), 'HP inputs must use inputmode="numeric"');
   assert.ok(tokBarMarkup.includes('hesavi-vtt-tok-input') && tokBarMarkup.includes('hesavi-vtt-tok-btn') && tokBarMarkup.includes('hesavi-vtt-tok-select-grid'), 'Token popover must use standardized Option B classes');
   assert.ok(!tokBarMarkup.includes('max-width:5.5rem'), 'Controller select must not have inline max-width:5.5rem');
+  assert.ok(css.includes('@media (max-width: 767px), (orientation: landscape) and (max-height: 560px)'), 'DM Tools collapse rule must cover mobile portrait and mobile landscape');
+  assert.ok(css.includes('.hesavi-vtt-dm-grid') && viewSrc.includes('class="hesavi-vtt-dm-grid"'), 'DM Battlemap Tools drawer must use responsive .hesavi-vtt-dm-grid');
+  const sharedMqStart = css.indexOf('@media (max-width: 767px), (orientation: landscape) and (max-height: 560px)');
+  const sharedMqBlock = css.slice(sharedMqStart, css.indexOf('    @media (orientation: landscape) and (max-height: 560px)', sharedMqStart));
+  assert.ok(sharedMqBlock.includes('.hesavi-vtt-dm-rail') && sharedMqBlock.includes('.hesavi-vtt-mobile-only') && !sharedMqBlock.includes('.hesavi-init-card'), 'Shared portrait/landscape rule must collapse DM rail without collapsing init banner cards');
+  const lsStart = css.indexOf('    @media (orientation: landscape) and (max-height: 560px)', sharedMqStart);
+  const lsBlock = css.slice(lsStart, css.indexOf('    @media (max-width: 767px) {', lsStart));
+  assert.ok(lsBlock.includes('.hesavi-vtt-fullscreen') && lsBlock.includes('repeat(4, minmax(0, 1fr))'), 'Landscape rule must tighten fullscreen padding and use 4-col DM grid');
   assert.ok(!/text-\[(?:9|10)px\]/.test(tokBarMarkup), 'Token popover must not use text-[9px] or text-[10px]');
 
   assert.ok(!/\btop-2\b/.test(viewSrc), 'battlemap-view.js must not use uncompiled top-2');
