@@ -2712,6 +2712,7 @@ export function mountBattlemapView(container, initialSess, app) {
             : `<strong class="flex-1 min-w-0 text-white truncate">${esc(tok.name)}</strong>`}
           ${tok.isHidden ? `<span class="px-1 py-0.5 rounded bg-amber-500/20 border border-amber-500/40 text-[9px] font-extrabold text-amber-300 uppercase shrink-0">Hid</span>` : ''}
           ${canOpenSheet ? `<button type="button" id="vtt-tok-open-sheet" class="hesavi-vtt-tok-icon-btn text-amber-300" aria-label="Open character sheet" title="Character Sheet">${iconSheet}</button>` : ''}
+          ${canViewStat ? `<button type="button" id="vtt-tok-open-mon" class="hesavi-vtt-tok-icon-btn text-sky-300" aria-label="Open statblock" title="Statblock">${iconStat}</button>` : ''}
           <button type="button" id="vtt-tok-close" class="hesavi-vtt-tok-icon-btn text-slate-300 hover:text-white text-sm leading-none" aria-label="Close token inspector" title="Close">&times;</button>
         </div>
         <div class="flex items-center gap-1 flex-wrap">
@@ -2725,21 +2726,18 @@ export function mountBattlemapView(container, initialSess, app) {
           ${hpStatus ? `<span class="text-[10px] font-extrabold hesavi-init-status-${hpStatus.tone}">${esc(hpStatus.label)}</span>` : ''}
           ${tok.ac !== null && canSeeExactHp ? `<span class="ui-num text-[10px] font-bold text-amber-300 ml-auto">AC ${tok.ac}</span>` : ''}
         </div>
-        ${(canViewStat || effDM) ? `
+        ${effDM ? `
           <div class="flex items-center gap-1 flex-wrap">
-            ${canViewStat ? `<button type="button" id="vtt-tok-open-mon" class="hesavi-vtt-tok-icon-btn text-sky-300" aria-label="Open statblock" title="Statblock">${iconStat}</button>` : ''}
-            ${effDM ? `
-              <button type="button" id="vtt-tok-size" class="h-6 px-1.5 rounded bg-[#232833] border border-[#384152] text-[10px] font-extrabold text-slate-200 hover:border-amber-400 ui-num" title="Cycle token size">${tok.size}&times;${tok.size}</button>
-              ${tok.type !== 'pc' ? (tok.imageHash
-                ? `<button type="button" id="vtt-tok-img-del" class="hesavi-vtt-tok-icon-btn text-slate-200" aria-label="Remove token image" title="Remove image${tok.monsterName ? ' (also clears default for ' + esc(tok.monsterName) + ')' : ''}">${iconImgOff}</button>`
-                : `<label class="hesavi-vtt-tok-icon-btn text-slate-200 cursor-pointer" title="Upload token image" aria-label="Upload token image">${iconImg}<input type="file" id="vtt-tok-img" accept="image/*" class="hidden" /></label>`) : ''}
-              <button type="button" id="vtt-tok-vis" class="hesavi-vtt-tok-icon-btn text-amber-300" aria-label="${tok.isHidden ? 'Reveal token' : 'Hide token'}" title="${tok.isHidden ? 'Reveal to players' : 'Hide from players'}">${tok.isHidden ? iconEye : iconEyeOff}</button>
-              <select id="vtt-tok-controller" aria-label="Token control assignment" class="h-6 px-1 rounded bg-[#0f1218] border border-[#323949] text-[10px] font-bold text-sky-300" style="max-width:5.5rem" title="Assign token control to DM or a player">
-                <option value="${dmCtrlVal}" ${curCtrlVal === dmCtrlVal ? 'selected' : ''}>DM</option>
-                ${controllerOpts.map((c) => `<option value="${esc(c.id)}" ${curCtrlVal === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}
-              </select>
-              <button type="button" id="vtt-tok-del" class="hesavi-vtt-tok-icon-btn ${confirmDeleteTokenId === tok.id ? 'bg-rose-600 border-rose-400 text-white' : 'bg-rose-950/70 border-rose-500/40 text-rose-200'} ml-auto" aria-label="${confirmDeleteTokenId === tok.id ? 'Confirm delete token' : 'Delete token'}" title="Delete token">${confirmDeleteTokenId === tok.id ? 'Confirm?' : iconTrash}</button>
-            ` : ''}
+            <button type="button" id="vtt-tok-size" class="h-6 px-1.5 rounded bg-[#232833] border border-[#384152] text-[10px] font-extrabold text-slate-200 hover:border-amber-400 ui-num" title="Cycle token size">${tok.size}&times;${tok.size}</button>
+            ${tok.type !== 'pc' ? (tok.imageHash
+              ? `<button type="button" id="vtt-tok-img-del" class="hesavi-vtt-tok-icon-btn text-slate-200" aria-label="Remove token image" title="Remove image${tok.monsterName ? ' (also clears default for ' + esc(tok.monsterName) + ')' : ''}">${iconImgOff}</button>`
+              : `<label class="hesavi-vtt-tok-icon-btn text-slate-200 cursor-pointer" title="Upload token image" aria-label="Upload token image">${iconImg}<input type="file" id="vtt-tok-img" accept="image/*" class="hidden" /></label>`) : ''}
+            <button type="button" id="vtt-tok-vis" class="hesavi-vtt-tok-icon-btn text-amber-300" aria-label="${tok.isHidden ? 'Reveal token' : 'Hide token'}" title="${tok.isHidden ? 'Reveal to players' : 'Hide from players'}">${tok.isHidden ? iconEye : iconEyeOff}</button>
+            <select id="vtt-tok-controller" aria-label="Token control assignment" class="h-6 px-1 rounded bg-[#0f1218] border border-[#323949] text-[10px] font-bold text-sky-300" style="max-width:5.5rem" title="Assign token control to DM or a player">
+              <option value="${dmCtrlVal}" ${curCtrlVal === dmCtrlVal ? 'selected' : ''}>DM</option>
+              ${controllerOpts.map((c) => `<option value="${esc(c.id)}" ${curCtrlVal === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}
+            </select>
+            <button type="button" id="vtt-tok-del" class="hesavi-vtt-tok-icon-btn ${confirmDeleteTokenId === tok.id ? 'bg-rose-600 border-rose-400 text-white' : 'bg-rose-950/70 border-rose-500/40 text-rose-200'} ml-auto" aria-label="${confirmDeleteTokenId === tok.id ? 'Confirm delete token' : 'Delete token'}" title="Delete token">${confirmDeleteTokenId === tok.id ? 'Confirm?' : iconTrash}</button>
           </div>
         ` : ''}
         ${(canEdit || (Array.isArray(tok.conditions) && tok.conditions.length > 0) || (Array.isArray(tok.auras) && tok.auras.length > 0)) ? `

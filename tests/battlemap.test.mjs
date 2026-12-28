@@ -635,7 +635,7 @@ test('10. Movable drawn AoE shapes, hitTestBattlemapDrawing, universal token ass
   assert.ok(viewSrc.includes('id="vtt-draw-move"') && viewSrc.includes('moveBattlemapDrawing(') && viewSrc.includes('hitTestBattlemapDrawing('), 'Draw dropdown must offer Move mode');
   assert.ok(!viewSrc.includes("tok.type === 'npc' ? `\n              <select id=\"vtt-tok-controller\""), 'Controller dropdown must render for all tokens including PCs');
   assert.ok(viewSrc.includes("tok.controllerCharId === '__dm__'") && viewSrc.includes('getActivePartyRoster(sess.sharedDoc)'), 'VTT must support DM PC lock and filter disabled PCs');
-  const dmMarkupStart = viewSrc.indexOf('${effDM ? `', viewSrc.indexOf('id="vtt-tok-open-mon"'));
+  const dmMarkupStart = viewSrc.indexOf('${effDM ? `', viewSrc.indexOf('AC ${tok.ac}'));
   const dmMarkupEnd = viewSrc.indexOf('` : \'\'}', dmMarkupStart);
   assert.ok(viewSrc.slice(dmMarkupStart, dmMarkupEnd).includes('id="vtt-tok-size"'), '#vtt-tok-size button must render inside effDM block');
   assert.ok(!viewSrc.includes('${canEdit ? `<button type="button" id="vtt-tok-size"'), '#vtt-tok-size button must not be gated on canEdit');
@@ -643,8 +643,11 @@ test('10. Movable drawn AoE shapes, hitTestBattlemapDrawing, universal token ass
   const sizeHandlerIdx = viewSrc.indexOf("querySelector('#vtt-tok-size')", effDmHandlerStart);
   assert.ok(effDmHandlerStart > 0 && sizeHandlerIdx > effDmHandlerStart, '#vtt-tok-size click handler must live inside if (effDM)');
   const sheetBtnIdx = viewSrc.indexOf('id="vtt-tok-open-sheet"');
+  const monBtnIdx = viewSrc.indexOf('id="vtt-tok-open-mon"');
   const closeBtnIdx = viewSrc.indexOf('id="vtt-tok-close"');
   assert.ok(sheetBtnIdx > 0 && sheetBtnIdx < closeBtnIdx, '#vtt-tok-open-sheet must sit left of #vtt-tok-close in the top row');
+  assert.ok(monBtnIdx > 0 && monBtnIdx < closeBtnIdx, '#vtt-tok-open-mon must sit left of #vtt-tok-close in the top row');
+  assert.ok(!viewSrc.slice(dmMarkupStart, dmMarkupEnd).includes('id="vtt-tok-open-mon"'), '#vtt-tok-open-mon must not stay inside the DM controls row');
   const condAddIdx = viewSrc.indexOf('id="vtt-tok-cond-add"');
   const auraToggleIdx = viewSrc.indexOf('id="vtt-tok-aura-toggle"');
   const condChipIdx = viewSrc.indexOf('data-vtt-tok-cond-del=');
