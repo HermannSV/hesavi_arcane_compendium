@@ -167,9 +167,9 @@ function renderLobbyHtml(app) {
 
   return `
     <div class="space-y-4">
-      <div class="ui-tab-banner p-4 sm:p-5">
-        <h1 class="font-fantasy-title text-xl sm:text-2xl font-black text-white">Campaign Hub</h1>
-        <p class="text-xs text-slate-300 mt-1 max-w-2xl leading-relaxed">
+      <div class="ui-tab-banner p-4 sm:p-5 space-y-1.5">
+        <h1 class="font-fantasy-title text-xl sm:text-2xl font-black text-white leading-tight">Campaign Hub</h1>
+        <p class="text-xs sm:text-sm text-slate-300 max-w-2xl leading-relaxed">
           Sync your party roster, shared initiative tracker, live dice feed, quests, and loot over encrypted peer-to-peer WebRTC — or offline on local Wi-Fi with QR handshakes. DM notes and hidden monsters never leave the DM&rsquo;s device.
         </p>
       </div>
@@ -183,13 +183,13 @@ function renderLobbyHtml(app) {
                 <div class="min-w-0">
                   <div class="flex items-center gap-2 flex-wrap">
                     <span class="text-sm font-extrabold text-white truncate">${esc(rec.name)}</span>
-                    <span class="px-1.5 py-0.5 rounded text-[11px] font-extrabold uppercase ${rec.role === 'dm' ? 'bg-amber-500/20 border border-amber-500/50 text-amber-300' : 'bg-sky-500/20 border border-sky-500/40 text-sky-300'}">${rec.role === 'dm' ? 'DM' : 'Player'}</span>
+                    <span class="px-1.5 py-0.5 rounded text-xs font-extrabold uppercase ${rec.role === 'dm' ? 'bg-amber-500/20 border border-amber-500/50 text-amber-300' : 'bg-sky-500/20 border border-sky-500/40 text-sky-300'}">${rec.role === 'dm' ? 'DM' : 'Player'}</span>
                   </div>
-                  <div class="text-[11px] font-mono text-slate-400 mt-0.5">Room: ${esc(rec.roomCode)}</div>
+                  <div class="text-xs font-mono text-slate-400 mt-0.5">Room: ${esc(rec.roomCode)}</div>
                 </div>
                 <div class="flex items-center gap-1.5 shrink-0">
                   <button type="button" data-camp-open="${esc(rec.id)}" class="px-3 py-1.5 rounded-lg ddb-btn-primary text-xs font-bold">Open</button>
-                  <button type="button" data-camp-del="${esc(rec.id)}" class="px-2 py-1.5 rounded-lg bg-[#1b1f27] hover:bg-rose-950 border border-[#323949] text-xs font-bold text-rose-300" aria-label="Delete campaign">&times;</button>
+                  <button type="button" data-camp-del="${esc(rec.id)}" class="px-2.5 py-1.5 rounded-lg bg-[#1b1f27] hover:bg-rose-950 border border-[#323949] text-xs font-bold text-rose-300" aria-label="Delete campaign">&times;</button>
                 </div>
               </div>
             `).join('')}
@@ -197,40 +197,40 @@ function renderLobbyHtml(app) {
         </div>
       ` : ''}
 
-      <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+      <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-2 gap-4">
         <div class="ddb-card p-4 flex flex-col justify-between gap-3 border border-amber-500/40">
           <div class="space-y-3">
             <div class="flex items-center gap-2">
-              <span class="px-2 py-0.5 rounded bg-amber-500/20 border border-amber-500/50 text-[11px] font-extrabold uppercase text-amber-300">Dungeon Master</span>
+              <span class="px-2 py-0.5 rounded bg-amber-500/20 border border-amber-500/50 text-xs font-extrabold uppercase text-amber-300">Dungeon Master</span>
               <h2 class="text-sm font-extrabold text-white">Create Campaign</h2>
             </div>
             <div class="space-y-2">
-              <input id="camp-create-name" type="text" aria-label="Campaign name" value="${esc(viewState.createName)}" placeholder="Campaign name (e.g. Hyland Campaign)" class="w-full h-9 px-3 rounded-lg bg-[#0f1218] border border-[#323949] focus:border-amber-400 focus:outline-none text-xs text-white placeholder-slate-500" />
+              <input id="camp-create-name" type="text" aria-label="Campaign name" value="${esc(viewState.createName)}" placeholder="Campaign name (e.g. Hyland Campaign)" class="w-full h-10 sm:h-9 px-3 rounded-lg bg-[#0f1218] border border-[#323949] focus:border-amber-400 focus:outline-none text-base sm:text-xs text-white placeholder-slate-500" />
               <div class="flex gap-1.5">
-                <input id="camp-create-code" type="text" aria-label="Create campaign room code" value="${esc(viewState.createCode)}" placeholder="Room code" class="flex-1 h-9 px-3 rounded-lg bg-[#0f1218] border border-[#323949] focus:border-amber-400 focus:outline-none text-xs font-mono text-amber-300" />
-                <button type="button" id="camp-create-gen-btn" class="h-9 px-2.5 rounded-lg bg-[#232833] border border-[#384152] text-[11px] font-bold text-amber-300 whitespace-nowrap">New Code</button>
+                <input id="camp-create-code" type="text" aria-label="Create campaign room code" value="${esc(viewState.createCode)}" placeholder="Room code" class="flex-1 h-10 sm:h-9 px-3 rounded-lg bg-[#0f1218] border border-[#323949] focus:border-amber-400 focus:outline-none text-base sm:text-xs font-mono text-amber-300" />
+                <button type="button" id="camp-create-gen-btn" class="h-10 sm:h-9 px-3 rounded-lg bg-[#232833] border border-[#384152] text-xs font-bold text-amber-300 whitespace-nowrap">New Code</button>
               </div>
             </div>
           </div>
-          <button type="button" id="camp-create-submit" class="w-full h-9 rounded-xl ddb-btn-primary text-xs font-extrabold">Create &amp; Open Campaign</button>
+          <button type="button" id="camp-create-submit" class="w-full h-10 sm:h-9 rounded-xl ddb-btn-primary text-xs font-extrabold">Create &amp; Open Campaign</button>
         </div>
 
         <div class="ddb-card p-4 flex flex-col justify-between gap-3 border border-sky-500/40">
           <div class="space-y-3">
             <div class="flex items-center gap-2">
-              <span class="px-2 py-0.5 rounded bg-sky-500/20 border border-sky-500/40 text-[11px] font-extrabold uppercase text-sky-300">Player</span>
+              <span class="px-2 py-0.5 rounded bg-sky-500/20 border border-sky-500/40 text-xs font-extrabold uppercase text-sky-300">Player</span>
               <h2 class="text-sm font-extrabold text-white">Join Campaign</h2>
             </div>
             <div class="space-y-2">
-              <input id="camp-join-code" type="text" aria-label="DM room code to join" value="${esc(viewState.joinCode)}" placeholder="Enter DM room code (e.g. hyland-4k9p)" class="w-full h-9 px-3 rounded-lg bg-[#0f1218] border border-[#323949] focus:border-sky-400 focus:outline-none text-xs font-mono text-sky-300 placeholder-slate-500" />
-              <select id="camp-join-char" aria-label="Link a character" class="w-full h-9 px-2.5 rounded-lg bg-[#0f1218] border border-[#323949] text-xs text-white">
+              <input id="camp-join-code" type="text" aria-label="DM room code to join" value="${esc(viewState.joinCode)}" placeholder="Enter DM room code (e.g. hyland-4k9p)" class="w-full h-10 sm:h-9 px-3 rounded-lg bg-[#0f1218] border border-[#323949] focus:border-sky-400 focus:outline-none text-base sm:text-xs font-mono text-sky-300 placeholder-slate-500" />
+              <select id="camp-join-char" aria-label="Link a character" class="w-full h-10 sm:h-9 px-2.5 rounded-lg bg-[#0f1218] border border-[#323949] text-base sm:text-xs text-white">
                 <option value="">Link a Character (Optional)</option>
                 ${heroes.map((h) => `<option value="${esc(h.id)}" ${viewState.joinCharId === h.id ? 'selected' : ''}>${esc(h.name)} (Lvl ${h.level || 1})</option>`).join('')}
               </select>
-              <input id="camp-join-player" type="text" aria-label="Your player name" value="${esc(viewState.joinPlayerName)}" placeholder="Your name (optional)" class="w-full h-9 px-3 rounded-lg bg-[#0f1218] border border-[#323949] text-xs text-white placeholder-slate-500" />
+              <input id="camp-join-player" type="text" aria-label="Your player name" value="${esc(viewState.joinPlayerName)}" placeholder="Your name (optional)" class="w-full h-10 sm:h-9 px-3 rounded-lg bg-[#0f1218] border border-[#323949] text-base sm:text-xs text-white placeholder-slate-500" />
             </div>
           </div>
-          <button type="button" id="camp-join-submit" class="w-full h-9 rounded-xl bg-sky-600 hover:bg-sky-500 text-xs font-extrabold text-white">Join Campaign</button>
+          <button type="button" id="camp-join-submit" class="w-full h-10 sm:h-9 rounded-xl bg-sky-600 hover:bg-sky-500 text-xs font-extrabold text-white">Join Campaign</button>
         </div>
       </div>
 
@@ -310,44 +310,115 @@ function renderOverviewSubTab(sess, isDM, app) {
           <div class="text-xs text-slate-400 py-1">${isDM ? 'No heroes on the roster yet. Add one of your characters above or invite players via Invite / QR.' : 'No linked heroes yet. Players link their character above (or join via Invite / QR) to appear here live.'}</div>
         ` : `
           <div class="hesavi-roster-mosaic">
-            ${roster.map((c) => {
-              const pct = Math.max(0, Math.min(100, Math.round((Number(c.hp || 0) / Math.max(1, Number(c.maxHp || 1))) * 100)));
-              const barColor = pct > 50 ? '#10b981' : (pct > 25 ? '#f59e0b' : '#f43f5e');
+            ${roster.map((rawCard) => {
+              let c = rawCard;
+              const needFallback = (c.passiveInvestigation === undefined || c.passiveInsight === undefined || !c.raceName || !Array.isArray(c.senses));
+              if (needFallback && app && sess.sharedDoc) {
+                try {
+                  const fullSheet = sess.sharedDoc.getMap('characterSheets').get(c.id);
+                  if (fullSheet) {
+                    const enriched = buildPartyCardSnapshot(fullSheet, app, c.playerName || '');
+                    if (enriched) {
+                      c = Object.assign({}, enriched, c, {
+                        raceName: c.raceName || enriched.raceName,
+                        passiveInvestigation: c.passiveInvestigation !== undefined ? c.passiveInvestigation : enriched.passiveInvestigation,
+                        passiveInsight: c.passiveInsight !== undefined ? c.passiveInsight : enriched.passiveInsight,
+                        senses: Array.isArray(c.senses) ? c.senses : enriched.senses,
+                        exhaustionLevel: c.exhaustionLevel !== undefined ? c.exhaustionLevel : enriched.exhaustionLevel
+                      });
+                    }
+                  }
+                } catch (_) {}
+              }
+              const maxHp = Math.max(1, Number(c.maxHp || 1));
+              const curHp = Math.max(0, Number(c.hp || 0));
+              const pct = Math.max(0, Math.min(100, Math.round((curHp / maxHp) * 100)));
+              const hpToneClass = pct > 50 ? 'is-healthy' : (pct > 25 ? 'is-bloodied' : 'is-critical');
+              const hpNumClass = pct > 50 ? 'text-sky-400' : (pct > 25 ? 'text-amber-400' : 'text-rose-400');
               const av = safeAvatarUrl(c.avatarDataUrl);
               const isLocalHero = localCharIds.has(c.id);
               const isDisabled = Boolean(c.disabled);
               const canOpenSheet = isLocalHero || isDM;
               const openAttr = canOpenSheet ? `role="button" tabindex="0" data-roster-open-char="${esc(c.id)}" title="Open ${esc(c.name)} sheet"` : '';
+              const classFormatted = String(c.classSummary || '')
+                .replace(/\s*\(\s*/g, ' • ')
+                .replace(/\s*\)\s*/g, '')
+                .replace(/\s*\/\s*/g, ' • ')
+                .trim();
+              const exhLvl = Math.max(0, Math.min(6, Number(c.exhaustionLevel) || 0));
+              const sensesList = Array.isArray(c.senses) ? c.senses.filter(Boolean) : [];
+              const passPerc = c.passivePerception !== undefined ? c.passivePerception : '—';
+              const passInv = c.passiveInvestigation !== undefined ? c.passiveInvestigation : '—';
+              const passIns = c.passiveInsight !== undefined ? c.passiveInsight : '—';
+              const exhSegs = [1, 2, 3, 4, 5, 6].map((n) => `<span class="hesavi-roster-exh-seg ${n <= exhLvl ? (exhLvl >= 4 ? 'is-crit' : 'is-on') : ''}"></span>`).join('');
               return `
-                <div ${openAttr} class="hesavi-roster-tile ${canOpenSheet ? 'is-clickable' : ''}" ${isDisabled ? 'style="opacity:0.55"' : ''}>
-                  <div class="flex items-center gap-1.5 min-w-0">
-                    ${av
-                      ? `<img src="${esc(av)}" alt="" class="w-7 h-7 rounded-full object-cover border border-[#384152] shrink-0" />`
-                      : `<div class="w-7 h-7 rounded-full bg-[#14171f] border border-[#384152] flex items-center justify-center text-[11px] font-extrabold text-amber-300 shrink-0">${esc(String(c.name || '?').slice(0, 2).toUpperCase())}</div>`
-                    }
-                    <div class="min-w-0 flex-1">
-                      <div class="flex items-center justify-between gap-1 min-w-0">
-                        <span class="text-[11px] font-extrabold text-white truncate">${esc(c.name)}</span>
-                        <span class="px-1 py-0.2 rounded bg-[#14171f] border border-[#384152] text-[11px] font-extrabold text-amber-300 ui-num shrink-0">AC ${c.ac}${canOpenSheet ? ' &#8599;' : ''}</span>
+                <article ${openAttr} class="hesavi-roster-tile hesavi-roster-card ${canOpenSheet ? 'is-clickable' : ''}" ${isDisabled ? 'style="opacity:0.58"' : ''}>
+                  <div class="hesavi-roster-card-top">
+                    <div class="hesavi-roster-card-id">
+                      ${av
+                        ? `<img src="${esc(av)}" alt="${esc(c.name)}" class="hesavi-roster-avatar" />`
+                        : `<div class="hesavi-roster-avatar hesavi-roster-avatar-fallback">${esc(String(c.name || '?').slice(0, 2).toUpperCase())}</div>`
+                      }
+                      <div class="min-w-0 flex-1">
+                        <div class="flex items-center gap-1.5 min-w-0">
+                          <span class="text-sm font-extrabold text-white truncate">${esc(c.name)}</span>
+                          ${c.inspiration ? '<span class="text-amber-300 text-xs shrink-0" title="Heroic Inspiration">&#9733;</span>' : ''}
+                          ${isDisabled ? '<span class="px-1.5 py-0.5 rounded bg-amber-950/70 border border-amber-500/40 text-xs font-bold text-amber-300 shrink-0">Inactive</span>' : ''}
+                        </div>
+                        <div class="text-xs text-slate-300 truncate leading-snug">
+                          <span class="font-bold text-amber-400 ui-num">Lvl ${c.level}</span>${c.raceName ? ` <span class="text-slate-500">|</span> ${esc(c.raceName)}` : ''}
+                        </div>
+                        ${classFormatted ? `<div class="text-xs text-slate-300 truncate leading-snug">${esc(classFormatted).replace(/•/g, '<span class="hesavi-roster-dot">&bull;</span>')}</div>` : ''}
+                        ${c.playerName ? `<div class="text-xs text-slate-400 truncate leading-snug">Player: ${esc(c.playerName)}</div>` : ''}
                       </div>
-                      <div class="text-[11px] text-slate-400 truncate">Lvl ${c.level} ${esc(c.classSummary)}${!isLocalHero && c.playerName ? ` &bull; ${esc(c.playerName)}` : ''}</div>
+                    </div>
+                    <div class="hesavi-roster-vitals-col">
+                      <div class="hesavi-roster-hp-pill ${hpToneClass}">
+                        <div class="text-sm font-extrabold ui-num leading-none"><span class="${hpNumClass}">${curHp}</span><span class="text-slate-400">/${maxHp}</span>${c.tempHp > 0 ? `<span class="text-sky-300 text-xs"> +${c.tempHp}</span>` : ''}</div>
+                        <div class="hesavi-roster-micro-lbl">Hit Points</div>
+                      </div>
+                      <div class="hesavi-roster-exh" title="${exhLvl > 0 ? `Exhaustion Level ${exhLvl}` : 'No Exhaustion'}">
+                        <div class="hesavi-roster-exh-track">${exhSegs}</div>
+                        <span class="hesavi-roster-micro-lbl ${exhLvl > 0 ? 'text-rose-300' : ''}">Exhaustion${exhLvl > 0 ? ` ${exhLvl}` : ''}</span>
+                      </div>
                     </div>
                   </div>
-                  <div class="hesavi-hp-bar"><div class="hesavi-hp-fill" style="width:${pct}%;background:${barColor};"></div></div>
-                  <div class="flex items-center justify-between gap-1 text-[11px] ui-num font-bold leading-none">
-                    <span class="text-slate-300 truncate">HP ${c.hp}/${c.maxHp}${c.tempHp > 0 ? ` <span class="text-sky-300">(+${c.tempHp})</span>` : ''}</span>
-                    <span class="text-slate-400 shrink-0">${isDisabled ? '<span class="text-amber-300">Inactive</span>' : `PP ${c.passivePerception}${c.inspiration ? ` <span class="text-amber-300">&#9733;</span>` : ''}`}</span>
+
+                  <div class="hesavi-roster-stats-row">
+                    <div class="hesavi-roster-stat-cell">
+                      <span class="hesavi-roster-stat-val ui-num">${passPerc}</span>
+                      <span class="hesavi-roster-stat-lbl">Passive<br/>Perception</span>
+                    </div>
+                    <div class="hesavi-roster-stat-cell">
+                      <span class="hesavi-roster-stat-val ui-num">${passInv}</span>
+                      <span class="hesavi-roster-stat-lbl">Passive<br/>Investigation</span>
+                    </div>
+                    <div class="hesavi-roster-stat-cell">
+                      <span class="hesavi-roster-stat-val ui-num">${passIns}</span>
+                      <span class="hesavi-roster-stat-lbl">Passive<br/>Insight</span>
+                    </div>
+                    <div class="hesavi-roster-stat-cell">
+                      <span class="hesavi-roster-stat-val ui-num">${c.ac}</span>
+                      <span class="hesavi-roster-stat-lbl">Armor<br/>Class</span>
+                    </div>
                   </div>
-                  ${Array.isArray(c.conditions) && c.conditions.length > 0 ? `
-                    <div class="flex flex-wrap gap-1">${c.conditions.map((cond) => `<span class="px-1 py-0.2 rounded bg-rose-950/70 border border-rose-500/40 text-[11px] font-bold text-rose-200">${esc(cond)}</span>`).join('')}</div>
-                  ` : ''}
-                  ${isDM ? `
-                    <div class="pt-1 border-t border-[#2a303c] flex items-center justify-between gap-1">
-                      <button type="button" data-roster-toggle-disabled="${esc(c.id)}" class="px-1.5 py-0.5 rounded border text-[10px] font-bold ${isDisabled ? 'bg-emerald-950/70 border-emerald-500/40 text-emerald-200' : 'bg-[#1b1f27] border-[#323949] text-slate-300 hover:text-amber-300'}">${isDisabled ? 'Enable' : 'Disable'}</button>
-                      <button type="button" data-roster-remove="${esc(c.id)}" class="px-1.5 py-0.5 rounded bg-[#1b1f27] border border-[#323949] text-[10px] font-bold text-rose-300 hover:border-rose-500/50">Remove</button>
+
+                  ${(sensesList.length > 0 || (Array.isArray(c.conditions) && c.conditions.length > 0) || isDM) ? `
+                    <div class="hesavi-roster-footer">
+                      ${sensesList.length > 0 ? `<div class="text-xs text-slate-300 truncate">${esc(sensesList.join(' • '))}</div>` : ''}
+                      ${Array.isArray(c.conditions) && c.conditions.length > 0 ? `
+                        <div class="flex flex-wrap gap-1">${c.conditions.map((cond) => `<span class="px-1.5 py-0.5 rounded bg-rose-950/70 border border-rose-500/40 text-xs font-bold text-rose-200">${esc(cond)}</span>`).join('')}</div>
+                      ` : ''}
+                      ${isDM ? `
+                        <div class="pt-1.5 border-t border-[#2a303c] flex items-center justify-end gap-1.5">
+                          ${canOpenSheet ? `<span class="text-xs font-semibold text-amber-300 mr-auto">Open sheet &rarr;</span>` : ''}
+                          <button type="button" data-roster-toggle-disabled="${esc(c.id)}" class="px-2 py-1 rounded border text-xs font-bold ${isDisabled ? 'bg-emerald-950/70 border-emerald-500/40 text-emerald-200' : 'bg-[#1b1f27] border-[#323949] text-slate-300 hover:text-amber-300'}">${isDisabled ? 'Enable' : 'Disable'}</button>
+                          <button type="button" data-roster-remove="${esc(c.id)}" class="px-2 py-1 rounded bg-[#1b1f27] border border-[#323949] text-xs font-bold text-rose-300 hover:border-rose-500/50">Remove</button>
+                        </div>
+                      ` : ''}
                     </div>
                   ` : ''}
-                </div>
+                </article>
               `;
             }).join('')}
           </div>
@@ -367,10 +438,10 @@ function renderOverviewSubTab(sess, isDM, app) {
           <h2 class="text-[11px] font-extrabold uppercase tracking-wider text-white">Quests (${quests.length})</h2>
           <form id="camp-quest-form" class="space-y-1">
             <div class="hesavi-camp-inline-form">
-              <input id="camp-quest-title" type="text" aria-label="Quest objective" placeholder="Quest objective..." class="flex-1 min-w-0 px-2.5 rounded-lg bg-[#0f1218] border border-[#323949] text-xs text-white" required />
-              <button type="submit" class="h-8 px-2.5 rounded-lg ddb-btn-primary text-xs font-extrabold shrink-0" aria-label="Add quest">+</button>
+              <input id="camp-quest-title" type="text" aria-label="Quest objective" placeholder="Quest objective..." class="flex-1 min-w-0 px-2.5 rounded-lg bg-[#0f1218] border border-[#323949] text-base sm:text-xs text-white" required />
+              <button type="submit" class="h-9 sm:h-8 px-2.5 rounded-lg ddb-btn-primary text-xs font-extrabold shrink-0" aria-label="Add quest">+</button>
             </div>
-            <input id="camp-quest-details" type="text" aria-label="Quest details or NPC" placeholder="Details / NPC (optional)" class="w-full h-7 px-2.5 rounded-lg bg-[#0f1218] border border-[#323949] text-[11px] text-slate-200" />
+            <input id="camp-quest-details" type="text" aria-label="Quest details or NPC" placeholder="Details / NPC (optional)" class="w-full h-9 sm:h-7 px-2.5 rounded-lg bg-[#0f1218] border border-[#323949] text-base sm:text-xs text-slate-200" />
           </form>
           <div class="space-y-1.5">
             ${quests.length === 0 ? `<div class="text-[11px] text-slate-400 py-1">No active quests yet.</div>` : quests.map((q) => `
@@ -401,15 +472,15 @@ function renderOverviewSubTab(sess, isDM, app) {
           })()}
           <div class="hesavi-camp-loot-wrap">
             <form id="camp-loot-form" class="hesavi-camp-inline-form">
-              <input id="camp-loot-name" type="text" autocomplete="off" aria-label="Loot item or gold" aria-autocomplete="list" aria-controls="camp-loot-suggestions" aria-expanded="false" placeholder="Item or Gold..." class="flex-1 min-w-0 px-2.5 rounded-lg bg-[#0f1218] border border-[#323949] text-xs text-white" required />
-              <input id="camp-loot-qty" type="number" aria-label="Loot quantity" min="1" value="1" class="hesavi-camp-qty-input px-1.5 rounded-lg bg-[#0f1218] border border-[#323949] text-xs text-center text-amber-300" />
-              <input id="camp-loot-value" type="text" maxlength="40" aria-label="Loot value" placeholder="Value" class="hesavi-camp-value-input px-1.5 rounded-lg bg-[#0f1218] border border-[#323949] text-xs text-slate-200" />
-              <button type="submit" class="h-8 px-2.5 rounded-lg ddb-btn-primary text-xs font-extrabold shrink-0" aria-label="Add loot">+</button>
+              <input id="camp-loot-name" type="text" autocomplete="off" aria-label="Loot item or gold" aria-autocomplete="list" aria-controls="camp-loot-suggestions" aria-expanded="false" placeholder="Item or Gold..." class="flex-1 min-w-0 px-2.5 rounded-lg bg-[#0f1218] border border-[#323949] text-base sm:text-xs text-white" required />
+              <input id="camp-loot-qty" type="number" aria-label="Loot quantity" min="1" value="1" class="hesavi-camp-qty-input px-1.5 rounded-lg bg-[#0f1218] border border-[#323949] text-base sm:text-xs text-center text-amber-300" />
+              <input id="camp-loot-value" type="text" maxlength="40" aria-label="Loot value" placeholder="Value" class="hesavi-camp-value-input px-1.5 rounded-lg bg-[#0f1218] border border-[#323949] text-base sm:text-xs text-slate-200" />
+              <button type="submit" class="h-9 sm:h-8 px-2.5 rounded-lg ddb-btn-primary text-xs font-extrabold shrink-0" aria-label="Add loot">+</button>
             </form>
             <div id="camp-loot-suggestions" class="hesavi-camp-loot-suggest hidden" role="listbox" aria-label="Compendium item matches"></div>
           </div>
           <div class="space-y-1.5">
-            ${loot.length === 0 ? `<div class="text-[11px] text-slate-400 py-1">No party loot tracked yet.</div>` : loot.map((it) => {
+            ${loot.length === 0 ? `<div class="text-xs text-slate-400 py-1">No party loot tracked yet.</div>` : loot.map((it) => {
               const matchedName = resolveCompendiumItemName(app, it);
               return `
               <div class="ddb-card-alt px-2.5 py-2 flex items-center justify-between gap-2">
@@ -420,7 +491,7 @@ function renderOverviewSubTab(sess, isDM, app) {
                   <button type="button" data-loot-qty="${esc(it.id)}" data-delta="-1" class="hesavi-init-btn rounded bg-[#1b1f27] border border-[#323949] text-xs font-bold text-slate-300" aria-label="Decrease quantity">-</button>
                   <span class="px-1.5 text-xs font-extrabold text-amber-300 ui-num">${esc(it.qty)}</span>
                   <button type="button" data-loot-qty="${esc(it.id)}" data-delta="1" class="hesavi-init-btn rounded bg-[#1b1f27] border border-[#323949] text-xs font-bold text-slate-300" aria-label="Increase quantity">+</button>
-                  <input type="text" maxlength="40" data-loot-value="${esc(it.id)}" value="${esc(it.value || '')}" placeholder="Value" aria-label="Value of ${esc(it.name)}" class="hesavi-camp-value-input h-7 px-1.5 rounded bg-[#0f1218] border border-[#323949] text-[11px] text-slate-200" />
+                  <input type="text" maxlength="40" data-loot-value="${esc(it.id)}" value="${esc(it.value || '')}" placeholder="Value" aria-label="Value of ${esc(it.name)}" class="hesavi-camp-value-input h-8 sm:h-7 px-1.5 rounded bg-[#0f1218] border border-[#323949] text-base sm:text-xs text-slate-200" />
                   <button type="button" data-list-del="partyLoot" data-item-id="${esc(it.id)}" class="hesavi-init-btn text-xs text-slate-500 hover:text-rose-300" aria-label="Delete loot">&times;</button>
                 </div>
               </div>`;
@@ -429,13 +500,13 @@ function renderOverviewSubTab(sess, isDM, app) {
         </div>
 
         <div class="ddb-card p-3 space-y-2 hesavi-overview-panel ${activePanel === 'journal' ? 'is-active' : ''}">
-          <h2 class="text-[11px] font-extrabold uppercase tracking-wider text-white">Journal (${notes.length})</h2>
+          <h2 class="text-xs font-extrabold uppercase tracking-wider text-white">Journal (${notes.length})</h2>
           <form id="camp-note-form" class="space-y-1">
             <div class="hesavi-camp-inline-form">
-              <input id="camp-note-title" type="text" aria-label="Journal entry title" placeholder="Entry title..." class="flex-1 min-w-0 px-2.5 rounded-lg bg-[#0f1218] border border-[#323949] text-xs text-white" required />
-              <button type="submit" class="h-8 px-2.5 rounded-lg ddb-btn-primary text-xs font-extrabold shrink-0" aria-label="Add journal entry">+</button>
+              <input id="camp-note-title" type="text" aria-label="Journal entry title" placeholder="Entry title..." class="flex-1 min-w-0 px-2.5 rounded-lg bg-[#0f1218] border border-[#323949] text-base sm:text-xs text-white" required />
+              <button type="submit" class="h-9 sm:h-8 px-2.5 rounded-lg ddb-btn-primary text-xs font-extrabold shrink-0" aria-label="Add journal entry">+</button>
             </div>
-            <textarea id="camp-note-body" rows="1" aria-label="Journal entry details" placeholder="Session recap, handout text, clues..." class="w-full p-2 rounded-lg bg-[#0f1218] border border-[#323949] text-[11px] text-slate-200"></textarea>
+            <textarea id="camp-note-body" rows="2" aria-label="Journal entry details" placeholder="Session recap, handout text, clues..." class="w-full p-2 rounded-lg bg-[#0f1218] border border-[#323949] text-base sm:text-xs text-slate-200"></textarea>
           </form>
           <div class="space-y-1.5">
             ${notes.length === 0 ? `<div class="text-[11px] text-slate-400 py-1">No journal entries yet.</div>` : notes.map((n) => `

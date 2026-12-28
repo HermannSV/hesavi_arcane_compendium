@@ -1471,6 +1471,51 @@ export function mountBattlemapView(container, initialSess, app) {
   }
 
   function onKeyDown(e) {
+    const tgt = e.target;
+    const tag = tgt && tgt.tagName ? tgt.tagName.toUpperCase() : '';
+    const isTyping = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || Boolean(tgt && tgt.isContentEditable);
+    if (!isTyping && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      const k = String(e.key || '').toLowerCase();
+      const effDM = effectiveDM();
+      const curMap = getBattlemaps(sess.sharedDoc).find((m) => m.id === getActiveBattlemapId(sess.sharedDoc)) || null;
+      if (k === 'm') {
+        ui.tool = 'move';
+        if (canvasEl) canvasEl.classList.remove('is-crosshair');
+        updateTopBadge(curMap);
+        renderChrome();
+        return;
+      }
+      if (k === 'r') {
+        ui.tool = ui.tool === 'ruler' ? 'move' : 'ruler';
+        if (canvasEl) canvasEl.classList.toggle('is-crosshair', ui.tool !== 'move');
+        updateTopBadge(curMap);
+        renderChrome();
+        return;
+      }
+      if (k === 'p') {
+        ui.tool = ui.tool === 'ping' ? 'move' : 'ping';
+        if (canvasEl) canvasEl.classList.toggle('is-crosshair', ui.tool !== 'move');
+        updateTopBadge(curMap);
+        renderChrome();
+        return;
+      }
+      if (k === 'f' && effDM) {
+        ui.tool = ui.tool === 'fog-reveal' ? 'fog-hide' : (ui.tool === 'fog-hide' ? 'move' : 'fog-reveal');
+        if (canvasEl) canvasEl.classList.toggle('is-crosshair', ui.tool !== 'move');
+        updateTopBadge(curMap);
+        renderChrome();
+        return;
+      }
+      if (k === 'n' && effDM) {
+        const initState = getInitiativeState(sess.sharedDoc);
+        if (initState.entries.length > 0 && initState.combatStarted) {
+          stepInitiativeTurn(sess.sharedDoc, 1);
+          renderChrome();
+          scheduleDraw();
+          return;
+        }
+      }
+    }
     if (e.key !== 'Escape') return;
     const hasOpenOverlay = app && app.state && (app.state.campaignDrawer || app.state.vttLeftWing || app.state.sourcebooksModalOpen || app.state.sheetEditModal || app.state.inlinePanel);
     if (hasOpenOverlay) return;
@@ -1777,7 +1822,8 @@ export function mountBattlemapView(container, initialSess, app) {
             <button type="button" id="vtt-btn-pov" class="hesavi-vtt-tool-btn ${ui.playerViewPreview ? 'is-open' : ''}" title="Switch to Player View">POV</button>
           </div>
         ` : ''}
-        ${isDM && ui.playerViewPreview ? `<button type="button" id="vtt-btn-pov" class="hesavi-vtt-tool-btn is-open hesavi-vtt-desktop-only hesavi-vtt-pov-exit-center" title="Return to DM view">Exit POV</button>` : ''}
+        ${effDM ? `<button type="button" id="vtt-btn-dm-mobile" class="hesavi-vtt-tool-btn hesavi-vtt-mobile-only ${ui.drawer === 'dm-tools' ? 'is-open' : ''}" aria-expanded="${ui.drawer === 'dm-tools'}">DM Tools${totalInit > 0 ? ` (${totalInit})` : ''}</button>` : ''}
+        ${isDM && ui.playerViewPreview ? `<button type="button" id="vtt-btn-pov" class="hesavi-vtt-tool-btn is-open hesavi-vtt-desktop-only hesavi-vtt-pov-exit-center" title="Return to DM view">Exit POV</button><button type="button" id="vtt-btn-pov-mobile" class="hesavi-vtt-tool-btn is-open hesavi-vtt-mobile-only" title="Return to DM view">Exit POV</button>` : ''}
         <div class="hesavi-vtt-toolbar-group hesavi-vtt-toolbar-right" role="group" aria-label="Player tools">
           <button type="button" id="vtt-btn-select" class="hesavi-vtt-tool-btn inline-flex items-center gap-1 ${ui.tool === 'select' ? 'is-active' : ''}" aria-pressed="${ui.tool === 'select'}" aria-label="Select and move multiple tokens" title="${selectedTokenIds.size > 1 ? `Select / Move Group (${selectedTokenIds.size} selected)` : 'Select / Move Group (or Ctrl/Cmd + click/drag)'}">
             <svg width="16" height="16" class="shrink-0" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2" stroke-dasharray="3.5 3"/><circle cx="9.5" cy="9.5" r="1.5" fill="currentColor" stroke="none"/><circle cx="14.5" cy="14.5" r="1.5" fill="currentColor" stroke="none"/></svg>
@@ -1882,6 +1928,15 @@ export function mountBattlemapView(container, initialSess, app) {
     toolbarEl.querySelector('#vtt-btn-encounter')?.addEventListener('click', toggleEncounter);
     toolbarEl.querySelector('#vtt-btn-assets')?.addEventListener('click', toggleAssets);
     toolbarEl.querySelector('#vtt-btn-tokens')?.addEventListener('click', toggleTokens);
+    toolbarEl.querySelector('#vtt-btn-dm-mobile')?.addEventListener('click', () => {
+      ui.rulerMenuOpen = false;
+      ui.drawMenuOpen = false;
+      ui.fogMenuOpen = false;
+      ui.initMenuOpen = false;
+      ui.drawer = ui.drawer === 'dm-tools' ? null : 'dm-tools';
+      renderChrome();
+    });
+    toolbarEl.querySelector('#vtt-btn-pov-mobile')?.addEventListener('click', togglePov);
     toolbarEl.querySelector('#vtt-btn-select')?.addEventListener('click', () => {
       if (ui.tool === 'select') {
         setTool('move');
@@ -2369,6 +2424,66 @@ export function mountBattlemapView(container, initialSess, app) {
     if (!ui.drawer || !effDM) { drawerEl.innerHTML = ''; return; }
     if (ui.drawer === 'encounter') { renderEncounterDrawer(activeMap); return; }
 
+    if (ui.drawer === 'dm-tools') {
+      const initState = getInitiativeState(sess.sharedDoc);
+      const hiddenCount = getHiddenMonsters(sess.dmOnlyDoc).length;
+      const totalInit = initState.entries.length + hiddenCount;
+      const hasInitEntries = initState.entries.length > 0;
+      const canSortInit = initState.entries.length > 1;
+      const fogOn = Boolean(activeMap && activeMap.fogEnabled);
+      drawerEl.innerHTML = `
+        <div class="ddb-card-alt p-3 space-y-3 text-xs">
+          <div class="flex items-center justify-between gap-2">
+            <strong class="text-amber-300 uppercase tracking-wider text-xs">DM Battlemap Tools</strong>
+            <button type="button" id="vtt-drawer-close" class="h-9 px-3 rounded-lg bg-[#232833] border border-[#384152] text-xs font-bold text-slate-200">Close</button>
+          </div>
+          <div class="grid grid-cols-2 gap-2">
+            <button type="button" id="vtt-mob-assets" class="min-h-[44px] px-3 rounded-lg bg-[#1b1f27] border border-[#323949] font-bold text-white text-left">Map Library</button>
+            <button type="button" id="vtt-mob-fit" class="min-h-[44px] px-3 rounded-lg bg-[#1b1f27] border border-[#323949] font-bold text-white text-left">Fit Map</button>
+            <button type="button" id="vtt-mob-encounter" class="min-h-[44px] px-3 rounded-lg bg-[#1b1f27] border border-[#323949] font-bold text-white text-left">Encounter${totalInit > 0 ? ` (${totalInit})` : ''}</button>
+            <button type="button" id="vtt-mob-tokens" class="min-h-[44px] px-3 rounded-lg bg-[#1b1f27] border border-[#323949] font-bold text-white text-left">+ Add Token</button>
+            <button type="button" id="vtt-mob-fog-reveal" class="min-h-[44px] px-3 rounded-lg border font-bold text-left ${ui.tool === 'fog-reveal' ? 'bg-[#c53131] border-[#ef4444] text-white' : 'bg-[#1b1f27] border-[#323949] text-slate-200'}">Fog: Reveal</button>
+            <button type="button" id="vtt-mob-fog-hide" class="min-h-[44px] px-3 rounded-lg border font-bold text-left ${ui.tool === 'fog-hide' ? 'bg-[#c53131] border-[#ef4444] text-white' : 'bg-[#1b1f27] border-[#323949] text-slate-200'}">Fog: Hide</button>
+            <button type="button" id="vtt-mob-draw" class="min-h-[44px] px-3 rounded-lg border font-bold text-left ${ui.tool === 'draw' ? 'bg-[#c53131] border-[#ef4444] text-white' : 'bg-[#1b1f27] border-[#323949] text-slate-200'}">Draw AoE</button>
+            <button type="button" id="vtt-mob-pov" class="min-h-[44px] px-3 rounded-lg bg-[#1b1f27] border border-[#323949] font-bold text-amber-300 text-left">Preview Player POV</button>
+          </div>
+          ${activeMap ? `
+            <label class="flex items-center gap-2 p-2.5 rounded-lg bg-[#14171f] border border-[#2a303c] text-xs font-bold text-slate-200 cursor-pointer">
+              <input id="vtt-mob-fog-toggle" type="checkbox" ${fogOn ? 'checked' : ''} class="w-4 h-4 accent-[#c53131]" />
+              <span>Fog of War Enabled</span>
+            </label>
+          ` : ''}
+          <div class="pt-2 border-t border-[#2a303c] space-y-2">
+            <div class="text-xs font-extrabold uppercase tracking-wider text-slate-400">Combat &amp; Initiative</div>
+            <div class="grid grid-cols-2 gap-2">
+              <button type="button" id="vtt-mob-banner" class="min-h-[44px] px-3 rounded-lg border font-bold ${initState.bannerActive ? 'bg-emerald-950/70 border-emerald-500/50 text-emerald-200' : 'bg-[#1b1f27] border-amber-500/40 text-amber-300'}">${initState.bannerActive ? 'Banner: ON' : 'Show Banner'}</button>
+              ${initState.combatStarted
+                ? `<button type="button" id="vtt-mob-end" class="min-h-[44px] px-3 rounded-lg bg-rose-950/70 border border-rose-500/40 font-bold text-rose-200">End Combat</button>`
+                : `<button type="button" id="vtt-mob-start" ${hasInitEntries ? '' : 'disabled'} class="min-h-[44px] px-3 rounded-lg border font-bold ${hasInitEntries ? 'bg-emerald-950/70 border-emerald-500/40 text-emerald-200' : 'bg-[#1b1f27] border-[#323949] text-slate-500 opacity-50'}">Start Combat</button>`}
+              <button type="button" id="vtt-mob-sort" ${canSortInit ? '' : 'disabled'} class="min-h-[44px] px-3 rounded-lg bg-[#1b1f27] border border-[#323949] font-bold text-slate-200 col-span-2 ${canSortInit ? '' : 'opacity-50'}">Sort by Initiative</button>
+            </div>
+          </div>
+          ${ui.tool !== 'move' ? `<button type="button" id="vtt-mob-tool-move" class="w-full min-h-[44px] rounded-lg ddb-btn-primary text-xs font-extrabold">Back to Move / Pan Tool</button>` : ''}
+        </div>
+      `;
+      drawerEl.querySelector('#vtt-drawer-close')?.addEventListener('click', () => { ui.drawer = null; renderChrome(); });
+      drawerEl.querySelector('#vtt-mob-assets')?.addEventListener('click', () => { ui.drawer = 'assets'; refreshStorage(); renderChrome(); });
+      drawerEl.querySelector('#vtt-mob-fit')?.addEventListener('click', () => { ui.drawer = null; fitCameraToMap(activeMap); renderChrome(); });
+      drawerEl.querySelector('#vtt-mob-encounter')?.addEventListener('click', () => { ui.drawer = 'encounter'; renderChrome(); });
+      drawerEl.querySelector('#vtt-mob-tokens')?.addEventListener('click', () => { ui.drawer = 'tokens'; renderChrome(); });
+      drawerEl.querySelector('#vtt-mob-fog-reveal')?.addEventListener('click', () => { ui.tool = ui.tool === 'fog-reveal' ? 'move' : 'fog-reveal'; ui.drawer = null; if (canvasEl) canvasEl.classList.toggle('is-crosshair', ui.tool !== 'move'); updateTopBadge(activeMap); renderChrome(); });
+      drawerEl.querySelector('#vtt-mob-fog-hide')?.addEventListener('click', () => { ui.tool = ui.tool === 'fog-hide' ? 'move' : 'fog-hide'; ui.drawer = null; if (canvasEl) canvasEl.classList.toggle('is-crosshair', ui.tool !== 'move'); updateTopBadge(activeMap); renderChrome(); });
+      drawerEl.querySelector('#vtt-mob-draw')?.addEventListener('click', () => { ui.tool = ui.tool === 'draw' ? 'move' : 'draw'; ui.drawer = null; if (canvasEl) canvasEl.classList.toggle('is-crosshair', ui.tool !== 'move'); updateTopBadge(activeMap); renderChrome(); });
+      drawerEl.querySelector('#vtt-mob-pov')?.addEventListener('click', () => { ui.drawer = null; togglePov(); });
+      drawerEl.querySelector('#vtt-mob-fog-toggle')?.addEventListener('change', (ev) => { if (!activeMap) return; upsertBattlemap(sess.sharedDoc, { id: activeMap.id, fogEnabled: ev.target.checked }); scheduleDraw(); renderChrome(); });
+      drawerEl.querySelector('#vtt-mob-banner')?.addEventListener('click', () => { toggleInitiativeBanner(); renderChrome(); scheduleDraw(); });
+      drawerEl.querySelector('#vtt-mob-start')?.addEventListener('click', () => { if (!hasInitEntries) return; startCombat(sess.sharedDoc); ui.drawer = null; renderChrome(); scheduleDraw(); });
+      drawerEl.querySelector('#vtt-mob-end')?.addEventListener('click', () => { endCombat(sess.sharedDoc); ui.drawer = null; renderChrome(); scheduleDraw(); });
+      drawerEl.querySelector('#vtt-mob-sort')?.addEventListener('click', () => { if (!canSortInit) return; sortInitiativeByRoll(sess.sharedDoc); renderChrome(); });
+      drawerEl.querySelector('#vtt-mob-tool-move')?.addEventListener('click', () => { ui.tool = 'move'; ui.drawer = null; if (canvasEl) canvasEl.classList.remove('is-crosshair'); updateTopBadge(activeMap); renderChrome(); });
+      return;
+    }
+
     if (ui.drawer === 'assets') {
       const sum = ui.storageSummary;
       const pct = sum && sum.quotaBytes ? Math.max(1, Math.min(100, Math.round(sum.percent))) : 0;
@@ -2718,13 +2833,16 @@ export function mountBattlemapView(container, initialSess, app) {
         <div class="flex items-center gap-1 flex-wrap">
           ${canEdit && canSeeExactHp ? `
             <div class="inline-flex items-center gap-0.5 ui-num">
-              <span class="text-[10px] font-bold text-slate-400 mr-0.5">HP</span>
-              <input id="vtt-tok-hp-input" type="number" min="0" value="${tok.hp !== null && tok.hp !== undefined ? esc(tok.hp) : ''}" placeholder="—" aria-label="Token HP" class="h-6 w-11 px-1 rounded bg-[#0f1218] border border-[#323949] focus:border-emerald-400 focus:outline-none text-center text-[11px] font-extrabold text-emerald-300" />
-              ${effDM ? `<span class="text-slate-500">/</span><input id="vtt-tok-maxhp-input" type="number" min="1" value="${tok.maxHp !== null && tok.maxHp !== undefined ? esc(tok.maxHp) : ''}" placeholder="Max" aria-label="Token max HP" class="h-6 w-11 px-1 rounded bg-[#0f1218] border border-[#323949] focus:border-emerald-400 focus:outline-none text-center text-[11px] font-bold text-slate-200" />` : (tok.maxHp ? `<span class="text-[10px] font-bold text-slate-400">/${esc(tok.maxHp)}</span>` : '')}
+              <span class="text-xs font-bold text-slate-400 mr-0.5">HP</span>
+              <input id="vtt-tok-hp-input" type="number" min="0" value="${tok.hp !== null && tok.hp !== undefined ? esc(tok.hp) : ''}" placeholder="—" aria-label="Token HP" class="h-7 w-12 px-1 rounded bg-[#0f1218] border border-[#323949] focus:border-emerald-400 focus:outline-none text-center text-xs font-extrabold text-emerald-300" />
+              ${effDM ? `<span class="text-slate-500">/</span><input id="vtt-tok-maxhp-input" type="number" min="1" value="${tok.maxHp !== null && tok.maxHp !== undefined ? esc(tok.maxHp) : ''}" placeholder="Max" aria-label="Token max HP" class="h-7 w-12 px-1 rounded bg-[#0f1218] border border-[#323949] focus:border-emerald-400 focus:outline-none text-center text-xs font-bold text-slate-200" />` : (tok.maxHp ? `<span class="text-xs font-bold text-slate-400">/${esc(tok.maxHp)}</span>` : '')}
             </div>
-          ` : (canSeeExactHp && tok.hp !== null ? `<span class="ui-num text-[10px] font-bold text-emerald-300">HP ${tok.hp}${tok.maxHp ? `/${tok.maxHp}` : ''}</span>` : '')}
-          ${hpStatus ? `<span class="text-[10px] font-extrabold hesavi-init-status-${hpStatus.tone}">${esc(hpStatus.label)}</span>` : ''}
-          ${tok.ac !== null && canSeeExactHp ? `<span class="ui-num text-[10px] font-bold text-amber-300 ml-auto">AC ${tok.ac}</span>` : ''}
+            <div class="inline-flex items-center gap-1 ui-num w-full pt-0.5">
+              ${[-5, -1, 1, 5].map((d) => `<button type="button" data-vtt-tok-hp-delta="${d}" class="flex-1 h-7 rounded border text-xs font-bold ${d < 0 ? 'bg-rose-950/60 border-rose-500/40 text-rose-200 hover:bg-rose-900/70' : 'bg-emerald-950/60 border-emerald-500/40 text-emerald-200 hover:bg-emerald-900/70'}" aria-label="${d < 0 ? `Subtract ${Math.abs(d)} HP` : `Add ${d} HP`}">${d > 0 ? `+${d}` : d}</button>`).join('')}
+            </div>
+          ` : (canSeeExactHp && tok.hp !== null ? `<span class="ui-num text-xs font-bold text-emerald-300">HP ${tok.hp}${tok.maxHp ? `/${tok.maxHp}` : ''}</span>` : '')}
+          ${hpStatus ? `<span class="text-xs font-extrabold hesavi-init-status-${hpStatus.tone}">${esc(hpStatus.label)}</span>` : ''}
+          ${tok.ac !== null && canSeeExactHp ? `<span class="ui-num text-xs font-bold text-amber-300 ml-auto">AC ${tok.ac}</span>` : ''}
         </div>
         ${effDM ? `
           <div class="flex items-center gap-1 flex-wrap">
@@ -2920,6 +3038,17 @@ export function mountBattlemapView(container, initialSess, app) {
       };
       tokenBarEl.querySelector('#vtt-tok-hp-input')?.addEventListener('change', applyHp);
       tokenBarEl.querySelector('#vtt-tok-maxhp-input')?.addEventListener('change', applyHp);
+      tokenBarEl.querySelectorAll('[data-vtt-tok-hp-delta]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const hpInp = tokenBarEl.querySelector('#vtt-tok-hp-input');
+          if (!hpInp) return;
+          const delta = Number(btn.getAttribute('data-vtt-tok-hp-delta')) || 0;
+          const curVal = Number(hpInp.value !== '' ? hpInp.value : (tok.hp ?? 0)) || 0;
+          const cap = tok.maxHp !== null && tok.maxHp !== undefined ? Number(tok.maxHp) : 9999;
+          hpInp.value = String(Math.max(0, Math.min(cap || 9999, curVal + delta)));
+          applyHp();
+        });
+      });
     }
     if (effDM) {
       tokenBarEl.querySelector('#vtt-tok-size')?.addEventListener('click', () => {

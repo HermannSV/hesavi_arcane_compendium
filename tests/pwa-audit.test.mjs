@@ -1278,13 +1278,13 @@ test('Wave 1 UI ergonomics, a11y, draft safety, and 6-theme WCAG AA contrast', a
   assert.ok(switchFnMatch, 'switchMainTab should exist');
   assert.ok(!switchFnMatch[0].includes('state.builder = null'), 'Switching main tabs must preserve unsaved Builder draft');
 
-  // F35: all 6 built-in themes pass WCAG AA >= 4.5:1 on both active nav and primary buttons
+  // F35: all 7 built-in themes (6 dark + High-Contrast Parchment light) pass WCAG AA >= 4.5:1 on both active nav and primary buttons
   const presetsMatch = appSrc.match(/const APP_THEME_PRESETS = \[[\s\S]*?\n\];/);
   const contrastMatch = appSrc.match(/function parseHexRgb[\s\S]*?return \{ accentText, accentInk \};\n\}/);
   assert.ok(presetsMatch && contrastMatch, 'Theme presets and contrast helper should exist');
   const ctx = {};
   vm.runInNewContext(`${presetsMatch[0]}\n${contrastMatch[0]}\nglobalThis.PRESETS = APP_THEME_PRESETS;\nglobalThis.compute = computeThemeContrastTokens;\nglobalThis.ratio = wcagContrastRatio;`, ctx);
-  assert.equal(ctx.PRESETS.length, 6);
+  assert.equal(ctx.PRESETS.length, 7);
   for (const p of ctx.PRESETS) {
     const { accentText, accentInk } = ctx.compute(p.colors.accentColor, p.colors.headerBgColor);
     const navRatio = ctx.ratio(accentText, p.colors.headerBgColor);

@@ -496,10 +496,10 @@ function renderPanel(root, app) {
       </div>
 
       <div class="flex flex-col sm:flex-row gap-2">
-        <input id="hesavi-p2p-code-input" type="text" aria-label="P2P room code" value="${esc(uiState.pairCode)}" placeholder="Room code (e.g. arcane-7x9k)" class="flex-1 h-9 px-3 rounded-lg bg-[#0e0e11] border border-[#323949] focus:border-emerald-400 focus:outline-none text-xs font-mono text-emerald-300 placeholder-slate-500" />
+        <input id="hesavi-p2p-code-input" type="text" aria-label="P2P room code" value="${esc(uiState.pairCode)}" placeholder="Room code (e.g. arcane-7x9k)" class="flex-1 h-10 sm:h-9 px-3 rounded-lg bg-[#0e0e11] border border-[#323949] focus:border-emerald-400 focus:outline-none text-base sm:text-xs font-mono text-emerald-300 placeholder-slate-500" />
         <div class="flex items-center gap-1.5 shrink-0">
-          <button type="button" id="hesavi-p2p-gen-btn" class="h-9 px-2.5 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-[11px] font-bold text-amber-300 whitespace-nowrap">New Code</button>
-          <button type="button" id="hesavi-p2p-start-btn" class="h-9 px-3.5 rounded-lg ddb-btn-primary text-xs font-extrabold whitespace-nowrap">${_activeRoom ? 'Stop Pair' : 'Start Pair'}</button>
+          <button type="button" id="hesavi-p2p-gen-btn" class="h-10 sm:h-9 px-2.5 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-xs font-bold text-amber-300 whitespace-nowrap">New Code</button>
+          <button type="button" id="hesavi-p2p-start-btn" class="h-10 sm:h-9 px-3.5 rounded-lg ddb-btn-primary text-xs font-extrabold whitespace-nowrap">${_activeRoom ? 'Stop Pair' : 'Start Pair'}</button>
         </div>
       </div>
 
@@ -544,7 +544,7 @@ function renderPanel(root, app) {
                 <div class="hesavi-qr-box shrink-0">${uiState.offlineQrSvg}</div>
                 <div class="flex-1 w-full space-y-2">
                   <textarea id="hesavi-off-offer-out" rows="2" readonly class="w-full p-2 rounded-lg bg-[#09090b] border border-[#323949] font-mono text-[10px] text-slate-300">${esc(uiState.offlineOfferCode)}</textarea>
-                  <input id="hesavi-off-answer-in" type="text" placeholder="Paste reply answer code (H1:...)" class="w-full h-9 px-2.5 rounded-lg bg-[#09090b] border border-[#323949] font-mono text-[11px] text-emerald-300" />
+                  <input id="hesavi-off-answer-in" type="text" placeholder="Paste reply answer code (H1:...)" class="w-full h-10 sm:h-9 px-2.5 rounded-lg bg-[#09090b] border border-[#323949] font-mono text-base sm:text-xs text-emerald-300" />
                   <div class="flex gap-2">
                     <button type="button" id="hesavi-off-accept-btn" class="px-3 py-1.5 rounded-lg ddb-btn-primary text-xs font-bold">Accept Answer</button>
                     <button type="button" id="hesavi-off-scan-btn" class="px-3 py-1.5 rounded-lg bg-[#232833] border border-[#384152] text-xs font-bold text-sky-300">${uiState.scanning ? 'Stop Camera' : 'Scan Reply QR'}</button>
@@ -553,8 +553,8 @@ function renderPanel(root, app) {
               </div>
             ` : ''}
           ` : `
-            <p class="text-[11px] text-slate-400">Scan or paste the Host's offer code to generate your reply QR code.</p>
-            <input id="hesavi-off-offer-in" type="text" value="${esc(uiState.offlineOfferCode)}" placeholder="Paste Host offer code (H1:...)" class="w-full h-9 px-2.5 rounded-lg bg-[#09090b] border border-[#323949] font-mono text-[11px] text-sky-300" />
+            <p class="text-xs text-slate-400">Scan or paste the Host's offer code to generate your reply QR code.</p>
+            <input id="hesavi-off-offer-in" type="text" value="${esc(uiState.offlineOfferCode)}" placeholder="Paste Host offer code (H1:...)" class="w-full h-10 sm:h-9 px-2.5 rounded-lg bg-[#09090b] border border-[#323949] font-mono text-base sm:text-xs text-sky-300" />
             <div class="flex gap-2">
               <button type="button" id="hesavi-off-join-start" class="px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-xs font-bold text-white">Create Reply QR</button>
               <button type="button" id="hesavi-off-scan-btn" class="px-3 py-1.5 rounded-lg bg-[#232833] border border-[#384152] text-xs font-bold text-sky-300">${uiState.scanning ? 'Stop Camera' : 'Scan Offer QR'}</button>

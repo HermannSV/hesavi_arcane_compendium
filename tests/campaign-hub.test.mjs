@@ -167,20 +167,31 @@ test('1. buildPartyCardSnapshot computes AC, Passive Perception (+5 Observant), 
     getEffectiveProfBonus: () => 3,
     computeArmorClass: (_ch, totals) => 12 + Math.floor((totals.DEX - 10) / 2) + 2,
     getCharClassLevel: () => 0,
-    getSkillBonus: (_ch, skill, totals, prof) => (skill === 'Perception' ? Math.floor((totals.WIS - 10) / 2) + prof : 0),
+    getSkillBonus: (_ch, skill, totals, prof) => {
+      if (skill === 'Perception') return Math.floor((totals.WIS - 10) / 2) + prof;
+      if (skill === 'Investigation') return Math.floor((totals.INT - 10) / 2) + prof;
+      if (skill === 'Insight') return Math.floor((totals.WIS - 10) / 2);
+      return 0;
+    },
     getAllEffectiveFeats: () => [{ name: 'Observant' }],
-    formatCharacterClassSummary: () => 'Ranger 5'
+    formatCharacterClassSummary: () => 'Ranger 5',
+    getRaceObj: (rk) => (rk === 'elf' ? { name: 'Elf', darkvision: 60 } : null),
+    getSubraceObj: (_r, sk) => (sk === 'drow' ? { name: 'Drow', darkvision: 120 } : null),
+    computeActiveMagicItemBenefits: () => ({ darkvisionBonus: 0, truesight: 0 })
   };
 
   const hugeAvatar = 'data:image/png;base64,' + 'A'.repeat(MAX_ROSTER_AVATAR_BYTES + 100);
   const card = buildPartyCardSnapshot({
     id: 'pc_lyra',
     name: 'Lyra',
+    raceKey: 'elf',
+    subraceKey: 'drow',
     level: 5,
     currentHp: 31,
     maxHp: 44,
     tempHp: 6,
-    conditions: ['Poisoned', 'Concentrating'],
+    customSenses: { blindsight: 10 },
+    conditions: ['Poisoned', 'Concentrating', 'Exhaustion 3+'],
     inspiration: true,
     avatarDataUrl: hugeAvatar,
     updatedAt: 12345
@@ -188,14 +199,21 @@ test('1. buildPartyCardSnapshot computes AC, Passive Perception (+5 Observant), 
 
   assert.equal(card.id, 'pc_lyra');
   assert.equal(card.playerName, 'Sam');
+  assert.equal(card.raceName, 'Drow');
   assert.equal(card.classSummary, 'Ranger 5');
   assert.equal(card.ac, 17);
   // 10 + WIS(+2) + Prof(+3) + Observant(+5) = 20
   assert.equal(card.passivePerception, 20);
+  // 10 + INT(+1) + Prof(+3) + Observant(+5) = 19
+  assert.equal(card.passiveInvestigation, 19);
+  // 10 + WIS(+2) = 12
+  assert.equal(card.passiveInsight, 12);
+  assert.equal(card.exhaustionLevel, 3);
+  assert.deepEqual(card.senses, ['Darkvision 120 ft.', 'Blindsight 10 ft.']);
   assert.equal(card.hp, 31);
   assert.equal(card.maxHp, 44);
   assert.equal(card.tempHp, 6);
-  assert.deepEqual(card.conditions, ['Poisoned', 'Concentrating']);
+  assert.deepEqual(card.conditions, ['Poisoned', 'Concentrating', 'Exhaustion 3+']);
   assert.equal(card.inspiration, true);
   assert.equal(card.avatarDataUrl, '', 'Oversized avatarDataUrl must be omitted from party roster card');
 

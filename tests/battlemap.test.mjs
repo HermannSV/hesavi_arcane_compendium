@@ -343,7 +343,8 @@ test('6. VTT .hidden cascade fix, BG3 Initiative banner, Encounter split, mobile
   assert.ok(!viewSrc.includes('id="vtt-init-form"'), 'Custom encounter form row must be removed');
   assert.ok(!viewSrc.includes('id="vtt-init-fab"'), 'Legacy #vtt-init-fab must be removed');
   assert.ok(!viewSrc.includes('vtt-mobile-tabs'), 'Legacy #vtt-mobile-tabs must be removed');
-  assert.ok(!viewSrc.includes('data-vtt-tok-hp'), 'Legacy +/- token HP stepper buttons must be removed');
+  assert.ok(viewSrc.includes('data-vtt-tok-hp-delta'), 'Quick -5/-1/+1/+5 token HP delta steppers should exist');
+  assert.ok(viewSrc.includes('id="vtt-btn-dm-mobile"'), 'Mobile DM Tools button should exist');
   assert.ok(!viewSrc.includes('vtt-dice-panel'), 'Redundant #vtt-dice-panel must be removed');
   assert.ok(!viewSrc.includes('vtt-mobile-tab-dice'), 'Redundant #vtt-mobile-tab-dice must be removed');
 

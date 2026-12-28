@@ -272,18 +272,18 @@
     /* Extra-Compact Navigation & Controls in Mobile Landscape Mode for 2-Column Character Sheet */
     @media (orientation: landscape) and (max-height: 560px) {
       body.in-character-sheet header nav {
-        height: 1.7rem !important; /* 27px ultra-slim bar in landscape */
+        height: 2.5rem !important; /* Accessible 40px slim bar in landscape */
       }
       body.in-character-sheet header nav .nav-tab-btn {
         flex-direction: row !important;
         gap: 0.35rem !important;
       }
       body.in-character-sheet header nav .nav-tab-btn svg {
-        width: 0.75rem !important;
-        height: 0.75rem !important;
+        width: 0.9rem !important;
+        height: 0.9rem !important;
       }
       body.in-character-sheet header nav .nav-tab-btn span {
-        font-size: 9.5px !important;
+        font-size: 11px !important;
       }
       body.in-character-sheet #app-main {
         padding-top: 0.25rem !important;
@@ -1823,15 +1823,15 @@
       padding: 0 0.25rem;
       border-radius: 0.375rem;
       border: 1px solid var(--ddb-border);
-      background: #232833;
-      font-size: 0.625rem;
+      background: var(--ddb-card-alt);
+      font-size: 0.6875rem;
       font-weight: 700;
       flex-shrink: 0;
       transition: border-color 120ms ease, background-color 120ms ease;
     }
     .hesavi-vtt-tok-icon-btn:hover {
       border-color: var(--ddb-gold);
-      background: #2e3543;
+      background: var(--ddb-card);
     }
     .hesavi-vtt-cond-chip {
       display: inline-flex;
@@ -3177,3 +3177,371 @@
         transition: none;
       }
     }
+
+    /* ========================================================================
+       UI/UX Audit Updates: Missing Static Tailwind Utilities, Roster Cards,
+       Header Help Trigger, Tablet/Touch Ergonomics & Light-Theme Parity
+       ======================================================================== */
+    .z-10 { z-index: 10; }
+    .w-16 { width: 4rem; }
+    .min-w-7 { min-width: 1.75rem; }
+    .min-w-\[3\.2rem\] { min-width: 3.2rem; }
+    .max-w-\[190px\] { max-width: 190px; }
+    .min-h-\[1\.25rem\] { min-height: 1.25rem; }
+    .gap-x-4 { column-gap: 1rem; }
+    .p-0\.5 { padding: 0.125rem; }
+    .px-0\.5 { padding-left: 0.125rem; padding-right: 0.125rem; }
+    .py-4 { padding-top: 1rem; padding-bottom: 1rem; }
+    .pl-5 { padding-left: 1.25rem; }
+    .pr-5 { padding-right: 1.25rem; }
+    .top-2 { top: 0.5rem; }
+    .border-0 { border-width: 0px; }
+    .self-center { align-self: center; }
+    .opacity-70 { opacity: 0.7; }
+    .opacity-80 { opacity: 0.8; }
+    .text-slate-950 { color: #020617; }
+    .text-amber-200\/90 { color: rgba(253, 230, 138, 0.9); }
+    .bg-\[\#0e1117\] { background-color: var(--ddb-input-bg); }
+    .bg-\[\#14171f\]\/70 { background-color: color-mix(in srgb, var(--ddb-input-bg) 70%, transparent); }
+    .bg-amber-950\/50 { background-color: rgba(69, 26, 3, 0.5); }
+    .bg-purple-950\/70 { background-color: rgba(59, 7, 100, 0.7); }
+    .bg-rose-950\/40 { background-color: rgba(76, 5, 25, 0.4); }
+    .bg-rose-950\/50 { background-color: rgba(76, 5, 25, 0.5); }
+    .bg-sky-950\/70 { background-color: rgba(8, 47, 73, 0.7); }
+    .border-amber-400\/50 { border-color: rgba(251, 191, 36, 0.5); }
+    .focus\:border-emerald-400:focus { border-color: #34d399; }
+    .focus\:border-sky-400:focus { border-color: #38bdf8; }
+    .hover\:bg-amber-500\/35:hover { background-color: rgba(245, 158, 11, 0.35); }
+    .hover\:bg-emerald-900\/60:hover { background-color: rgba(6, 78, 59, 0.6); }
+    .hover\:bg-purple-900\/60:hover { background-color: rgba(88, 28, 135, 0.6); }
+    .hover\:border-\[\#ef4444\]:hover { border-color: #ef4444; }
+    .hover\:border-emerald-400:hover { border-color: #34d399; }
+    .hover\:border-rose-500\/50:hover { border-color: rgba(244, 63, 94, 0.5); }
+    @media (min-width: 640px) {
+      .sm\:items-start { align-items: flex-start; }
+      .sm\:justify-end { justify-content: flex-end; }
+      .sm\:justify-start { justify-content: flex-start; }
+      .sm\:p-2\.5 { padding: 0.625rem; }
+      .sm\:px-2 { padding-left: 0.5rem; padding-right: 0.5rem; }
+    }
+
+    /* Header Quick Start & Help Button */
+    .ui-nav-help-btn {
+      width: 2.25rem;
+      height: 2.25rem;
+      border-radius: 9999px;
+      border: 1px solid var(--ddb-border);
+      background-color: var(--ddb-input-bg);
+      color: var(--ddb-text-muted);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      transition: border-color 140ms ease, color 140ms ease, background-color 140ms ease;
+    }
+    .ui-nav-help-btn:hover {
+      border-color: var(--ddb-gold);
+      color: var(--ddb-gold);
+      background-color: var(--ddb-card-alt);
+    }
+
+    /* Screenshot-inspired Campaign Party Roster Cards */
+    .hesavi-roster-mosaic {
+      display: grid;
+      grid-template-columns: repeat(1, minmax(0, 1fr));
+      gap: 0.625rem;
+    }
+    @media (min-width: 720px) {
+      .hesavi-roster-mosaic {
+        grid-template-columns: repeat(auto-fill, minmax(330px, 1fr));
+        gap: 0.75rem;
+      }
+    }
+    .hesavi-roster-card {
+      padding: 0.75rem;
+      gap: 0.65rem;
+      background-color: var(--ddb-card-alt);
+      border: 1px solid var(--ddb-border);
+      border-radius: 0.75rem;
+    }
+    .hesavi-roster-card-top {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 0.65rem;
+      min-width: 0;
+    }
+    .hesavi-roster-card-id {
+      display: flex;
+      align-items: flex-start;
+      gap: 0.65rem;
+      min-width: 0;
+      flex: 1 1 auto;
+    }
+    .hesavi-roster-avatar {
+      width: 3.5rem;
+      height: 3.5rem;
+      border-radius: 0.625rem;
+      object-fit: cover;
+      border: 1.5px solid var(--ddb-border);
+      background-color: var(--ddb-input-bg);
+      flex-shrink: 0;
+    }
+    .hesavi-roster-avatar-fallback {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 1rem;
+      font-weight: 800;
+      color: var(--ddb-gold);
+      background: linear-gradient(135deg, color-mix(in srgb, var(--ddb-red) 45%, var(--ddb-card)), var(--ddb-input-bg));
+    }
+    .hesavi-roster-dot {
+      color: var(--ddb-red);
+      padding: 0 0.28rem;
+      font-weight: 900;
+    }
+    .hesavi-roster-vitals-col {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 0.35rem;
+      flex-shrink: 0;
+      min-width: 5.5rem;
+    }
+    .hesavi-roster-hp-pill {
+      width: 100%;
+      padding: 0.35rem 0.55rem;
+      border-radius: 0.65rem;
+      background-color: var(--ddb-input-bg);
+      border: 1.5px solid var(--ddb-border);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 0.15rem;
+      text-align: center;
+    }
+    .hesavi-roster-hp-pill.is-healthy {
+      border-color: rgba(56, 189, 248, 0.55);
+    }
+    .hesavi-roster-hp-pill.is-bloodied {
+      border-color: rgba(251, 191, 36, 0.6);
+    }
+    .hesavi-roster-hp-pill.is-critical {
+      border-color: rgba(244, 63, 94, 0.65);
+    }
+    .hesavi-roster-micro-lbl {
+      font-size: 0.6875rem;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      line-height: 1.1;
+      color: var(--ddb-text-muted);
+      white-space: nowrap;
+    }
+    .hesavi-roster-exh {
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 0.2rem;
+    }
+    .hesavi-roster-exh-track {
+      width: 100%;
+      display: grid;
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+      gap: 2px;
+    }
+    .hesavi-roster-exh-seg {
+      height: 3px;
+      border-radius: 9999px;
+      background-color: var(--ddb-border);
+    }
+    .hesavi-roster-exh-seg.is-on {
+      background-color: #f59e0b;
+    }
+    .hesavi-roster-exh-seg.is-crit {
+      background-color: #f43f5e;
+    }
+    .hesavi-roster-stats-row {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 0.35rem;
+      padding: 0.5rem 0.25rem 0.15rem;
+      border-top: 1px solid color-mix(in srgb, var(--ddb-border) 70%, transparent);
+    }
+    .hesavi-roster-stat-cell {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      gap: 0.2rem;
+      min-width: 0;
+    }
+    .hesavi-roster-stat-val {
+      font-size: 1.25rem;
+      font-weight: 900;
+      line-height: 1.1;
+      color: var(--ddb-text);
+    }
+    .hesavi-roster-stat-lbl {
+      font-size: 0.6875rem;
+      font-weight: 700;
+      line-height: 1.15;
+      letter-spacing: 0.02em;
+      text-transform: uppercase;
+      color: var(--ddb-text-muted);
+    }
+    .hesavi-roster-footer {
+      display: flex;
+      flex-direction: column;
+      gap: 0.4rem;
+      padding-top: 0.4rem;
+      border-top: 1px solid color-mix(in srgb, var(--ddb-border) 60%, transparent);
+    }
+
+    /* Theme Token Parity for Modals, Wings & Battlemap Controls */
+    :is(#sheet-edit-modal-root, #sourcebooks-modal-root, #search-side-panel-root, #campaign-side-panel-root, #wing-left-root, #wing-right-root) :is(.text-white, .text-slate-100, .text-slate-200) {
+      color: var(--ddb-text);
+    }
+    :is(#sheet-edit-modal-root, #sourcebooks-modal-root, #search-side-panel-root, #campaign-side-panel-root, #wing-left-root, #wing-right-root) :is(.text-slate-300, .text-slate-400) {
+      color: var(--ddb-text-muted);
+    }
+    .hesavi-vtt-aura-panel,
+    .hesavi-vtt-tok-dropdown {
+      background-color: var(--ddb-input-bg);
+      border-color: var(--ddb-border);
+      color: var(--ddb-text);
+    }
+    .hesavi-vtt-init-cap-btn {
+      background: var(--ddb-card-alt);
+      border-color: var(--ddb-border);
+      color: var(--ddb-text);
+    }
+    .hesavi-vtt-init-cap-btn:hover {
+      background: var(--ddb-card);
+      border-color: var(--ddb-gold);
+      color: var(--ddb-gold);
+    }
+
+    /* High-Contrast Daylight / Parchment Light Theme Parity */
+    html.theme-light,
+    html.theme-light select {
+      color-scheme: light;
+    }
+    html.theme-light .ddb-card,
+    html.theme-light .ddb-card-alt,
+    html.theme-light .ui-side-panel,
+    html.theme-light .ui-wing {
+      box-shadow: 0 1px 3px rgba(41, 30, 18, 0.08);
+    }
+    html.theme-light :is(.text-amber-200, .text-amber-300, .text-amber-400) {
+      color: #92400e !important;
+    }
+    html.theme-light :is(.text-emerald-200, .text-emerald-300, .text-emerald-400) {
+      color: #065f46 !important;
+    }
+    html.theme-light :is(.text-sky-200, .text-sky-300, .text-sky-400) {
+      color: #075985 !important;
+    }
+    html.theme-light :is(.text-rose-200, .text-rose-300, .text-rose-400) {
+      color: #9f1239 !important;
+    }
+    html.theme-light :is(.text-purple-200, .text-purple-300) {
+      color: #5b21b6 !important;
+    }
+    html.theme-light :is(.bg-emerald-950, .bg-emerald-950\/60, .bg-emerald-950\/70, .bg-emerald-950\/30) {
+      background-color: rgba(16, 185, 129, 0.14) !important;
+    }
+    html.theme-light :is(.bg-amber-950, .bg-amber-950\/40, .bg-amber-950\/50, .bg-amber-950\/70, .bg-amber-950\/80) {
+      background-color: rgba(245, 158, 11, 0.16) !important;
+    }
+    html.theme-light :is(.bg-rose-950, .bg-rose-950\/25, .bg-rose-950\/30, .bg-rose-950\/60, .bg-rose-950\/70) {
+      background-color: rgba(244, 63, 94, 0.12) !important;
+    }
+    html.theme-light :is(.bg-sky-950, .bg-sky-950\/30, .bg-sky-950\/70) {
+      background-color: rgba(14, 165, 233, 0.14) !important;
+    }
+
+    /* Tablet Portrait (768px-1023px): Dual-Column Campaign Panels */
+    @media (min-width: 768px) and (max-width: 1023px) {
+      .hesavi-overview-tabs {
+        display: none;
+      }
+      .hesavi-overview-panels {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 0.75rem;
+        align-items: start;
+      }
+      .hesavi-overview-panel {
+        display: flex;
+        flex-direction: column;
+      }
+    }
+
+    /* Coarse Pointer / Touch Target Ergonomics on Phones & Tablets */
+    @media (pointer: coarse) {
+      .hesavi-vtt-tok-icon-btn {
+        min-width: 2.25rem;
+        height: 2.25rem;
+      }
+      .hesavi-vtt-tool-btn {
+        height: 2.5rem;
+        padding: 0 0.7rem;
+      }
+    }
+
+    /* Prevent iOS Safari Auto-Zoom on Mobile Form Controls */
+    @media (max-width: 639px) {
+      :is(#app-main, #global-inline-drawers, #sheet-edit-modal-root, #search-side-panel-root, #campaign-side-panel-root) :is(input[type="text"], input[type="number"], input[type="password"], input[type="search"], select, textarea) {
+        font-size: 16px;
+      }
+      .hesavi-roster-card {
+        padding: 0.65rem;
+      }
+      .hesavi-roster-avatar {
+        width: 3rem;
+        height: 3rem;
+      }
+      .hesavi-roster-stat-val {
+        font-size: 1.125rem;
+      }
+      .hesavi-roster-stat-lbl {
+        font-size: 0.625rem;
+      }
+    }
+
+    /* Desktop Wide Workspaces: Comfortable max-width & non-overlapping wings */
+    @media (min-width: 1280px) {
+      #app-main.max-w-6xl,
+      #global-inline-drawers.max-w-6xl {
+        max-width: 78rem;
+      }
+    }
+    @media (min-width: 1280px) {
+      body.has-wing-left #app-main {
+        padding-left: calc(var(--ui-side-float-w) + 1rem);
+      }
+      body.has-wing-right #app-main {
+        padding-right: calc(var(--ui-side-float-w) + 1rem);
+      }
+    }
+    @media (min-width: 1860px) {
+      body.has-wing-left #app-main,
+      body.has-wing-right #app-main {
+        padding-left: 1.5rem;
+        padding-right: 1.5rem;
+      }
+    }
+    .ui-quickstart-grid {
+      display: grid;
+      grid-template-columns: repeat(1, minmax(0, 1fr));
+      gap: 0.5rem;
+    }
+    @media (min-width: 640px) {
+      .ui-quickstart-grid {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+      }
+    }
+

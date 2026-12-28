@@ -40,6 +40,14 @@ export function buildPartyCardSnapshot(ch, helpers = {}, playerName = '') {
     ? helpers.getSkillBonus(ch, 'Perception', totals, prof, bardLvl >= 2)
     : getMod(totals.WIS) + ((ch.skillExpertise || []).includes('Perception') ? prof * 2 : ((ch.skillProfs || []).includes('Perception') ? prof : 0));
 
+  const invBonus = typeof helpers.getSkillBonus === 'function'
+    ? helpers.getSkillBonus(ch, 'Investigation', totals, prof, bardLvl >= 2)
+    : getMod(totals.INT) + ((ch.skillExpertise || []).includes('Investigation') ? prof * 2 : ((ch.skillProfs || []).includes('Investigation') ? prof : 0));
+
+  const insBonus = typeof helpers.getSkillBonus === 'function'
+    ? helpers.getSkillBonus(ch, 'Insight', totals, prof, bardLvl >= 2)
+    : getMod(totals.WIS) + ((ch.skillExpertise || []).includes('Insight') ? prof * 2 : ((ch.skillProfs || []).includes('Insight') ? prof : 0));
+
   const feats = typeof helpers.getAllEffectiveFeats === 'function'
     ? helpers.getAllEffectiveFeats(ch)
     : (Array.isArray(ch.feats) ? ch.feats : []);
@@ -49,6 +57,52 @@ export function buildPartyCardSnapshot(ch, helpers = {}, playerName = '') {
     ? helpers.formatCharacterClassSummary(ch)
     : (ch.classKey || 'Adventurer');
 
+  let raceObj = null;
+  let subraceObj = null;
+  if (typeof helpers.getRaceObj === 'function' && ch.raceKey) {
+    try {
+      raceObj = helpers.getRaceObj(ch.raceKey) || null;
+      if (raceObj && typeof helpers.getSubraceObj === 'function' && ch.subraceKey) {
+        subraceObj = helpers.getSubraceObj(raceObj, ch.subraceKey) || null;
+      }
+    } catch (_) {}
+  }
+  const raceName = String((subraceObj && subraceObj.name) || (raceObj && raceObj.name) || ch.raceName || '').trim().slice(0, 60);
+
+  let magicBenefits = {};
+  if (typeof helpers.computeActiveMagicItemBenefits === 'function') {
+    try {
+      magicBenefits = helpers.computeActiveMagicItemBenefits(ch) || {};
+    } catch (_) {}
+  }
+  const cs = ch.customSenses && typeof ch.customSenses === 'object' ? ch.customSenses : {};
+  const baseDv = Math.max(
+    Number((raceObj && raceObj.darkvision) || 0),
+    Number((subraceObj && subraceObj.darkvision) || 0),
+    Number(magicBenefits.darkvisionSet || 0),
+    Number(cs.darkvision || 0)
+  );
+  const totalDv = (baseDv > 0 ? baseDv : 0) + Number(magicBenefits.darkvisionBonus || 0);
+  const totalBs = Number(cs.blindsight || 0);
+  const totalTs = Number(cs.tremorsense || 0);
+  const totalTru = Math.max(Number(magicBenefits.truesight || 0), Number(cs.truesight || 0));
+  const senses = [];
+  if (totalDv > 0) senses.push(`Darkvision ${totalDv} ft.`);
+  if (totalBs > 0) senses.push(`Blindsight ${totalBs} ft.`);
+  if (totalTs > 0) senses.push(`Tremorsense ${totalTs} ft.`);
+  if (totalTru > 0) senses.push(`Truesight ${totalTru} ft.`);
+
+  const cleanConditions = Array.isArray(ch.conditions) ? ch.conditions.filter((x) => typeof x === 'string').slice(0, 12) : [];
+  let exhaustionLevel = Math.max(0, Math.min(6, Number(ch.exhaustionLevel) || 0));
+  if (exhaustionLevel === 0) {
+    if (cleanConditions.some((c) => /exhaustion\s*6/i.test(c))) exhaustionLevel = 6;
+    else if (cleanConditions.some((c) => /exhaustion\s*5/i.test(c))) exhaustionLevel = 5;
+    else if (cleanConditions.some((c) => /exhaustion\s*4/i.test(c))) exhaustionLevel = 4;
+    else if (cleanConditions.some((c) => /exhaustion\s*3/i.test(c))) exhaustionLevel = 3;
+    else if (cleanConditions.some((c) => /exhaustion\s*2/i.test(c))) exhaustionLevel = 2;
+    else if (cleanConditions.some((c) => /exhaustion\s*1/i.test(c))) exhaustionLevel = 1;
+  }
+
   const rawAvatar = typeof ch.avatarDataUrl === 'string' ? ch.avatarDataUrl.trim() : '';
   const avatarDataUrl = rawAvatar && estimateStringBytes(rawAvatar) <= MAX_ROSTER_AVATAR_BYTES ? rawAvatar : '';
 
@@ -56,14 +110,19 @@ export function buildPartyCardSnapshot(ch, helpers = {}, playerName = '') {
     id: String(ch.id),
     name: String(ch.name || 'Unnamed Hero').slice(0, 80),
     playerName: String(playerName || ch.updatedBy || '').slice(0, 50),
-    classSummary: String(classSummary || '').slice(0, 80),
+    raceName,
+    classSummary: String(classSummary || '').slice(0, 120),
     level: Math.max(1, Math.min(20, Number(ch.level) || 1)),
     hp: Math.max(0, Number(ch.currentHp !== undefined ? ch.currentHp : ch.maxHp) || 0),
     maxHp: Math.max(1, Number(ch.maxHp) || 10),
     tempHp: Math.max(0, Number(ch.tempHp) || 0),
     ac: Math.max(0, Number(ac) || 10),
     passivePerception: 10 + (Number(percBonus) || 0) + (hasObservant ? 5 : 0),
-    conditions: Array.isArray(ch.conditions) ? ch.conditions.filter((x) => typeof x === 'string').slice(0, 12) : [],
+    passiveInvestigation: 10 + (Number(invBonus) || 0) + (hasObservant ? 5 : 0),
+    passiveInsight: 10 + (Number(insBonus) || 0),
+    exhaustionLevel,
+    senses: senses.slice(0, 4),
+    conditions: cleanConditions,
     inspiration: Boolean(ch.inspiration),
     avatarDataUrl,
     updatedAt: Number(ch.updatedAt || Date.now())

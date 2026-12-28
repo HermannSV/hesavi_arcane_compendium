@@ -11339,9 +11339,15 @@ function renderAppWings() {
   syncHeaderHeightVar();
   renderSingleWingEl('left');
   renderSingleWingEl('right');
+  const w = ensureWingState();
+  const inCamp = state.activeTab === 'campaign';
+  if (document.body && document.body.classList) {
+    document.body.classList.toggle('has-wing-left', !inCamp && Boolean(w.left));
+    document.body.classList.toggle('has-wing-right', !inCamp && Boolean(w.right));
+  }
   const backdrop = document.getElementById('wing-mobile-backdrop');
   if (backdrop) {
-    const showBackdrop = state.activeTab !== 'campaign' && isAnyWingOpen();
+    const showBackdrop = !inCamp && isAnyWingOpen();
     backdrop.classList.toggle('hidden', !showBackdrop);
   }
 }
@@ -12291,10 +12297,21 @@ document.addEventListener('keydown', (e) => {
     closeSearchSidePanel();
     return;
   }
-  if ((e.ctrlKey || e.metaKey) && String(e.key || '').toLowerCase() === 'k' && typeof isActiveSheetView === 'function' && isActiveSheetView()) {
+  if ((e.ctrlKey || e.metaKey) && String(e.key || '').toLowerCase() === 'k') {
     e.preventDefault();
-    if (state.searchDrawerOpen) closeSearchSidePanel();
-    else openSearchSidePanel();
+    if (typeof isActiveSheetView === 'function' && isActiveSheetView()) {
+      if (state.searchDrawerOpen) closeSearchSidePanel();
+      else openSearchSidePanel();
+    } else if (state.activeTab === 'search') {
+      const inp = document.getElementById('global-search-input');
+      if (inp) { inp.focus(); inp.select && inp.select(); }
+    } else if (state.activeTab === 'campaign' && typeof openSearchSidePanel === 'function') {
+      if (state.searchDrawerOpen) closeSearchSidePanel();
+      else openSearchSidePanel();
+    } else {
+      switchMainTab('search');
+      setTimeout(() => { const inp = document.getElementById('global-search-input'); if (inp) inp.focus(); }, 40);
+    }
     return;
   }
   const _tgtTag = e.target && e.target.tagName ? e.target.tagName.toUpperCase() : '';
@@ -12305,37 +12322,73 @@ document.addEventListener('keydown', (e) => {
   }
 });
 
-function openHelpModal() {
+function openHelpModal(activeTab = 'start') {
   const shortcuts = [
-    ['Ctrl/Cmd + K', 'Toggle Compendium drawer while viewing a Character Sheet'],
-    ['?', 'Open this Shortcuts & Quick Tips dialog'],
-    ['Esc', 'Close active modals, sheets drawers, or side panels'],
+    ['Ctrl/Cmd + K', 'Jump to Compendium search from anywhere'],
+    ['?', 'Open this Quick Start & Shortcuts dialog'],
+    ['Esc', 'Close active modals, drawers, or side panels'],
+    ['M / R / P', 'Battlemap: Move, Ruler, or Ping tool'],
+    ['F / N', 'Battlemap (DM): Cycle Fog / Next Turn'],
     ['Tab / Shift+Tab', 'Move keyboard focus inside open dialogs']
   ];
+  const terms = [
+    ['AC (Armor Class)', 'Number an attack roll must meet or beat to hit you.'],
+    ['HP & Temp HP', 'Health points. Temp HP absorbs damage first and resets on a Long Rest.'],
+    ['INSP (Inspiration)', 'A one-time token you can spend to gain Advantage on a d20 roll.'],
+    ['PP / PI / PIns', 'Passive Perception, Investigation, and Insight (10 + skill bonus).'],
+    ['Hit Dice & Rest', 'Short Rest spends Hit Dice to heal; Long Rest restores full HP and slots.'],
+    ['CR (Challenge Rating)', 'Rough measure of a monster’s threat level relative to a 4-player party.']
+  ];
   const bodyHtml = `
-    <div class="space-y-3 text-xs">
-      <div>
-        <div class="text-[11px] font-extrabold uppercase tracking-wider text-amber-400 mb-1.5">Keyboard Shortcuts</div>
-        <div class="space-y-1.5">
-          ${shortcuts.map(([key, desc]) => `
-            <div class="flex items-center justify-between gap-3 bg-[#14171f] border border-[#2a303c] rounded-lg px-2.5 py-2">
-              <span class="text-slate-200">${escHtml(desc)}</span>
-              <kbd class="px-2 py-0.5 rounded bg-[#232833] border border-[#384152] text-[11px] font-mono font-bold text-amber-300 shrink-0">${escHtml(key)}</kbd>
+    <div class="space-y-4 text-xs">
+      <div class="ui-seg w-full flex" role="tablist" aria-label="Help sections">
+        <button type="button" role="tab" aria-selected="${activeTab === 'start'}" onclick="openHelpModal('start')" class="ui-seg-btn flex-1 ${activeTab === 'start' ? 'active' : ''}">New Player Quick Start</button>
+        <button type="button" role="tab" aria-selected="${activeTab === 'shortcuts'}" onclick="openHelpModal('shortcuts')" class="ui-seg-btn flex-1 ${activeTab === 'shortcuts' ? 'active' : ''}">Shortcuts &amp; DM Tips</button>
+      </div>
+      ${activeTab === 'start' ? `
+        <div class="space-y-2.5">
+          <div class="bg-[#14171f] border border-[#2a303c] rounded-lg p-3 space-y-1.5">
+            <div class="text-xs font-extrabold uppercase tracking-wider text-amber-400">Getting Started in 3 Steps</div>
+            <p class="text-slate-300"><strong class="text-white">1. Build a Hero:</strong> Go to <strong>Characters &rarr; + New Character</strong> and pick a <em>Quick-Start Archetype</em> on Step 1 (or customize every choice).</p>
+            <p class="text-slate-300"><strong class="text-white">2. Roll &amp; Play:</strong> Tap any Ability, Skill, Save, or Weapon chip on your sheet to roll automatically with active buffs and Advantage/Disadvantage.</p>
+            <p class="text-slate-300"><strong class="text-white">3. Play with Your Party:</strong> Open <strong>Campaign</strong> to share a Room Code or QR code for live Party Roster HP/passives, dice feed, and tactical maps.</p>
+          </div>
+          <div class="space-y-1.5">
+            <div class="text-xs font-extrabold uppercase tracking-wider text-amber-400">Common D&amp;D 5e Terms</div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+              ${terms.map(([term, def]) => `
+                <div class="bg-[#14171f] border border-[#2a303c] rounded-lg p-2.5">
+                  <div class="font-bold text-white">${escHtml(term)}</div>
+                  <div class="text-slate-400 mt-0.5 leading-snug">${escHtml(def)}</div>
+                </div>
+              `).join('')}
             </div>
-          `).join('')}
+          </div>
         </div>
-      </div>
-      <div class="bg-[#14171f] border border-[#2a303c] rounded-lg p-3 space-y-1.5">
-        <div class="text-[11px] font-extrabold uppercase tracking-wider text-amber-400">Quick Tips</div>
-        <p class="text-slate-300"><strong class="text-white">Dice &amp; Roll20:</strong> Click any Weapon, Skill, or Save chip on a Character Sheet to roll locally or copy a Roll20 macro.</p>
-        <p class="text-slate-300"><strong class="text-white">Campaign &amp; Device Sync:</strong> Share a campaign code or QR from Campaign Hub to sync party HP, dice feed, and tactical battlemaps peer-to-peer.</p>
-        <p class="text-slate-300"><strong class="text-white">Offline Packs:</strong> Import 5e JSON packs or create Homebrew entries from Compendium &rarr; Sourcebooks.</p>
-      </div>
+      ` : `
+        <div class="space-y-3">
+          <div class="space-y-1.5">
+            <div class="text-xs font-extrabold uppercase tracking-wider text-amber-400">Keyboard Shortcuts</div>
+            ${shortcuts.map(([key, desc]) => `
+              <div class="flex items-center justify-between gap-3 bg-[#14171f] border border-[#2a303c] rounded-lg px-2.5 py-2">
+                <span class="text-slate-200">${escHtml(desc)}</span>
+                <kbd class="px-2 py-0.5 rounded bg-[#232833] border border-[#384152] text-xs font-mono font-bold text-amber-300 shrink-0">${escHtml(key)}</kbd>
+              </div>
+            `).join('')}
+          </div>
+          <div class="bg-[#14171f] border border-[#2a303c] rounded-lg p-3 space-y-1.5">
+            <div class="text-xs font-extrabold uppercase tracking-wider text-amber-400">Table &amp; DM Tips</div>
+            <p class="text-slate-300"><strong class="text-white">Roll20 Export:</strong> Copy formatted macros right from the roll toast or any spell/weapon card.</p>
+            <p class="text-slate-300"><strong class="text-white">Daylight Readability:</strong> Switch to the <em>High-Contrast Parchment</em> theme in Settings for bright outdoor or table play.</p>
+            <p class="text-slate-300"><strong class="text-white">Offline Sync:</strong> Use <em>Settings &rarr; Offline Local Wi-Fi / QR</em> to sync characters and maps with zero internet.</p>
+          </div>
+        </div>
+      `}
     </div>
   `;
   state.inlinePanel = {
     title: 'Shortcuts & Quick Tips',
-    subtitle: 'Keyboard controls & workflow guide',
+    subtitle: 'Beginner guide, 5e glossary & keyboard shortcuts',
     bodyHtml,
     footerHtml: '<button type="button" onclick="closeModal()" class="px-3.5 py-1.5 rounded-lg bg-[#232833] hover:bg-[#2e3543] border border-[#384152] text-xs font-bold text-white">Done</button>',
     r20Meta: null
@@ -13935,7 +13988,7 @@ function renderSearchTab(opts) {
             <span>+ Homebrew</span>
             <span class="ui-num text-emerald-400">(${totalHb})</span>
           </button>
-          <input id="library-book-upload-input" type="file" multiple accept=".orcbrew,.json,.edn,.txt,.pdf,application/json,text/plain,application/pdf" onchange="handleSourcebookFilesUpload(this.files)" class="hidden" />
+          <input id="library-book-upload-input" type="file" multiple accept=".orcbrew,.json,.edn,.txt,.pdf,application/json,text/plain,application/pdf" onchange="handleSourcebookFilesUpload(this.files)" class="sr-only" />
           <label for="library-book-upload-input" class="cursor-pointer h-9 sm:h-10 px-3.5 sm:px-4 rounded-xl ddb-btn-primary text-xs font-extrabold inline-flex items-center gap-1.5 shadow shrink-0">
             <svg class="w-4 h-4" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
             <span>+ Upload Pack</span>
@@ -13948,13 +14001,33 @@ function renderSearchTab(opts) {
               ${!state.bookUploadStatus.active ? `<button type="button" onclick="state.bookUploadStatus=null; renderApp();" class="text-slate-400 hover:text-white font-bold px-1" aria-label="Dismiss upload status">&times;</button>` : ''}
             </div>
             ${Array.isArray(state.bookUploadStatus.summary) && state.bookUploadStatus.summary.length > 0 ? `
-              <div class="text-[11px] text-slate-300 space-y-0.5 pt-1 border-t border-[#2a303c]">
+              <div class="text-xs text-slate-300 space-y-0.5 pt-1 border-t border-[#2a303c]">
                 ${state.bookUploadStatus.summary.map(line => `<div class="${line.includes('PDF files are not supported') || line.includes('Error') || line.includes('Could not') ? 'text-rose-300 font-semibold' : ''}">&bull; ${escHtml(line)}</div>`).join('')}
               </div>
             ` : ''}
           </div>
         ` : ''
       })}
+
+      ${!inDrawer && (state.characters || []).length === 0 && !state.globalSearchQuery ? `
+        <div class="ui-quickstart-grid" aria-label="Quick Start actions">
+          <button type="button" onclick="switchMainTab('characters'); openCharacterBuilder();" class="ddb-card-alt p-3 text-left hover:border-[#c53131] transition-colors space-y-0.5">
+            <div class="text-xs font-extrabold text-amber-400 uppercase tracking-wider">Step 1 &bull; New Player</div>
+            <div class="text-sm font-bold text-white">Create First Hero</div>
+            <div class="text-xs text-slate-400">Use a 1-tap starter preset or custom build.</div>
+          </button>
+          <button type="button" onclick="setGlobalSearchCat('spells');" class="ddb-card-alt p-3 text-left hover:border-[#c53131] transition-colors space-y-0.5">
+            <div class="text-xs font-extrabold text-sky-400 uppercase tracking-wider">Reference</div>
+            <div class="text-sm font-bold text-white">Browse Spells &amp; Rules</div>
+            <div class="text-xs text-slate-400">Search spells, monsters, gear &amp; feats offline.</div>
+          </button>
+          <button type="button" onclick="switchMainTab('campaign');" class="ddb-card-alt p-3 text-left hover:border-[#c53131] transition-colors space-y-0.5">
+            <div class="text-xs font-extrabold text-emerald-400 uppercase tracking-wider">Multiplayer</div>
+            <div class="text-sm font-bold text-white">Join / Host Campaign</div>
+            <div class="text-xs text-slate-400">Share party HP, passives, dice &amp; live maps.</div>
+          </button>
+        </div>
+      ` : ''}
 
       ${inDrawer ? '' : `<div id="compendium-category-summary">${renderCompendiumCategorySummaryHtml(false)}</div>`}
 
@@ -13963,7 +14036,7 @@ function renderSearchTab(opts) {
 
         <div class="flex items-center gap-2">
           <div class="relative flex-1 min-w-0">
-            <input id="global-search-input" type="text" aria-label="Search compendium" value="${escHtml(state.globalSearchQuery)}" oninput="updateGlobalSearch(this.value)" placeholder="${inDrawer ? 'Search...' : 'Search compendium...'}" class="w-full h-10 pl-9 pr-8 rounded-xl bg-[#14171f] border border-[#323949] focus:border-[#c53131] text-xs sm:text-sm text-white placeholder-slate-400" />
+            <input id="global-search-input" type="text" aria-label="Search compendium" value="${escHtml(state.globalSearchQuery)}" oninput="updateGlobalSearch(this.value)" placeholder="${inDrawer ? 'Search...' : 'Search compendium (Ctrl+K)...'}" class="w-full h-10 pl-9 pr-8 rounded-xl bg-[#14171f] border border-[#323949] focus:border-[#c53131] text-base sm:text-sm text-white placeholder-slate-400" />
             <svg class="w-4 h-4 text-slate-400 absolute left-3 top-3" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
             <button id="global-search-clear-btn" type="button" onclick="updateGlobalSearch('', true)" aria-label="Clear search" class="absolute right-2.5 top-2 text-slate-400 hover:text-white text-base font-bold px-1 ${state.globalSearchQuery ? '' : 'hidden'}">&times;</button>
           </div>
@@ -16838,6 +16911,43 @@ function recalcBuilderDefaultHp(ch, forceAuto) {
   if (forceAuto) ch.hpMode = 'auto';
 }
 
+function applyBuilderQuickPreset(presetKey) {
+  if (!state.builder || !state.builder.char) return;
+  const presets = {
+    fighter: { name: 'Valen', raceKey: 'human', classKey: 'fighter', backgroundKey: 'soldier', abilities: { STR: 15, DEX: 13, CON: 14, INT: 8, WIS: 12, CHA: 10 }, skills: ['Athletics', 'Intimidation'] },
+    wizard: { name: 'Lyra', raceKey: 'elf', subraceKey: 'high-elf', classKey: 'wizard', backgroundKey: 'sage', abilities: { STR: 8, DEX: 14, CON: 13, INT: 15, WIS: 12, CHA: 10 }, skills: ['Arcana', 'Investigation'] },
+    cleric: { name: 'Toren', raceKey: 'dwarf', subraceKey: 'hill-dwarf', classKey: 'cleric', backgroundKey: 'acolyte', abilities: { STR: 14, DEX: 10, CON: 13, INT: 8, WIS: 15, CHA: 12 }, skills: ['Insight', 'Medicine'] },
+    rogue: { name: 'Sera', raceKey: 'halfling', subraceKey: 'lightfoot', classKey: 'rogue', backgroundKey: 'criminal', abilities: { STR: 8, DEX: 15, CON: 13, INT: 12, WIS: 10, CHA: 14 }, skills: ['Stealth', 'Sleight of Hand'] }
+  };
+  const p = presets[presetKey];
+  if (!p) return;
+  const ch = state.builder.char;
+  const hasRace = (DB.races || []).some(r => r.key === p.raceKey);
+  const hasClass = (DB.classes || []).some(c => c.key === p.classKey);
+  if (!ch.name || !ch.name.trim()) ch.name = p.name;
+  ch.level = 1;
+  ch.multiclassEnabled = false;
+  ch.secondaryClasses = [];
+  if (hasRace) {
+    ch.raceKey = p.raceKey;
+    const rObj = getRaceObj(p.raceKey);
+    ch.subraceKey = (rObj && p.subraceKey && (rObj.subraces || []).some(sr => sr.key === p.subraceKey)) ? p.subraceKey : ((rObj && rObj.subraces && rObj.subraces[0]) ? rObj.subraces[0].key : '');
+  }
+  if (hasClass) {
+    ch.classKey = p.classKey;
+    ch.classes = [{ classKey: p.classKey, subclassKey: '', level: 1, fightingStyle: '' }];
+    ch.subclassKey = '';
+  }
+  if ((DB.backgrounds || []).some(bg => bg.key === p.backgroundKey)) ch.backgroundKey = p.backgroundKey;
+  ch.baseAbilities = Object.assign({}, p.abilities);
+  ch.abilities = Object.assign({}, p.abilities);
+  ch.skillProfs = p.skills.slice();
+  state.builderNameError = false;
+  if (typeof recalcBuilderDefaultHp === 'function') recalcBuilderDefaultHp(ch);
+  if (typeof showStatusToast === 'function') showStatusToast(`Loaded ${presetKey.charAt(0).toUpperCase() + presetKey.slice(1)} starter preset! Review steps or click Finish.`);
+  renderApp();
+}
+
 function renderBuilderView() {
   const b = state.builder;
   const ch = b.char;
@@ -16860,6 +16970,20 @@ function renderBuilderView() {
     stepContent = `
       <div class="ddb-card p-4 space-y-4">
         <h2 class="text-sm font-bold text-white uppercase tracking-wider">Step 1: Character Identity &amp; Level</h2>
+        ${!b.isEdit ? `
+          <div class="ddb-card-alt p-3 space-y-2">
+            <div class="flex flex-wrap items-center justify-between gap-1">
+              <span class="text-xs font-extrabold uppercase tracking-wider text-amber-400">New to D&amp;D? Quick-Start Level 1 Presets</span>
+              <span class="text-xs text-slate-400">1-tap Standard Array</span>
+            </div>
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              <button type="button" onclick="applyBuilderQuickPreset('fighter')" class="h-9 px-2.5 rounded-lg bg-[#14171f] hover:bg-[#232833] border border-[#323949] hover:border-amber-400 text-xs font-bold text-white transition-colors">Fighter (Human)</button>
+              <button type="button" onclick="applyBuilderQuickPreset('wizard')" class="h-9 px-2.5 rounded-lg bg-[#14171f] hover:bg-[#232833] border border-[#323949] hover:border-amber-400 text-xs font-bold text-white transition-colors">Wizard (High Elf)</button>
+              <button type="button" onclick="applyBuilderQuickPreset('cleric')" class="h-9 px-2.5 rounded-lg bg-[#14171f] hover:bg-[#232833] border border-[#323949] hover:border-amber-400 text-xs font-bold text-white transition-colors">Cleric (Dwarf)</button>
+              <button type="button" onclick="applyBuilderQuickPreset('rogue')" class="h-9 px-2.5 rounded-lg bg-[#14171f] hover:bg-[#232833] border border-[#323949] hover:border-amber-400 text-xs font-bold text-white transition-colors">Rogue (Halfling)</button>
+            </div>
+          </div>
+        ` : ''}
         <div class="ddb-card-alt p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div class="flex items-center gap-3 min-w-0">
             ${renderCharacterAvatarHtml(ch, 'w-14 h-14 sm:w-16 sm:h-16', 'text-xl sm:text-2xl')}
@@ -16952,7 +17076,7 @@ function renderBuilderView() {
             <div class="text-xs font-bold text-amber-400">Flexible Ability Score Increase (+1 to two abilities):</div>
             <div class="grid grid-cols-2 gap-2">
               ${[0, 1].map(idx => `
-                <select onchange="state.builder.char.bonusChoices[${idx}]=this.value; recalcBuilderDefaultHp(state.builder.char); renderApp();" class="px-2.5 py-1.5 rounded bg-[#14171f] border border-[#323949] text-xs text-white">
+                <select aria-label="Flexible ability score bonus ${idx + 1}" onchange="state.builder.char.bonusChoices[${idx}]=this.value; recalcBuilderDefaultHp(state.builder.char); renderApp();" class="px-2.5 py-1.5 rounded bg-[#14171f] border border-[#323949] text-xs text-white">
                   ${ABILITIES.map(ab => `<option value="${ab.key}" ${(ch.bonusChoices && ch.bonusChoices[idx] === ab.key) ? 'selected' : ''}>+1 ${ab.name} (${ab.key})</option>`).join('')}
                 </select>
               `).join('')}
@@ -23829,6 +23953,23 @@ const APP_THEME_PRESETS = [
       textColor: '#fef3c7',
       mutedTextColor: '#d6d3d1'
     }
+  },
+  {
+    id: 'high-contrast-parchment',
+    name: 'High-Contrast Parchment (Light)',
+    desc: 'Warm daylight parchment with crisp ink & deep crimson for bright tables',
+    colors: {
+      bgColor: '#f5efe2',
+      headerBgColor: '#ebe2d0',
+      cardColor: '#fffdf8',
+      cardAltColor: '#f0e7d5',
+      inputBgColor: '#faf5ea',
+      borderColor: '#cbbca0',
+      accentColor: '#9f1239',
+      goldColor: '#92400e',
+      textColor: '#1f1812',
+      mutedTextColor: '#5c4d3c'
+    }
   }
 ];
 
@@ -23899,13 +24040,20 @@ function wcagContrastRatio(hexA, hexB) {
 function computeThemeContrastTokens(accentHex, headerBgHex) {
   const accent = String(accentHex || '#e11d48');
   const header = String(headerBgHex || '#121215');
+  const isLightHeader = wcagLuminance(header) > 0.45;
   const accentInk = wcagContrastRatio(accent, '#ffffff') >= 4.5 ? '#ffffff' : '#09090b';
   let accentText = accent;
   let [r, g, b] = parseHexRgb(accent);
   for (let i = 0; i < 10 && wcagContrastRatio(accentText, header) < 4.8; i++) {
-    r = Math.min(255, Math.round(r + (255 - r) * 0.16));
-    g = Math.min(255, Math.round(g + (255 - g) * 0.16));
-    b = Math.min(255, Math.round(b + (255 - b) * 0.16));
+    if (isLightHeader) {
+      r = Math.max(0, Math.round(r * 0.84));
+      g = Math.max(0, Math.round(g * 0.84));
+      b = Math.max(0, Math.round(b * 0.84));
+    } else {
+      r = Math.min(255, Math.round(r + (255 - r) * 0.16));
+      g = Math.min(255, Math.round(g + (255 - g) * 0.16));
+      b = Math.min(255, Math.round(b + (255 - b) * 0.16));
+    }
     accentText = '#' + [r, g, b].map(v => v.toString(16).padStart(2, '0')).join('');
   }
   return { accentText, accentInk };
@@ -23917,14 +24065,19 @@ function applyAppThemeToDom() {
   if (!root || !root.style) return;
   const headerBg = t.headerBgColor || adjustHexBrightness(t.bgColor, 6);
   const { accentText, accentInk } = computeThemeContrastTokens(t.accentColor, headerBg);
+  const isLightBg = wcagLuminance(t.bgColor) > 0.45;
+  if (root.classList) {
+    root.classList.toggle('theme-light', isLightBg);
+    root.classList.toggle('dark', !isLightBg);
+  }
   root.style.setProperty('--ddb-bg', t.bgColor);
   root.style.setProperty('--ddb-header-bg', headerBg);
   root.style.setProperty('--ddb-card', t.cardColor);
   root.style.setProperty('--ddb-card-alt', t.cardAltColor);
-  root.style.setProperty('--ddb-input-bg', t.inputBgColor || adjustHexBrightness(t.bgColor, 4));
+  root.style.setProperty('--ddb-input-bg', t.inputBgColor || adjustHexBrightness(t.bgColor, isLightBg ? -6 : 4));
   root.style.setProperty('--ddb-border', t.borderColor);
   root.style.setProperty('--ddb-red', t.accentColor);
-  root.style.setProperty('--ddb-red-hover', adjustHexBrightness(t.accentColor, 22));
+  root.style.setProperty('--ddb-red-hover', adjustHexBrightness(t.accentColor, isLightBg ? -18 : 22));
   root.style.setProperty('--ddb-accent-text', accentText);
   root.style.setProperty('--ddb-accent-ink', accentInk);
   root.style.setProperty('--ddb-gold', t.goldColor);
@@ -26438,6 +26591,7 @@ const __HESAVI_GLOBALS = {
   applyPendingRestoredScroll,
   applySheetSpellSuggestion,
   applyStandardArrayBuilder,
+  applyBuilderQuickPreset,
   applyThemePreset,
   assignStandardArrayScore,
   base64ToUint8,
@@ -27103,6 +27257,9 @@ globalThis.HesaviApp = {
   toggleMonsterInlineSpell,
   getAllEffectiveFeats,
   getCharClassLevel,
+  getRaceObj,
+  getSubraceObj,
+  computeActiveMagicItemBenefits,
   getMod
 };
 
