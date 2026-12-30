@@ -41,6 +41,8 @@ const HOMEBREW_STORAGE_KEY = 'dnd5e_companion_homebrew_v1';
 const UPLOADED_BOOKS_STORAGE_KEY = 'dnd5e_companion_uploaded_books_v1';
 const REMOVED_BOOKS_STORAGE_KEY = 'dnd5e_companion_removed_books_v1';
 const THEME_STORAGE_KEY = 'dnd5e_companion_theme_v2';
+const CUSTOM_THEMES_STORAGE_KEY = 'dnd5e_companion_custom_themes_v1';
+const MAX_CUSTOM_THEMES = 12;
 const ROLL_LOG_STORAGE_KEY = 'dnd5e_companion_roll_log_v1';
 const VAULT_CONFIG_STORAGE_KEY = 'dnd5e_companion_vault_config_v1';
 const NAV_STATE_STORAGE_KEY = 'dnd5e_companion_nav_state_v1';
@@ -23870,94 +23872,9 @@ const APP_THEME_PRESETS = [
     }
   },
   {
-    id: 'crimson-obsidian',
-    name: 'Crimson Obsidian',
-    desc: 'Classic dark obsidian slate with D&D crimson & gold accents',
-    colors: {
-      bgColor: '#111318',
-      headerBgColor: '#151820',
-      cardColor: '#1b1f27',
-      cardAltColor: '#232833',
-      inputBgColor: '#14171f',
-      borderColor: '#2e3543',
-      accentColor: '#c53131',
-      goldColor: '#e5b84b',
-      textColor: '#ffffff',
-      mutedTextColor: '#94a3b8'
-    }
-  },
-  {
-    id: 'arcane-sanctum',
-    name: 'Arcane Sanctum',
-    desc: 'Deep astral indigo with eldritch violet & starlight gold',
-    colors: {
-      bgColor: '#0f1021',
-      headerBgColor: '#14162b',
-      cardColor: '#191c36',
-      cardAltColor: '#222647',
-      inputBgColor: '#111326',
-      borderColor: '#333966',
-      accentColor: '#7c3aed',
-      goldColor: '#f59e0b',
-      textColor: '#f3f4f6',
-      mutedTextColor: '#9ca3af'
-    }
-  },
-  {
-    id: 'emerald-wilds',
-    name: 'Emerald Feywild',
-    desc: 'Ancient forest canopy with druidic emerald & warm amber',
-    colors: {
-      bgColor: '#0c1612',
-      headerBgColor: '#101f19',
-      cardColor: '#152820',
-      cardAltColor: '#1d352b',
-      inputBgColor: '#0e1b16',
-      borderColor: '#2a4c3e',
-      accentColor: '#10b981',
-      goldColor: '#fbbf24',
-      textColor: '#ecfdf5',
-      mutedTextColor: '#94a3b8'
-    }
-  },
-  {
-    id: 'royal-paladin',
-    name: 'Celestial Citadel',
-    desc: 'Regal sapphire navy with radiant cobalt & divine gold',
-    colors: {
-      bgColor: '#0b1320',
-      headerBgColor: '#0f192a',
-      cardColor: '#152238',
-      cardAltColor: '#1e2f4d',
-      inputBgColor: '#0d1726',
-      borderColor: '#2d446b',
-      accentColor: '#2563eb',
-      goldColor: '#facc15',
-      textColor: '#f8fafc',
-      mutedTextColor: '#94a3b8'
-    }
-  },
-  {
-    id: 'ancient-grimoire',
-    name: 'Candlekeep Tome',
-    desc: 'Warm leather & dark mahogany with dragonfire amber',
-    colors: {
-      bgColor: '#18120e',
-      headerBgColor: '#211813',
-      cardColor: '#2a1f18',
-      cardAltColor: '#36281f',
-      inputBgColor: '#1c1510',
-      borderColor: '#4d392c',
-      accentColor: '#d97706',
-      goldColor: '#fbbf24',
-      textColor: '#fef3c7',
-      mutedTextColor: '#d6d3d1'
-    }
-  },
-  {
     id: 'high-contrast-parchment',
-    name: 'High-Contrast Parchment (Light)',
-    desc: 'Warm daylight parchment with crisp ink & deep crimson for bright tables',
+    name: 'Gilded Parchment (Light)',
+    desc: 'Warm cream parchment with antique gold & deep crimson ink',
     colors: {
       bgColor: '#f5efe2',
       headerBgColor: '#ebe2d0',
@@ -23984,7 +23901,55 @@ function adjustHexBrightness(hex, amount) {
   return '#' + [r, g, b].map(v => v.toString(16).padStart(2, '0')).join('');
 }
 
+const THEME_COLOR_KEYS = [
+  'bgColor', 'headerBgColor', 'cardColor', 'cardAltColor', 'inputBgColor',
+  'borderColor', 'accentColor', 'goldColor', 'textColor', 'mutedTextColor'
+];
+
+function sanitizeCustomThemeEntry(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const id = String(raw.id || '').trim().slice(0, 64);
+  const name = String(raw.name || '').trim().slice(0, 40);
+  if (!id || !name || !raw.colors || typeof raw.colors !== 'object') return null;
+  const colors = {};
+  for (const k of THEME_COLOR_KEYS) {
+    const v = String(raw.colors[k] || '').trim();
+    colors[k] = /^#[0-9a-fA-F]{6}$/.test(v) ? v : DEFAULT_APP_THEME[k];
+  }
+  return { id, name, colors, updatedAt: Number(raw.updatedAt) || Date.now() };
+}
+
+function loadCustomThemes() {
+  const list = [];
+  try {
+    const raw = localStorage.getItem(CUSTOM_THEMES_STORAGE_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    if (Array.isArray(parsed)) {
+      for (const entry of parsed) {
+        const clean = sanitizeCustomThemeEntry(entry);
+        if (clean && !list.some(x => x.id === clean.id)) list.push(clean);
+      }
+    }
+  } catch (e) {}
+  state.customThemes = list.slice(0, MAX_CUSTOM_THEMES);
+}
+
+function saveCustomThemes(skipVaultAutoSync) {
+  try {
+    localStorage.setItem(CUSTOM_THEMES_STORAGE_KEY, JSON.stringify((state.customThemes || []).slice(0, MAX_CUSTOM_THEMES)));
+  } catch (e) {}
+  if (!skipVaultAutoSync && state.vaultSync) {
+    state.hasUnsyncedLocalEdits = true;
+    state.vaultSync.hasLocalUnpushedChanges = true;
+    state.vaultSync.lastLocalEditAt = Math.max(Date.now(), Number(state.vaultSync.lastSyncAt || 0) + 1);
+    if (typeof saveVaultSyncConfig === 'function') saveVaultSyncConfig();
+    if (typeof updateVaultStatusDomBadge === 'function') updateVaultStatusDomBadge();
+  }
+  if (!skipVaultAutoSync) emitLocalDataChanged('theme');
+}
+
 function loadAppTheme() {
+  loadCustomThemes();
   try {
     const raw = localStorage.getItem(THEME_STORAGE_KEY);
     if (raw) {
@@ -23996,6 +23961,12 @@ function loadAppTheme() {
   } catch (e) {}
   if (!state.theme) {
     state.theme = Object.assign({}, DEFAULT_APP_THEME);
+  }
+  // Preserve removed built-in preset colors by relabeling their id as 'custom'
+  const known = APP_THEME_PRESETS.some(p => p.id === state.theme.presetId)
+    || (state.customThemes || []).some(p => p.id === state.theme.presetId);
+  if (state.theme.presetId && state.theme.presetId !== 'custom' && !known) {
+    state.theme.presetId = 'custom';
   }
   applyAppThemeToDom();
 }
@@ -24093,11 +24064,20 @@ function updateThemeField(fieldKey, val) {
   state.theme[fieldKey] = String(val).trim();
   state.theme.presetId = 'custom';
   if (fieldKey === 'bgColor') {
-    state.theme.headerBgColor = adjustHexBrightness(state.theme.bgColor, 6);
-    state.theme.inputBgColor = adjustHexBrightness(state.theme.bgColor, 4);
+    const isLight = wcagLuminance(state.theme.bgColor) > 0.45;
+    state.theme.headerBgColor = adjustHexBrightness(state.theme.bgColor, isLight ? -10 : 6);
+    state.theme.inputBgColor = adjustHexBrightness(state.theme.bgColor, isLight ? -6 : 4);
   }
   saveAppTheme();
   renderApp();
+}
+
+function getActiveThemeDisplayName(t) {
+  const id = t && t.presetId;
+  const builtIn = APP_THEME_PRESETS.find(p => p.id === id);
+  if (builtIn) return builtIn.name;
+  const custom = (state.customThemes || []).find(p => p.id === id);
+  return custom ? custom.name : 'Custom';
 }
 
 function applyThemePreset(presetId) {
@@ -24106,6 +24086,64 @@ function applyThemePreset(presetId) {
   state.theme = Object.assign({ presetId: found.id }, found.colors);
   saveAppTheme();
   showStatusToast(`Applied theme: ${found.name}!`);
+  renderApp();
+}
+
+function saveCurrentAsCustomTheme() {
+  const input = document.getElementById('custom-theme-name-input');
+  const name = String((input && input.value) || '').trim().slice(0, 40);
+  if (!name) {
+    showStatusToast('Enter a name for your custom theme first.');
+    if (input && input.focus) input.focus();
+    return;
+  }
+  if (!Array.isArray(state.customThemes)) state.customThemes = [];
+  const t = Object.assign({}, DEFAULT_APP_THEME, state.theme || {});
+  const colors = {};
+  for (const k of THEME_COLOR_KEYS) colors[k] = t[k];
+  const existing = state.customThemes.find(p => p.name.toLowerCase() === name.toLowerCase());
+  const now = Date.now();
+  let saved;
+  if (existing) {
+    existing.name = name;
+    existing.colors = colors;
+    existing.updatedAt = now;
+    saved = existing;
+  } else {
+    if (state.customThemes.length >= MAX_CUSTOM_THEMES) {
+      showStatusToast(`Max ${MAX_CUSTOM_THEMES} saved themes reached. Delete one first.`);
+      return;
+    }
+    saved = { id: `custom_${now}_${Math.random().toString(36).slice(2, 6)}`, name, colors, updatedAt: now };
+    state.customThemes.push(saved);
+  }
+  state.theme = Object.assign({ presetId: saved.id }, saved.colors);
+  saveCustomThemes(true);
+  saveAppTheme();
+  showStatusToast(`${existing ? 'Updated' : 'Saved'} theme: ${saved.name}!`);
+  renderApp();
+}
+
+function applyCustomTheme(customId) {
+  const found = (state.customThemes || []).find(p => p.id === customId);
+  if (!found) return;
+  state.theme = Object.assign({ presetId: found.id }, found.colors);
+  saveAppTheme();
+  showStatusToast(`Applied theme: ${found.name}!`);
+  renderApp();
+}
+
+function deleteCustomTheme(customId) {
+  const list = state.customThemes || [];
+  const idx = list.findIndex(p => p.id === customId);
+  if (idx === -1) return;
+  const removed = list.splice(idx, 1)[0];
+  if (state.theme && state.theme.presetId === customId) {
+    state.theme.presetId = 'custom';
+    saveAppTheme(true);
+  }
+  saveCustomThemes();
+  showStatusToast(`Deleted theme: ${removed.name}`);
   renderApp();
 }
 
@@ -24125,7 +24163,8 @@ function buildFullSyncPayloadObject() {
     homebrew: state.homebrew || { spells: [], items: [], feats: [], monsters: [] },
     uploadedSourcebooks: includeBooks ? (state.uploadedSourcebooks || []) : [],
     removedSourcebooks: includeBooks ? (state.removedSourcebooks || []) : [],
-    theme: state.theme || DEFAULT_APP_THEME
+    theme: state.theme || DEFAULT_APP_THEME,
+    customThemes: state.customThemes || []
   };
 }
 
@@ -24192,26 +24231,30 @@ function renderSettingsTab() {
         `}
       </div>
 
-      <!-- 2. APPEARANCE & THEME (PRESETS VISIBLE; 8 CUSTOM PICKERS ON DEMAND) -->
+      <!-- 2. APPEARANCE & THEME (2 BUILT-INS + SAVED CUSTOM THEMES + 8 PICKERS) -->
       <div class="ddb-card overflow-hidden">
         <button type="button" onclick="toggleContainerCollapse('settings_theme')" class="ui-disclosure-head ${themeCollapsed ? 'is-collapsed' : ''}" aria-expanded="${!themeCollapsed}">
           <div class="flex items-center gap-2 min-w-0">
             <h2 class="text-xs font-extrabold uppercase tracking-wider text-white">Appearance &amp; Theme</h2>
-            <span class="ui-chip-muted text-amber-300">${escHtml((APP_THEME_PRESETS.find(p => p.id === t.presetId) || { name: 'Custom' }).name)}</span>
+            <span class="ui-chip-muted text-amber-300">${escHtml(getActiveThemeDisplayName(t))}</span>
           </div>
           ${uiChevronSvg(!themeCollapsed)}
         </button>
-        ${themeCollapsed ? '' : `
+        ${themeCollapsed ? '' : (() => {
+          const savedCustom = state.customThemes || [];
+          const bodyContrast = wcagContrastRatio(t.textColor, t.bgColor);
+          const lowContrast = bodyContrast < 4.5;
+          return `
           <div class="p-3.5 space-y-3.5">
-            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               ${APP_THEME_PRESETS.map(p => {
                 const isSelected = t.presetId === p.id;
                 return `
-                  <button type="button" onclick="applyThemePreset('${p.id}')" class="ddb-card-alt p-3 text-left transition-colors flex flex-col justify-between gap-2 ${isSelected ? 'border-2 border-[#c53131]' : 'hover:border-[#c53131]'}">
+                  <button type="button" onclick="applyThemePreset('${escJsAttr(p.id)}')" class="ddb-card-alt p-3 text-left transition-colors flex flex-col justify-between gap-2 ${isSelected ? 'border-2' : 'hover:border-[#c53131]'}" ${isSelected ? 'style="border-color: var(--ddb-red)"' : ''}>
                     <div>
                       <div class="flex items-center justify-between gap-2">
                         <span class="text-xs font-extrabold text-white">${escHtml(p.name)}</span>
-                        ${isSelected ? `<span class="px-1.5 py-0.2 rounded bg-[#c53131] text-[9px] font-extrabold uppercase text-white">Active</span>` : ''}
+                        ${isSelected ? `<span class="px-1.5 py-0.5 rounded text-[9px] font-extrabold uppercase shrink-0" style="background-color: var(--ddb-red); color: var(--ddb-accent-ink)">Active</span>` : ''}
                       </div>
                       <p class="text-[11px] text-slate-400 mt-0.5">${escHtml(p.desc)}</p>
                     </div>
@@ -24227,6 +24270,35 @@ function renderSettingsTab() {
               }).join('')}
             </div>
 
+            ${savedCustom.length > 0 ? `
+              <div class="space-y-2">
+                <div class="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">Your Saved Themes (${savedCustom.length}/${MAX_CUSTOM_THEMES})</div>
+                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                  ${savedCustom.map(p => {
+                    const isSelected = t.presetId === p.id;
+                    return `
+                      <div role="button" tabindex="0" onclick="applyCustomTheme('${escJsAttr(p.id)}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();applyCustomTheme('${escJsAttr(p.id)}');}" class="ddb-card-alt p-2.5 text-left transition-colors flex flex-col justify-between gap-2 cursor-pointer ${isSelected ? 'border-2' : 'hover:border-[#c53131]'}" ${isSelected ? 'style="border-color: var(--ddb-red)"' : ''}>
+                        <div class="flex items-center justify-between gap-2 min-w-0">
+                          <span class="text-xs font-extrabold text-white truncate">${escHtml(p.name)}</span>
+                          <div class="flex items-center gap-1 shrink-0">
+                            ${isSelected ? `<span class="px-1.5 py-0.5 rounded text-[9px] font-extrabold uppercase" style="background-color: var(--ddb-red); color: var(--ddb-accent-ink)">Active</span>` : ''}
+                            <button type="button" onclick="event.stopPropagation(); deleteCustomTheme('${escJsAttr(p.id)}')" class="w-6 h-6 rounded border border-[#323949] hover:border-rose-400 text-xs font-bold text-slate-400 hover:text-rose-300 inline-flex items-center justify-center" aria-label="Delete theme ${escHtml(p.name)}" title="Delete theme">&times;</button>
+                          </div>
+                        </div>
+                        <div class="flex items-center gap-1.5">
+                          <span class="w-3.5 h-3.5 rounded-full border border-white/20" style="background-color: ${escHtml(p.colors.bgColor)}"></span>
+                          <span class="w-3.5 h-3.5 rounded-full border border-white/20" style="background-color: ${escHtml(p.colors.cardColor)}"></span>
+                          <span class="w-3.5 h-3.5 rounded-full border border-white/20" style="background-color: ${escHtml(p.colors.accentColor)}"></span>
+                          <span class="w-3.5 h-3.5 rounded-full border border-white/20" style="background-color: ${escHtml(p.colors.goldColor)}"></span>
+                          <span class="w-3.5 h-3.5 rounded-full border border-white/20" style="background-color: ${escHtml(p.colors.textColor)}"></span>
+                        </div>
+                      </div>
+                    `;
+                  }).join('')}
+                </div>
+              </div>
+            ` : ''}
+
             <div class="ddb-card-alt overflow-hidden">
               <div class="px-3.5 py-2.5 flex items-center justify-between gap-2">
                 <button type="button" onclick="toggleContainerCollapse('settings_theme_custom_colors')" class="flex items-center gap-2 text-xs font-bold text-slate-200 hover:text-white flex-1 text-left" aria-expanded="${!customColorsCollapsed}">
@@ -24236,24 +24308,31 @@ function renderSettingsTab() {
                 <button type="button" onclick="resetDefaultTheme()" class="px-2.5 py-1 rounded-lg bg-[#14171f] hover:bg-[#232833] border border-[#323949] text-[11px] font-bold text-amber-400 shrink-0">Reset Default</button>
               </div>
               ${customColorsCollapsed ? '' : `
-                <div class="p-3 border-t border-[#2a303c] grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
-                  ${colorControls.map(ctrl => `
-                    <div class="ddb-card p-2.5 flex items-center justify-between gap-2">
-                      <div class="min-w-0">
-                        <div class="text-xs font-bold text-white truncate">${escHtml(ctrl.label)}</div>
-                        <div class="text-[10px] font-mono text-amber-400 uppercase">${escHtml(t[ctrl.key])}</div>
+                <div class="p-3 border-t border-[#2a303c] space-y-3">
+                  <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+                    ${colorControls.map(ctrl => `
+                      <div class="ddb-card p-2.5 flex items-center justify-between gap-2">
+                        <div class="min-w-0">
+                          <div class="text-xs font-bold text-white truncate">${escHtml(ctrl.label)}</div>
+                          <div class="text-[10px] font-mono text-amber-400 uppercase">${escHtml(t[ctrl.key])}</div>
+                        </div>
+                        <label class="relative shrink-0 cursor-pointer">
+                          <input type="color" value="${escHtml(t[ctrl.key])}" onchange="updateThemeField('${ctrl.key}', this.value)" class="sr-only" />
+                          <span class="block w-8 h-8 rounded-lg border border-white/25" style="background-color: ${escHtml(t[ctrl.key])}"></span>
+                        </label>
                       </div>
-                      <label class="relative shrink-0 cursor-pointer">
-                        <input type="color" value="${escHtml(t[ctrl.key])}" onchange="updateThemeField('${ctrl.key}', this.value)" class="sr-only" />
-                        <span class="block w-8 h-8 rounded-lg border border-white/25" style="background-color: ${escHtml(t[ctrl.key])}"></span>
-                      </label>
-                    </div>
-                  `).join('')}
+                    `).join('')}
+                  </div>
+                  <div class="pt-2.5 border-t border-[#2a303c] flex flex-wrap items-center gap-2">
+                    <input id="custom-theme-name-input" type="text" maxlength="40" placeholder="Theme name (e.g. Blood Moon)" aria-label="Custom theme name" class="flex-1 min-w-[160px] h-9 px-3 rounded-lg bg-[#14171f] border border-[#323949] focus:border-amber-400 focus:outline-none text-base sm:text-xs font-semibold text-white placeholder-slate-500" />
+                    <button type="button" onclick="saveCurrentAsCustomTheme()" class="h-9 px-3.5 rounded-lg ddb-btn-primary text-xs font-extrabold shrink-0">Save Theme</button>
+                    <span class="text-[11px] font-bold shrink-0 px-2 py-1 rounded border ${lowContrast ? 'border-amber-500/45 text-amber-300' : 'border-emerald-500/40 text-emerald-300'}" title="WCAG contrast ratio between Primary Font and App Background">${lowContrast ? 'Low contrast' : 'Contrast AA'} &middot; ${bodyContrast.toFixed(1)}:1</span>
+                  </div>
                 </div>
               `}
             </div>
-          </div>
-        `}
+          </div>`;
+        })()}
       </div>
 
       <!-- 3. DATA, STORAGE & BACKUP -->
@@ -25486,6 +25565,23 @@ async function mergeRemoteVaultIntoLocal(remoteState, remoteBooksArr, opts = {})
     state.theme = Object.assign({}, DEFAULT_APP_THEME, remoteState.theme);
     if (typeof saveAppTheme === 'function') saveAppTheme(true);
   }
+  if (Array.isArray(remoteState.customThemes)) {
+    const themeMap = new Map();
+    (state.customThemes || []).forEach(entry => {
+      const clean = sanitizeCustomThemeEntry(entry);
+      if (clean) themeMap.set(clean.id, clean);
+    });
+    remoteState.customThemes.forEach(entry => {
+      const clean = sanitizeCustomThemeEntry(entry);
+      if (!clean) return;
+      const existing = themeMap.get(clean.id);
+      if (!existing || preferRemote || clean.updatedAt >= existing.updatedAt) {
+        themeMap.set(clean.id, clean);
+      }
+    });
+    state.customThemes = Array.from(themeMap.values()).slice(0, MAX_CUSTOM_THEMES);
+    saveCustomThemes(true);
+  }
 
   // 3. ID-based Homebrew Merge
   let mergedHbCount = 0;
@@ -25777,6 +25873,7 @@ async function syncWithArcaneVaultNow(opts = {}) {
       homebrew: state.homebrew || { spells: [], items: [], feats: [], monsters: [] },
       removedSourcebooks: state.removedSourcebooks || [],
       theme: state.theme || DEFAULT_APP_THEME,
+      customThemes: state.customThemes || [],
       tombstones: state.vaultSync.tombstones || { chars: {}, homebrew: {}, books: {} }
     };
 
@@ -26593,6 +26690,11 @@ const __HESAVI_GLOBALS = {
   applyStandardArrayBuilder,
   applyBuilderQuickPreset,
   applyThemePreset,
+  applyCustomTheme,
+  deleteCustomTheme,
+  saveCurrentAsCustomTheme,
+  loadCustomThemes,
+  saveCustomThemes,
   assignStandardArrayScore,
   base64ToUint8,
   bootHesaviApp,

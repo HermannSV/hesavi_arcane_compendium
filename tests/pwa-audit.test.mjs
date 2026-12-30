@@ -1278,13 +1278,16 @@ test('Wave 1 UI ergonomics, a11y, draft safety, and 6-theme WCAG AA contrast', a
   assert.ok(switchFnMatch, 'switchMainTab should exist');
   assert.ok(!switchFnMatch[0].includes('state.builder = null'), 'Switching main tabs must preserve unsaved Builder draft');
 
-  // F35: all 7 built-in themes (6 dark + High-Contrast Parchment light) pass WCAG AA >= 4.5:1 on both active nav and primary buttons
+  // F35: 2 built-in themes (Shadowfell Crypt dark + Gilded Parchment light) pass WCAG AA >= 4.5:1 on both active nav and primary buttons
   const presetsMatch = appSrc.match(/const APP_THEME_PRESETS = \[[\s\S]*?\n\];/);
   const contrastMatch = appSrc.match(/function parseHexRgb[\s\S]*?return \{ accentText, accentInk \};\n\}/);
   assert.ok(presetsMatch && contrastMatch, 'Theme presets and contrast helper should exist');
   const ctx = {};
   vm.runInNewContext(`${presetsMatch[0]}\n${contrastMatch[0]}\nglobalThis.PRESETS = APP_THEME_PRESETS;\nglobalThis.compute = computeThemeContrastTokens;\nglobalThis.ratio = wcagContrastRatio;`, ctx);
-  assert.equal(ctx.PRESETS.length, 7);
+  assert.equal(ctx.PRESETS.length, 2);
+  assert.equal(ctx.PRESETS[0].id, 'shadowfell-crypt');
+  assert.equal(ctx.PRESETS[1].id, 'high-contrast-parchment');
+  assert.equal(ctx.PRESETS[1].name, 'Gilded Parchment (Light)');
   for (const p of ctx.PRESETS) {
     const { accentText, accentInk } = ctx.compute(p.colors.accentColor, p.colors.headerBgColor);
     const navRatio = ctx.ratio(accentText, p.colors.headerBgColor);
@@ -1292,6 +1295,11 @@ test('Wave 1 UI ergonomics, a11y, draft safety, and 6-theme WCAG AA contrast', a
     assert.ok(navRatio >= 4.5, `${p.id} active nav contrast ${navRatio.toFixed(2)} < 4.5`);
     assert.ok(btnRatio >= 4.5, `${p.id} primary button contrast ${btnRatio.toFixed(2)} < 4.5`);
   }
+  // Custom theme save/apply/delete, sync payload, light-bg derivation, and live contrast badge
+  assert.ok(appSrc.includes('CUSTOM_THEMES_STORAGE_KEY') && appSrc.includes('function saveCurrentAsCustomTheme()'), 'Custom theme storage & save helper must exist');
+  assert.ok(appSrc.includes('function applyCustomTheme(') && appSrc.includes('function deleteCustomTheme('), 'Custom theme apply/delete helpers must exist');
+  assert.ok(appSrc.includes('id="custom-theme-name-input"') && appSrc.includes('customThemes: state.customThemes || []'), 'Custom theme UI input & sync payload field must exist');
+  assert.ok(appSrc.includes("isLight ? -10 : 6") && appSrc.includes('Low contrast'), 'Light bg header derivation & live contrast indicator must exist');
 });
 
 test('Wave 2 UI declutter, toast tones, sync status, statblocks, presets, VTT toolbar, and modals', async () => {
